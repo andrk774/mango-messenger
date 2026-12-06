@@ -88,7 +88,7 @@ async function api(path,body,method,retry=true){
   if(!refreshPromise){const token=refresh,epoch=authEpoch;refresh=null;refreshPromise=(async()=>{const pair=await api('/auth/refresh',{refreshToken:token},'POST',false);if(epoch!==authEpoch)throw Error('Сессия завершена');access=pair.accessToken;refresh=pair.refreshToken;})().finally(()=>{refreshPromise=null;});}
   try{await refreshPromise;return await api(path,body,method,false);}catch(e){signOut();throw new Error('Сессия завершена. Войдите снова.');}
  }
- if(!r.ok){if(r.status===401&&access)signOut();throw new Error(Object.values(data?.fieldErrors||{}).join('; ')||data?.error?.message||data?.message||'Запрос отклонён ('+r.status+')');}
+ if(!r.ok){if(r.status===401&&access)signOut();const error=new Error(Object.values(data?.fieldErrors||{}).join('; ')||data?.error?.message||data?.message||'Запрос отклонён ('+r.status+')');error.status=r.status;throw error;}
  return data;
 }
 function signOut(){authEpoch++;access=null;refresh=null;accountId=null;people=[];loading++;$('workspace').hidden=true;$('login-screen').hidden=false;$('view').replaceChildren();$('dialog').close();$('dialog-body').replaceChildren();}
@@ -148,9 +148,24 @@ $('login-form').addEventListener('submit',async e=>{e.preventDefault();const for
  const d=new FormData(form);const pair=await api('/auth/login',{email:d.get('email'),password:d.get('password'),device:{platform:'WEB',model:'Mango Admin',appVersion:'1'}},'POST',false);access=pair.accessToken;refresh=pair.refreshToken;
  serviceRole=(await api('/admin/me')).role;updateRoleTabs();const me=await api('/users/me');accountId=me.id;$('account-label').textContent=me.displayName||d.get('email');form.reset();$('login-screen').hidden=true;$('workspace').hidden=false;tab='overview';page=0;await render();
 }catch(e){signOut();note(e.message);}finally{form.elements.password.value='';b.disabled=false;}});
-$('logout').onclick=async()=>{try{await api('/auth/logout',{});await window.mangoForgetBrowserSession();signOut();}catch{note('Не удалось завершить сессию. Проверьте соединение и повторите выход.');}};
+$('logout').onclick=async()=>{try{await api('/auth/logout',{});await window.mangoForgetBrowserSession();try{sessionStorage.setItem('mango-auto-login-attempted','1');sessionStorage.removeItem('mango-admin-login-return');}catch{}signOut();$('session-status').textContent='Вы вышли из панели. Выберите способ входа.';}catch{note('Не удалось завершить сессию. Проверьте соединение и повторите выход.');}};
+async function adminProviders(){
+ const host=$('admin-providers');
+ try{
+  const r=await fetch('/v1/auth/options',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error();
+  const options=await r.json();$('login-form').hidden=options.localLogin===false;
+  for(const [id,label] of [['mango','Войти с Mango ID'],['custom','Войти через организацию']]){
+   if(options[id]!==true)continue;
+   const link=el('a',label,'identity-login');link.href='/v1/auth/oidc/'+id+'/start';
+   link.onclick=()=>{try{sessionStorage.setItem('mango-admin-login-return',String(Date.now()));sessionStorage.setItem('mango-auto-login-attempted','1');}catch{}};
+   host.append(link);
+  }
+  return options;
+ }catch{host.textContent='Не удалось проверить способы входа. Обновите страницу.';return null;}
+}
 window.addEventListener('DOMContentLoaded',async()=>{
  if(window.opener||nativeRequest||nativeShell)return;
+ const providers=adminProviders();
  const version=authEpoch;
  try{
   const pair=await api('/auth/refresh',{refreshToken:''},'POST',false);
@@ -159,7 +174,18 @@ window.addEventListener('DOMContentLoaded',async()=>{
   serviceRole=(await api('/admin/me')).role;updateRoleTabs();
   const me=await api('/users/me');accountId=me.id;$('account-label').textContent=me.displayName||me.email;
   $('login-screen').hidden=true;$('workspace').hidden=false;tab='overview';await render();
- }catch(e){if(!nativeRequest&&version===authEpoch){signOut();if(e.status!==401)note('Автовход недоступен: войдите в аккаунт с правами доступа к панели.');}}
+  $('session-status').textContent='Вход восстановлен';
+ }catch(e){if(!nativeRequest&&version===authEpoch){
+  const anonymous=!access&&e.status===401;signOut();
+  $('session-status').textContent=anonymous?'Войдите с Mango ID или аккаунтом этого сервера.':e.status===403?'У этого аккаунта нет доступа к панели управления.':'Не удалось восстановить вход. Попробуйте ещё раз.';
+  const options=await providers;
+  if(anonymous&&options?.autoLogin===true&&(options.mango||options.custom)&&!new URLSearchParams(location.search).has('manual')){
+   try{if(!sessionStorage.getItem('mango-auto-login-attempted')){
+    sessionStorage.setItem('mango-auto-login-attempted','1');sessionStorage.setItem('mango-admin-login-return',String(Date.now()));
+    location.assign('/v1/auth/oidc/'+(options.mango?'mango':'custom')+'/start');
+   }}catch{/* Explicit buttons remain available if storage is disabled. */}
+  }
+ }}
 });
 $('refresh').onclick=()=>render();
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;page=0;render();});
@@ -167,6 +193,7 @@ async function render(){
  if(!access)return;const generation=++loading,activeTab=tab;
  $('page-title').textContent=titles[tab][0];$('page-description').textContent=titles[tab][1];document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  const view=el('div');$('view').replaceChildren(el('p','Загрузка…','muted'));
+ if(activeTab==='settings')$('view').replaceChildren(view);
  try{await ({support:supportView,analytics:analyticsView,calls:callsView,promos:promosView,overview:overviewView,users:usersView,reports:reportsView,smtp:smtpView,settings:settingsView,audit:auditView}[activeTab])(view);if(generation===loading&&access)$('view').replaceChildren(view);}catch(e){if(generation===loading){$('view').replaceChildren(el('p',e.message,'warn'));note(e.message);}}
 }
 async function promosView(v){
@@ -216,7 +243,36 @@ async function ledgerDialog(u){const body=modal('История баланса',
 function reportDialog(u){const body=modal('Зарегистрировать жалобу',()=>userDialog(u)),f=el('form');body.append(el('p','На пользователя '+u.email,'muted'));reason(f);formSubmit(f,'Создать обращение',async d=>{await api('/reports',{targetId:u.id,reason:d.reason});$('dialog').close();note('Жалоба зарегистрирована');});body.append(f);}
 const statuses={OPEN:'Новая',REVIEWING:'На проверке',RESOLVED:'Решена',REJECTED:'Отклонена'};
 async function reportsView(v){const data=await api('/admin/reports?offset='+page*50);v.append(el('p','Новые обращения поступают через API жалоб. Зарегистрировать обращение вручную можно в карточке пользователя.','muted'),table(['Создана','Участники','Причина','Статус',''],data.map(x=>{const ids=el('div');ids.append(el('div','От: '+x.reporter_id,'mono'),el('div','На: '+x.target_id,'mono'));return [date(x.created_at),ids,x.reason,el('span',statuses[x.status],'badge'),button('Рассмотреть',()=>{const body=modal('Рассмотрение жалобы'),f=el('form');body.append(el('p',x.reason));select(f,'status','Статус',Object.entries(statuses),x.status);field(f,'resolution','Решение / комментарий',x.resolution,'textarea');formSubmit(f,'Сохранить решение',async d=>{await api('/admin/reports/'+x.id,d);$('dialog').close();await render();});body.append(f);})];})),pager(data.length));}
-async function settingsView(v){const d=await api('/admin/settings'),p=panel('Основные настройки'),f=el('form');field(f,'serverName','Название сервера',d.serverName).maxLength=100;const l=el('label','Разрешить регистрацию новых пользователей','check'),check=el('input');check.type='checkbox';check.name='registrationOpen';check.checked=d.registrationOpen;l.prepend(check);f.append(l);formSubmit(f,'Сохранить настройки',async data=>{await api('/admin/settings',{serverName:data.serverName,registrationOpen:check.checked});note('Настройки сохранены');});p.append(f);v.append(p,el('p','Адреса БД, Redis, порт HTTP, лимиты файлов и ключи Firebase задаются в конфигурации развёртывания. Панель не запускает команды операционной системы.','muted'));await backupsView(v);await imageAiSettingsView(v);await kubernetesSettingsView(v);}
+async function generalSettingsView(v){const d=await api('/admin/settings'),p=panel('Основные настройки'),f=el('form');field(f,'serverName','Название сервера',d.serverName).maxLength=100;const l=el('label','Разрешить регистрацию новых пользователей','check'),check=el('input');check.type='checkbox';check.name='registrationOpen';check.checked=d.registrationOpen;l.prepend(check);f.append(l);formSubmit(f,'Сохранить настройки',async data=>{await api('/admin/settings',{serverName:data.serverName,registrationOpen:check.checked});note('Настройки сохранены');});p.append(f);v.append(p,el('p','Адреса БД, Redis, порт HTTP, лимиты файлов и ключи Firebase задаются в конфигурации развёртывания. Панель не запускает команды операционной системы.','muted'));}
+async function settingsView(v){
+ // Keep a failed or slow integration from hiding unrelated settings.
+ const sections=[
+  ['Основные настройки',host=>generalSettingsView(host)],
+  ['Резервные копии базы',host=>backupsView(host)],
+  ['ИИ · генератор стикеров',host=>imageAiSettingsView(host)],
+  ['ИИ · текстовый помощник',host=>textAiSettingsView(host)],
+  ['Kubernetes',host=>kubernetesSettingsView(host)]
+ ];
+ await Promise.all(sections.map(async([title,renderSection])=>{
+  const slot=el('div',undefined,'settings-section');v.append(slot);
+  async function load(){
+   if(!slot.isConnected)return;
+   const pending=el('p','Загрузка: '+title+'…','muted');
+   slot.setAttribute('aria-busy','true');
+   // Connected staging container is needed by sections that check isConnected.
+   const host=el('div');slot.replaceChildren(pending,host);
+   try{await renderSection(host);}
+   catch(error){
+    if(!slot.isConnected)return;
+    const problem=panel(title),message=el('p','Не удалось загрузить раздел. '+(error.message||'Повторите попытку.'),'error');
+    message.setAttribute('role','alert');
+    problem.append(message,button('Повторить загрузку',load));slot.replaceChildren(problem);
+   }finally{pending.remove();slot.removeAttribute('aria-busy');}
+  }
+  await load();
+ }));
+}
+
 async function smtpView(v){const [profiles,settings]=await Promise.all([api('/admin/smtp-profiles'),api('/admin/settings')]);const tools=el('div',undefined,'toolbar');tools.append(button('＋ Добавить SMTP',()=>smtpDialog()),button('Использовать настройки окружения',async()=>{await api('/admin/smtp-select',{id:null});note('Выбран SMTP из окружения сервера');await render();}));v.append(tools,el('p',settings.smtpProfileId?'Активен выбранный профиль. Его изменение влияет на новые письма.':'Активен SMTP из окружения сервера (на локальном стенде — Mailpit).','warn'));const list=el('div',undefined,'smtp-list');profiles.forEach(p=>{const box=panel(p.name);if(p.id===settings.smtpProfileId)box.prepend(el('span','Активный','badge'));box.append(el('p',p.host+':'+p.port+' · '+p.security,'row-muted'),el('p','От: '+p.sender,'row-muted'),el('p',p.username?'Логин: '+p.username+' · пароль сохранён':'Без авторизации','row-muted'));const actions=el('div',undefined,'actions');actions.append(button('Изменить',()=>smtpDialog(p)),button('Проверить',async()=>{await api('/admin/smtp-profiles/'+p.id+'/test',{});note('Соединение и авторизация SMTP проверены. Письмо не отправлялось.');}),button('Выбрать',async()=>{await api('/admin/smtp-select',{id:p.id});note('SMTP выбран');await render();},'primary'));box.append(actions);list.append(box);});if(!profiles.length)list.append(el('p','Профилей пока нет. Добавьте сервер почты или используйте настройки окружения.','muted'));v.append(list);}
 function smtpDialog(profile){const body=modal(profile?'Изменить SMTP':'Новый SMTP'),f=el('form');const presets=select(f,'preset','Шаблон',[['custom','Свой сервер'],['mailpit','Локальный Mailpit'],['gmail','Gmail'],['yandex','Яндекс']],'custom');const name=field(f,'name','Название',profile?.name),host=field(f,'host','SMTP-сервер',profile?.host),port=field(f,'port','Порт',profile?.port||587,'number'),security=select(f,'security','Защита соединения',[['STARTTLS','STARTTLS'],['TLS','TLS'],['NONE','Без TLS — только локальная проверка']],profile?.security||'STARTTLS');field(f,'sender','Адрес отправителя',profile?.sender,'email');field(f,'username','Логин SMTP',profile?.username||'','text',false);const password=field(f,'password',profile?.hasPassword?'Новый пароль (пусто — сохранить прежний)':'Пароль SMTP','','password',false);password.autocomplete='new-password';presets.onchange=()=>{const p={mailpit:['Mailpit','mailpit',1025,'NONE'],gmail:['Gmail','smtp.gmail.com',587,'STARTTLS'],yandex:['Яндекс','smtp.yandex.ru',465,'TLS']}[presets.value];if(p)[name.value,host.value,port.value,security.value]=p;};body.append(el('p','Для внешнего провайдера используйте разрешённые им учётные данные SMTP. Сохранённый пароль не показывается.','small muted'));const id=profile?.id||crypto.randomUUID();formSubmit(f,'Сохранить профиль',async d=>{delete d.preset;await api('/admin/smtp-profiles',{...d,id,port:Number(d.port)});f.reset();$('dialog').close();note('Профиль сохранён. Проверьте соединение перед выбором.');await render();});body.append(f);}
 let auditArchived=false;

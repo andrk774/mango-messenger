@@ -38,6 +38,8 @@ data class ConversationEntity(
     val type: ConversationType,
     val title: String,
     @ColumnInfo(name = "avatar_url") val avatarUrl: String?,
+    @ColumnInfo(name = "is_favourite", defaultValue = "0") val isFavourite: Boolean = false,
+    @ColumnInfo(name = "e2ee_required", defaultValue = "0") val e2eeRequired: Boolean = false,
     @ColumnInfo(name = "member_count", defaultValue = "0") val memberCount: Int = 0,
     @ColumnInfo(name = "pinned_message_count", defaultValue = "0") val pinnedMessageCount: Int = 0,
     /** Максимальный seq, известный клиенту для этого чата. */
@@ -119,6 +121,8 @@ data class MessageEntity(
     @ColumnInfo(name = "edited_at") val editedAt: Long?,
     @ColumnInfo(name = "deleted_at") val deletedAt: Long?,
     @ColumnInfo(name = "created_at") val createdAt: Long,
+    /** Reading copies are never treated as authenticated live MLS events. */
+    @ColumnInfo(name = "history_origin") val historyOrigin: String? = null,
 )
 
 @Entity(

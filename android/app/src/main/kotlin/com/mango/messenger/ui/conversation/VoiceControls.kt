@@ -4,6 +4,22 @@ import android.Manifest
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.foundation.Canvas
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
 import android.content.pm.PackageManager
@@ -25,6 +41,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import java.io.File
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.unit.dp
@@ -96,9 +113,9 @@ internal fun VoiceComposer(onSend: suspend (android.net.Uri) -> Boolean, showRec
     Column {
         error?.let { Text(it) }
         if (recorder != null) Text("Идёт запись · максимум 2 минуты")
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             leading()
-            if (draft == null && (showRecordButton || recorder != null)) androidx.compose.material3.Surface(shape=CircleShape,color=MaterialTheme.colorScheme.primary,
+            if (draft == null && (showRecordButton || recorder != null)) androidx.compose.material3.Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),color=if(recorder!=null)MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface.copy(alpha=.86f),
                 modifier=Modifier.size(48.dp).combinedClickable(onDoubleClick={if(recorder==null)videoMode=!videoMode},onClick = {
                 if (recorder != null) finish()
                 else if(videoMode){if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)captureVideo() else cameraPermission.launch(Manifest.permission.CAMERA)}
@@ -131,7 +148,9 @@ internal fun VoiceComposer(onSend: suspend (android.net.Uri) -> Boolean, showRec
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend()->String)?=null,durationMs:Long?=null) {
+    val colors=chatMessageColors()
     val scope=rememberCoroutineScope()
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     var player by remember(key) {mutableStateOf<MediaPlayer?>(null)}
@@ -143,6 +162,9 @@ internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend(
     var alive by remember(key) {mutableStateOf(true)}
     var text by remember(key) {mutableStateOf<String?>(null)}
     var recognizing by remember(key) {mutableStateOf(false)}
+    var transcriptVisible by remember(key) {mutableStateOf(false)}
+    val progressState=remember(key,duration){SliderState(value=0f,trackRange=0f..duration.coerceAtLeast(1).toFloat())}
+    SideEffect {progressState.value=position.toFloat().coerceIn(0f,duration.coerceAtLeast(1).toFloat())}
     fun release(){player?.release();player=null;playing=false;loading=false;position=0}
     DisposableEffect(key,lifecycle) {
         alive=true
@@ -152,9 +174,9 @@ internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend(
     }
     LaunchedEffect(key,playing) {while(playing){position=player?.currentPosition?:0;delay(200)}}
     Column(Modifier.widthIn(min=230.dp,max=290.dp)) {
-        Text("Голосовое сообщение",style=MaterialTheme.typography.labelLarge)
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(enabled=!loading,onClick={
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            FilledIconButton(modifier=Modifier.size(48.dp),enabled=!loading,
+                colors=IconButtonDefaults.filledIconButtonColors(containerColor=colors.accent,contentColor=colors.incoming),onClick={
                 val current=player
                 if(current!=null){if(playing)current.pause() else current.start();playing=!playing}
                 else scope.launch {
@@ -171,17 +193,42 @@ internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend(
                     }catch(e:CancellationException){release();throw e}
                     catch(_:Exception){release();error="Не удалось загрузить аудио"}
                 }
-            }) {Text(if(loading) "Загрузка…" else if(playing) "Пауза" else "Слушать")}
-            Text("${voiceTime(position)} / ${if(duration>0)voiceTime(duration) else "—:—"}",style=MaterialTheme.typography.labelMedium)
+            }) {
+                if(loading) CircularProgressIndicator(Modifier.size(22.dp).semantics{contentDescription="Загрузка голосового сообщения"},color=colors.accent,strokeWidth=2.dp)
+                else Icon(if(playing)Icons.Default.Pause else Icons.Default.PlayArrow,if(playing)"Приостановить голосовое" else "Слушать голосовое",Modifier.size(28.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Slider(modifier=Modifier.fillMaxWidth().height(40.dp).semantics{contentDescription="Перемотка голосового сообщения"},
+                    state=progressState,
+                    onValueChange={position=it.toInt();player?.seekTo(position)},enabled=player!=null&&!loading,
+                    thumb={},track={
+                        // Decorative progress marks, not measured sound amplitudes.
+                        Canvas(Modifier.fillMaxWidth().height(32.dp)) {
+                            val progress=position.toFloat()/duration.coerceAtLeast(1)
+                            val count=30;val step=size.width/count
+                            repeat(count){i->
+                                val fraction=(i+.5f)/count
+                                val height=size.height*(.2f+.65f*kotlin.math.abs(kotlin.math.sin(i*.73)*kotlin.math.cos(i*.31)).toFloat())
+                                val x=(i+.5f)*step
+                                drawLine(if(fraction<=progress)colors.accent else colors.muted.copy(alpha=.42f),Offset(x,(size.height-height)/2),Offset(x,(size.height+height)/2),strokeWidth=minOf(3.dp.toPx(),step*.55f),cap=StrokeCap.Round)
+                            }
+                        }
+                    })
+                Text(if(loading)"Загрузка…" else if(position>0||playing)"${voiceTime(position)} / ${voiceTime(duration)}" else if(duration>0)voiceTime(duration) else "Голосовое",fontSize=12.sp,color=colors.muted)
+            }
+            if(transcribe!=null)IconButton(modifier=Modifier.size(48.dp),enabled=!recognizing,onClick={
+                if(text!=null){transcriptVisible=!transcriptVisible}
+                else scope.launch {
+                    recognizing=true;error=null
+                    try {text=transcribe().ifBlank{"Речь не обнаружена"};transcriptVisible=true}
+                    catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Расшифровка недоступна"}finally{recognizing=false}
+                }
+            }) {
+                if(recognizing)CircularProgressIndicator(Modifier.size(20.dp).semantics{contentDescription="Распознаём речь"},color=colors.accent,strokeWidth=2.dp)
+                else Text("Aa",fontSize=18.sp,color=colors.accent,modifier=Modifier.semantics{contentDescription=if(transcriptVisible)"Скрыть расшифровку" else "Показать расшифровку"})
+            }
         }
-        Slider(value=position.toFloat().coerceIn(0f,duration.coerceAtLeast(1).toFloat()),
-            onValueChange={position=it.toInt();player?.seekTo(position)},valueRange=0f..duration.coerceAtLeast(1).toFloat(),enabled=player!=null&&!loading)
-        if(transcribe!=null) TextButton(enabled=!recognizing,onClick={scope.launch {
-            recognizing=true;error=null
-            try {text=transcribe().ifBlank {"Речь не обнаружена"}}
-            catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Расшифровка недоступна"}finally{recognizing=false}
-        }}) {Text(if(recognizing) "Распознаём речь…" else if(text==null) "Расшифровать" else "Обновить расшифровку")}
-        text?.let {SelectionContainer {Text(it,style=MaterialTheme.typography.bodyMedium)};Text("Автоматическая расшифровка может содержать ошибки",style=MaterialTheme.typography.labelSmall)}
+        if(transcriptVisible)text?.let {SelectionContainer {Text(it,Modifier.padding(top=8.dp),style=MaterialTheme.typography.bodyMedium,color=colors.ink)};Text("Автоматическая расшифровка",style=MaterialTheme.typography.labelSmall,color=colors.muted)}
         error?.let {Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
     }
 }

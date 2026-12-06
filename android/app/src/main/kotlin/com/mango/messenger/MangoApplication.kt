@@ -40,6 +40,15 @@ class MangoApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         notifier.createChannels()
+        AutoDiagnostics.schedule(this)
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try { AutoDiagnostics.capture(this,error) } catch (_: Throwable) { }
+            finally {
+                if(previous!=null)previous.uncaughtException(thread,error)
+                else { android.os.Process.killProcess(android.os.Process.myPid()); kotlin.system.exitProcess(10) }
+            }
+        }
         recoverOutboxAfterRestart()
     }
 

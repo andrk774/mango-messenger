@@ -14,6 +14,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -72,14 +74,22 @@ class MainActivity : ComponentActivity() {
             val mainViewModel: MainViewModel = hiltViewModel()
             val appState by mainViewModel.appState.collectAsStateWithLifecycle()
 
+            val darkTheme = when (settings.themeMode) {
+                ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
             MangoTheme(
-                darkTheme = when (settings.themeMode) {
-                    ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
-                    ThemeMode.LIGHT -> false
-                    ThemeMode.DARK -> true
-                },
+                darkTheme = darkTheme,
                 dynamicColor = settings.dynamicColorEnabled,
             ) {
+                androidx.compose.runtime.CompositionLocalProvider(com.mango.messenger.ui.conversation.LocalChatAppearance provides settings) {
                 Surface(Modifier.fillMaxSize()) {
                     when (appState) {
                         // Пока сессия восстанавливается, экран входа
@@ -97,6 +107,7 @@ class MainActivity : ComponentActivity() {
                             onDeepLinkHandled = { deepLink.value = null },
                         )
                     }
+                }
                 }
             }
         }
@@ -161,6 +172,7 @@ private fun MangoApp(
     val currentDestination = backStackEntry?.destination
 
     RequestNotificationPermission()
+    com.mango.messenger.ui.conversation.IncomingCallPrompt()
 
     androidx.compose.runtime.LaunchedEffect(deepLink) {
         when (deepLink) {
@@ -207,7 +219,9 @@ private fun MangoApp(
                                     contentDescription = androidx.compose.ui.res.stringResource(destination.label),
                                 )
                             },
-                            label = { Text(androidx.compose.ui.res.stringResource(destination.label), maxLines = 1) },
+                            label = { Text(androidx.compose.ui.res.stringResource(destination.label),
+                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                         )
                     }
                 }
@@ -233,6 +247,7 @@ private fun MangoApp(
             }
             composable(Routes.TASKS) {
                 TasksScreen(
+                    onBoards = { navController.navigate(Routes.BOARDS) },
                     onProfile = { navController.navigate(Routes.SETTINGS) },
                     onNewChat = { navController.navigate("welcome-chat") },
                     onTaskClick = { taskId ->
@@ -247,6 +262,14 @@ private fun MangoApp(
                     onOpenConversationById = { navController.navigate(Routes.conversation(it)) },
                     onWelcome = { navController.navigate(Routes.TASKS) },
                     startNewChat = true,
+                    modifier = Modifier.padding(padding),
+                )
+            }
+            composable(Routes.BOARDS) {
+                com.mango.messenger.ui.tasks.BoardsScreen(
+                    onBack = { navController.popBackStack() },
+                    onTask = { navController.navigate(Routes.taskDetails(it)) },
+                    onMembers = { navController.navigate(Routes.groupInfo(it)) },
                     modifier = Modifier.padding(padding),
                 )
             }
@@ -272,6 +295,7 @@ private fun MangoApp(
                 ConversationScreen(
                     onNavigateBack = navController::popBackStack,
                     onOpenInfo = { id -> navController.navigate(Routes.groupInfo(id)) },
+                    onOpenTask = { id -> navController.navigate(Routes.taskDetails(id)) },
                 )
             }
             composable(Routes.GROUP_INFO) {

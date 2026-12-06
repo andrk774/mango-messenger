@@ -49,25 +49,27 @@ data class RetryPolicy(
     /**
      * Нужно ли повторять операцию.
      *
-     * Сетевые ошибки и таймауты повторяются неограниченно: устройство могло
+     * Сетевые ошибки, таймауты и ограничение частоты повторяются неограниченно: устройство могло
      * быть офлайн сутками, и это не повод терять сообщение пользователя.
      * Серверные ошибки ограничены [maxAttemptsForServerErrors], иначе
      * битая операция будет вечно биться о 500-й код.
      */
     fun shouldRetry(error: AppError, attempt: Int): Boolean = when {
         !error.isRetryable -> false
-        error is AppError.Network || error is AppError.Timeout -> true
+        error is AppError.Network || error is AppError.Timeout || error is AppError.RateLimited -> true
         else -> attempt < maxAttemptsForServerErrors
     }
 
-    /** Если сервер прислал Retry-After, он имеет приоритет над нашей формулой. */
+    /** Positive Retry-After takes precedence, with a minimum delay and no overflow. */
     fun effectiveDelayMillis(
         error: AppError,
         attempt: Int,
         random: Random = Random.Default,
     ): Long {
         val serverHint = (error as? AppError.RateLimited)?.retryAfterSeconds
-        return serverHint?.times(1_000) ?: delayMillis(attempt, random)
+        if (serverHint == null || serverHint <= 0) return delayMillis(attempt, random)
+        val hintMillis = if (serverHint > Long.MAX_VALUE / 1_000) Long.MAX_VALUE else serverHint * 1_000
+        return maxOf(baseDelayMillis, hintMillis)
     }
 
     companion object {

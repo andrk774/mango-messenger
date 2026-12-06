@@ -22,4 +22,5 @@
     <string name="callactivity_text_1">Проверяем доступ к звонку…</string>
     <string name="callactivity_text_2">Звонки пока недоступны. Проверьте сеть и настройку сервера звонков.</string>
     <string name="callactivity_text_3">Не удалось загрузить звонок. Проверьте доступ к серверу Mango.</string>
+    <string name="nav_boards">Доски</string>
 </resources>

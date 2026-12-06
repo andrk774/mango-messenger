@@ -44,6 +44,7 @@ class TokenService(
         .withIssuer(config.issuer)
         .withAudience(config.audience)
         .withClaimPresence(CLAIM_SESSION)
+        .withClaimPresence("exp")
         .build()
 
     val issuer: String get() = config.issuer
@@ -141,7 +142,8 @@ class TokenService(
         val decoded = verifier.verify(token)
         val userId = decoded.subject?.let(UUID::fromString)
         val sessionId = decoded.getClaim(CLAIM_SESSION).asString()?.let(UUID::fromString)
-        if (userId != null && sessionId != null) AccessClaims(userId, sessionId) else null
+        val expiresAt = decoded.expiresAtAsInstant
+        if (userId != null && sessionId != null && expiresAt != null) AccessClaims(userId, sessionId, expiresAt) else null
     } catch (_: JWTVerificationException) {
         null
     } catch (_: IllegalArgumentException) {
@@ -160,4 +162,4 @@ data class RefreshToken(val value: String, val hash: String, val expiresAt: Inst
 
 data class OneTimeToken(val value: String, val hash: String)
 
-data class AccessClaims(val userId: UUID, val sessionId: UUID)
+data class AccessClaims(val userId: UUID, val sessionId: UUID, val expiresAt: Instant)

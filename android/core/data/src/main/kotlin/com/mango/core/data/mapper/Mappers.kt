@@ -79,6 +79,7 @@ fun MessageEntity.toDomain(
     editedAt = editedAt?.let(Instant::ofEpochMilli),
     deletedAt = deletedAt?.let(Instant::ofEpochMilli),
     createdAt = Instant.ofEpochMilli(createdAt),
+    historyOrigin = historyOrigin,
 )
 
 fun ConversationWithPreview.toDomain(): Conversation = Conversation(
@@ -108,6 +109,8 @@ fun ConversationWithPreview.toDomain(): Conversation = Conversation(
     draft = conversation.draft,
     updatedAt = Instant.ofEpochMilli(conversation.updatedAt),
     myRole = conversation.myRole,
+    isFavourite = conversation.isFavourite,
+    e2eeRequired = conversation.e2eeRequired,
 )
 
 fun TaskEntity.toDomain(

@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ChatBubbleOutline
@@ -57,6 +59,8 @@ fun ConversationListItem(
     presence: PresenceStatus? = null,
     unreadCount: Int = 0,
     isMuted: Boolean = false,
+    isFavourite: Boolean = false,
+    onFavourite: (() -> Unit)? = null,
     lastMessageSenderPrefix: String? = null,
     deliveryStatus: MessageDeliveryStatus? = null,
     isTyping: Boolean = false,
@@ -91,7 +95,7 @@ fun ConversationListItem(
             imageUrl = avatarUrl,
             seed = avatarSeed,
             presence = presence,
-            size = 58.dp,
+            size = 50.dp,
         )
         Spacer(Modifier.width(12.dp))
 
@@ -155,6 +159,12 @@ fun ConversationListItem(
             if (unreadCount > 0) {
                 Spacer(Modifier.height(4.dp))
                 UnreadBadge(count = unreadCount, muted = isMuted)
+            }
+            if (onFavourite != null) androidx.compose.material3.IconButton(onClick = onFavourite, modifier = Modifier.size(48.dp)) {
+                Icon(if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    contentDescription = if (isFavourite) "Убрать из избранного" else "В избранное",
+                    tint = if (isFavourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(20.dp))
             }
         }
     }

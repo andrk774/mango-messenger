@@ -1,0 +1,1 @@
+{"phase":"web-oidc-implemented-isolated-runtime","date":"2026-11-30","productionDeployed":false,"nativeOidc":false,"autoLogin":true,"tests":"21 app integration tests plus common/auth PASS","next":"shared real-Keycloak browser acceptance"}

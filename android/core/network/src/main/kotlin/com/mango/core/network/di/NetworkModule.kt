@@ -97,6 +97,9 @@ object NetworkModule {
         authInterceptor: AuthInterceptor,
         tokenAuthenticator: TokenAuthenticator,
     ): OkHttpClient = base.newBuilder()
+        // Authenticator waits for async refresh: it must have its own request
+        // slots, even when all authenticated per-host slots are occupied.
+        .dispatcher(okhttp3.Dispatcher())
         .addInterceptor(authInterceptor)
         .addInterceptor { chain ->
             val configured=if((chain.request().url.encodedPath.endsWith("/transcript") || chain.request().url.encodedPath.endsWith("/ai/images"))) chain.withReadTimeout(190,TimeUnit.SECONDS) else chain
@@ -153,6 +156,10 @@ object NetworkModule {
     @Singleton
     fun provideMessagingApi(@AuthenticatedClient retrofit: Retrofit): MessagingApi =
         retrofit.create(MessagingApi::class.java)
+
+    @Provides @Singleton
+    fun provideE2eeApi(@AuthenticatedClient retrofit: Retrofit): com.mango.core.network.e2ee.E2eeApi =
+        retrofit.create(com.mango.core.network.e2ee.E2eeApi::class.java)
 
     @Provides
     @Singleton

@@ -226,6 +226,26 @@ class TaskSyncTest {
     // ─────────────────────── события журнала ───────────────────────
 
     @Test
+    fun `interrupted catchup reports failure and resumes at the committed page`() = runTest {
+        val first = OutboxJson.encodeToString(taskEvent(1, "TASK_CREATED", serverTask(version = 1)))
+        respond(200, """{"events":[$first],"lastEventId":1,"hasMore":true}""")
+        respond(503, """{"code":"UNAVAILABLE"}""")
+
+        assertTrue(engine.catchUp() is com.mango.core.common.Outcome.Failure)
+        assertEquals(1L, engine.currentCursor())
+        assertEquals(1L, database.taskDao().findById(taskId)!!.version)
+
+        val next = OutboxJson.encodeToString(taskEvent(2, "TASK_UPDATED", serverTask(version = 2)))
+        respond(200, """{"events":[$next],"lastEventId":2,"hasMore":false}""")
+        assertTrue(engine.catchUp() is com.mango.core.common.Outcome.Success)
+        assertEquals(2L, engine.currentCursor())
+        assertEquals(2L, database.taskDao().findById(taskId)!!.version)
+        server.takeRequest()
+        server.takeRequest()
+        assertEquals("1", server.takeRequest().url.queryParameter("since"))
+    }
+
+    @Test
     fun `assignment event shows another authors task in recipients mine list`() = runTest {
         val assigned = serverTask(version = 2,
             assignees = """[{"userId":"$me","username":"me","displayName":"Я"}]""")

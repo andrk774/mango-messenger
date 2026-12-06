@@ -16,10 +16,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.sp
 
 /** Web links are selected first, so opening a browser is always an explicit action. */
 @Composable
-internal fun LinkedMessageText(text: String, color: Color) {
+internal fun LinkedMessageText(text: String, color: Color, textSize: Int = 16) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     var selected by remember(text) { mutableStateOf<String?>(null) }
@@ -40,7 +41,7 @@ internal fun LinkedMessageText(text: String, color: Color) {
             }
         }
     }
-    Text(annotated, style = MaterialTheme.typography.bodyLarge, color = color)
+    Text(annotated, style = MaterialTheme.typography.bodyLarge, fontSize = textSize.sp, lineHeight = (textSize + 6).sp, color = color)
     selected?.let { url ->
         AlertDialog(onDismissRequest = { selected = null }, title = { Text("Ссылка") },
             text = { Text(error ?: url) },

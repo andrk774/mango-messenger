@@ -22,17 +22,18 @@ function startRealtime(){
  ws.onerror=()=>{if(liveCurrent(c))liveState.textContent='Нет соединения · повторяем';};
 }
 function queueLiveSync(c){c.pending=true;if(c.busy||c.syncTimer)return;c.syncTimer=setTimeout(()=>{c.syncTimer=null;drainLiveSync(c);},80);}
-function clearUnavailableChat(){resetMedia();replyDraft=null;renderReply();selected=null;messages.clear();pending=null;$('messages').replaceChildren(node('p','Чат больше недоступен.','empty'));$('composer').hidden=true;$('chat-info').hidden=true;$('chat-title').textContent='Выберите чат';$('message-text').value='';$('attachment').value='';}
+function clearUnavailableChat(){resetMedia();replyDraft=null;renderReply();selected=null;messages.clear();resetHistoryPage();pending=null;$('messages').replaceChildren(node('p','Чат больше недоступен.','empty'));$('composer').hidden=true;$('chat-info').hidden=true;$('chat-title').textContent='Выберите чат';$('message-text').value='';$('attachment').value='';}
 async function drainLiveSync(c){
  if(!liveCurrent(c)||c.busy)return;c.busy=true;
  try{do{c.pending=false;let more=true;while(more&&liveCurrent(c)){
    let page;try{page=await api('/sync?since='+liveCursor+'&limit=500');}catch(e){if(e.status===410&&liveCurrent(c)){liveCursor=0;messages.clear();continue;}throw e;}
    if(!liveCurrent(c))return;
-   for(const event of page.events||[]){const p=event.payload||{};if(p.message&&p.message.conversationId===selected?.id)messages.set(p.message.id,p.message);if(p.messageId&&p.deletedAt&&messages.has(p.messageId)){const m=messages.get(p.messageId);messages.set(m.id,{...m,deletedAt:p.deletedAt,body:null,attachments:[]});}}
+   const protectedSelection=selected&&await protectedChatRequired(selected);
+   for(const event of (protectedSelection?[]:page.events||[])){const p=event.payload||{};if(p.message&&p.message.conversationId===selected?.id)messages.set(p.message.id,p.message);if(p.messageId&&p.deletedAt&&messages.has(p.messageId)){const m=messages.get(p.messageId);messages.set(m.id,{...m,deletedAt:p.deletedAt,body:null,attachments:[]});}}
    liveCursor=page.lastEventId;more=page.hasMore;
   }
   if(!liveCurrent(c))return;await loadChats();if(!liveCurrent(c))return;
-  if(selected&&!chats.some(chat=>chat.id===selected.id))clearUnavailableChat();
+  if(selected){const current=chats.find(chat=>chat.id===selected.id);if(current)selected=current;else clearUnavailableChat();}
   if(selected)await loadMessages();if(screen==='tasks')await loadTasks();
   if(liveCurrent(c)&&c.ws.readyState===WebSocket.OPEN)c.ws.send(JSON.stringify({type:'ACK',eventId:liveCursor}));
  }while(c.pending&&liveCurrent(c));
@@ -47,7 +48,7 @@ const logoutBeforeLive=logoutLocal;logoutLocal=function(){stopRealtime();logoutB
 
 // Search uses its own paginated results; it never replaces or marks history as read.
 const searchChatButton=btn('Поиск',searchChat);searchChatButton.id='chat-search';document.querySelector('.conversation-header').append(searchChatButton);
-async function searchChat(){if(!selected)return;const chatId=selected.id,version=epoch,body=modal('Поиск в чате'),f=node('form'),q=field(f,'q','Текст сообщения'),results=node('div');let before=null,searchVersion=0,lastQuery='';const more=btn('Загрузить ещё',()=>run(false));more.hidden=true;
+async function searchChat(){if(!selected)return;if(await protectedChatRequired(selected)){toast('Поиск выполняется только по локально сохранённой защищённой истории');const body=modal('Поиск на этом устройстве'),form=node('form'),q=field(form,'q','Текст сообщения'),list=node('div');submit(form,'Найти',async()=>{const items=await (await window.mangoE2ee.client()).messages(selected.id);list.replaceChildren();for(const m of items.filter(m=>m.body.toLowerCase().includes(q.value.trim().toLowerCase())))list.append(node('p',m.body));});body.append(form,list);return;}const chatId=selected.id,version=epoch,body=modal('Поиск в чате'),f=node('form'),q=field(f,'q','Текст сообщения'),results=node('div');let before=null,searchVersion=0,lastQuery='';const more=btn('Загрузить ещё',()=>run(false));more.hidden=true;
  async function run(reset){const query=q.value.trim();if(!query)return;if(reset){before=null;lastQuery=query;searchVersion++;results.replaceChildren();}else if(query!==lastQuery)return;const requestVersion=searchVersion;const data=await api('/conversations/'+chatId+'/messages/search?q='+encodeURIComponent(query)+'&limit=50'+(before?'&beforeSeq='+before:''));if(version!==epoch||selected?.id!==chatId||requestVersion!==searchVersion||!results.isConnected)return;for(const m of data.items){const box=node('article',undefined,'message');box.append(node('strong',m.senderName),linkText(m.body||''),node('p',date(m.createdAt),'small muted'));results.append(box);}if(!data.items.length&&reset)results.append(node('p','Ничего не найдено'));more.hidden=data.items.length<50;if(data.items.length)before=Math.min(...data.items.map(m=>m.seq));}
  submit(f,'Найти',()=>run(true));body.append(f,results,more);
 }

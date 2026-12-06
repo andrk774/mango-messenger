@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- WebRTC in the call WebView needs audio routing as well as microphone access. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -30,7 +32,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Mango.Starting">
 
-        <activity android:name=".ui.conversation.CallActivity" android:exported="false" />
+        <!-- Keep the live WebRTC connection when the call's WebView changes size. -->
+        <activity android:name=".ui.settings.GiftsActivity" android:exported="false" />
+        <activity android:name=".ui.conversation.CallActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -95,5 +100,5 @@
                 android:value="androidx.startup"
                 tools:node="remove" />
         </provider>
-    </application>
+    <activity android:name=".MangoLoginActivity" android:exported="false"/><activity android:name=".MangoLoginCallbackActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="com.mango.messenger" android:host="login"/></intent-filter></activity></application>
 </manifest>

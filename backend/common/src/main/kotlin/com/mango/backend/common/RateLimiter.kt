@@ -96,6 +96,9 @@ class InMemoryRateLimiter(private val time: TimeSource = SystemTime) : RateLimit
  * при настоящей проблеме с паролем.
  */
 object RateLimits {
+    const val MESSAGE_SEND_LIMIT = 60
+    val MESSAGE_SEND_WINDOW: Duration = Duration.ofMinutes(1)
+
     val LOGIN_LIMIT = 5
     val LOGIN_WINDOW: Duration = Duration.ofMinutes(15)
 

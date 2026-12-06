@@ -45,7 +45,6 @@ fun SettingsScreen(onSignOut:()->Unit,onContacts:()->Unit,onNotifications:()->Un
     var password by remember {mutableStateOf(false)}
     var menu by remember {mutableStateOf(false)}
     val scroll=rememberScrollState()
-    val showProfileTitle by remember { derivedStateOf { scroll.value > 240 } }
     var handledRootRequest by rememberSaveable { mutableIntStateOf(openRootRequest) }
     LaunchedEffect(openRootRequest) {
         if (handledRootRequest != openRootRequest) {
@@ -65,10 +64,14 @@ fun SettingsScreen(onSignOut:()->Unit,onContacts:()->Unit,onNotifications:()->Un
     }
     LaunchedEffect(user?.id) {viewModel.refreshAdminAccess()}
     LaunchedEffect(Unit) {viewModel.refreshAccount()}
-    BackHandler(page!=null) {page=null}
+    val goBack: () -> Unit = { page = when(page) {
+        "Политика конфиденциальности", "Пользовательское соглашение" -> "Конфиденциальность"
+        else -> null
+    } }
+    BackHandler(page!=null, onBack=goBack)
     Scaffold(modifier=modifier,containerColor=MaterialTheme.colorScheme.surfaceContainer,
-        topBar={TopAppBar(title={if(page!=null || showProfileTitle) Text(page ?: user?.displayName ?: "Профиль")},
-            navigationIcon={if(page!=null) IconButton(onClick={page=null}) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"Назад")}},
+        topBar={TopAppBar(title={Text(page ?: "Настройки",maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)},
+            navigationIcon={if(page!=null) IconButton(onClick=goBack) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"Назад")}},
             actions={if(page==null) Box {
                 IconButton(onClick={menu=true}) {Icon(Icons.Default.MoreHoriz,"Меню профиля")}
                 DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
@@ -78,44 +81,57 @@ fun SettingsScreen(onSignOut:()->Unit,onContacts:()->Unit,onNotifications:()->Un
             }},colors=TopAppBarDefaults.topAppBarColors(containerColor=MaterialTheme.colorScheme.surfaceContainer))}) {padding->
         Column(Modifier.padding(padding).verticalScroll(if(page==null)scroll else rememberScrollState())) {
             if(page==null) {
-                Column(Modifier.fillMaxWidth().padding(bottom=20.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                SettingsGroup { Row(Modifier.fillMaxWidth().clickable {edit=true}.padding(16.dp), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(16.dp)) {
                     Box {
-                        MangoAvatar(user?.initials ?: "?", imageUrl=user?.avatarUrl,seed=user?.id?.value ?: "me",size=80.dp)
-                        FilledIconButton(onClick={picker.launch("image/*")},enabled=!avatarBusy,modifier=Modifier.align(Alignment.BottomEnd)) {Icon(Icons.Default.PhotoCamera,"Изменить фото")}
+                        MangoAvatar(user?.initials ?: "?", imageUrl=user?.avatarUrl,seed=user?.id?.value ?: "me",size=64.dp)
+                        FilledIconButton(onClick={picker.launch("image/*")},enabled=!avatarBusy,modifier=Modifier.align(Alignment.BottomEnd).size(32.dp)) {Icon(Icons.Default.PhotoCamera,"Изменить фото",modifier=Modifier.size(18.dp))}
                     }
-                    Text(user?.displayName ?: "Профиль",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,
-                        modifier=Modifier.padding(top=12.dp).clickable {edit=true})
-                    Text("Мой профиль",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.weight(1f)) {
+                    Text(user?.displayName ?: "Профиль",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                    Text(user?.username?.let {"@$it"} ?: "Мой профиль",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Изменить профиль",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
+                    }
                     avatarMessage?.let {Text(it,Modifier.padding(12.dp))}
+                } }
+                SectionHeader("Основное")
+                SettingsGroup {
+                    SettingsLink("Уведомления",Icons.Default.Notifications) {page="Уведомления"}
+                    SettingsLink("Конфиденциальность",Icons.Default.Lock) {page="Конфиденциальность"}
+                    SettingsLink("Внешний вид",Icons.Default.Palette) {page="Внешний вид"}
+                    SettingsLink("Данные и память",Icons.Default.Storage) {page="Данные и память"}
                 }
-                Surface {
+                SectionHeader("Общение")
+                SettingsGroup {
+                    SettingsLink(androidx.compose.ui.res.stringResource(com.mango.messenger.R.string.nav_contacts),Icons.Default.Person,onClick=onContacts)
+                    SettingsLink("Люди рядом",Icons.Default.NearMe,onClick=onNearby)
+                    SettingsLink("Центр уведомлений",Icons.Default.Notifications,onClick=onNotifications)
+                }
+                SectionHeader("Аккаунт")
+                SettingsGroup {
                     Column {
-                        SectionHeader("Аккаунт")
                         ListItem(headlineContent={Text(profile?.email ?: if(error!=null) "Не удалось загрузить email" else "Загрузка…")},supportingContent={Text("Электронная почта")})
                         if(profile==null&&error!=null) TextButton(onClick=viewModel::refreshProfile) {Text("Повторить загрузку")}
                         ListItem(modifier=Modifier.clickable {edit=true},headlineContent={Text("@${user?.username.orEmpty()}")},supportingContent={Text("Имя пользователя")})
                         ListItem(modifier=Modifier.clickable {edit=true},headlineContent={Text(user?.bio?.takeIf {it.isNotBlank()} ?: "О себе")},supportingContent={Text("Нажмите, чтобы изменить профиль")})
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                SectionHeader("Возможности Mango")
+                SettingsGroup {
                 SettingsLink("Mango Premium",Icons.Default.WorkspacePremium) {page="Mango Premium"}
+                SettingsLink("Подарки",Icons.Default.CardGiftcard) {
+                    context.startActivity(android.content.Intent(context,GiftsActivity::class.java))
+                }
                 SettingsLink("Баллы Mango · ${account.balance?.points ?: "…"}",Icons.Default.Star) {page="Баллы и подписка"}
-                Spacer(Modifier.height(12.dp))
                 SettingsLink("Реферальная программа",Icons.Default.PersonAdd) {page="Реферальная программа"}
                 SettingsLink("Промокоды",Icons.Default.Redeem) {page="Промокоды"}
-                SettingsLink(androidx.compose.ui.res.stringResource(com.mango.messenger.R.string.nav_contacts),Icons.Default.Person,onClick=onContacts)
-                SettingsLink("Люди рядом",Icons.Default.NearMe,onClick=onNearby)
-                SettingsLink("Центр уведомлений",Icons.Default.Notifications,onClick=onNotifications)
-                Spacer(Modifier.height(12.dp))
-                SettingsLink("Внешний вид",Icons.Default.Palette) {page="Внешний вид"}
+                }
+                SectionHeader("Приложение")
+                SettingsGroup {
                 SettingsLink("Иконка приложения",Icons.Default.Image) {page="Иконка приложения"}
-                SettingsLink("Фон чата",Icons.Default.Wallpaper) {page="Фон чата"}
-                SettingsLink(androidx.compose.ui.res.stringResource(com.mango.messenger.R.string.nav_notifications),Icons.Default.Notifications) {page="Уведомления"}
-                SettingsLink("Данные и синхронизация",Icons.Default.Storage) {page="Данные и синхронизация"}
-                SettingsLink("Конфиденциальность",Icons.Default.Lock) {page="Конфиденциальность"}
                 SettingsLink("Служба поддержки",Icons.AutoMirrored.Filled.HelpOutline) {page="Служба поддержки"}
                 if(adminAccess) SettingsLink("Админ-панель",Icons.Default.AdminPanelSettings) {
                     context.startActivity(android.content.Intent(context,AdminPanelActivity::class.java))
+                }
                 }
                 TextButton(onClick=onSignOut,modifier=Modifier.fillMaxWidth().padding(16.dp)) {Text("Выйти из аккаунта",color=MaterialTheme.colorScheme.error)}
                 Text("Mango ${com.mango.messenger.BuildConfig.VERSION_NAME}",Modifier.align(Alignment.CenterHorizontally).padding(bottom=24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -135,10 +151,7 @@ fun SettingsScreen(onSignOut:()->Unit,onContacts:()->Unit,onNotifications:()->Un
                 "Пользовательское соглашение" -> LegalDocument(termsText)
                 "Фон чата" -> ChatBackgroundSettings(state.settings.chatBackground,viewModel::setChatBackground)
                 "Баллы и подписка" -> SubscriptionCard(viewModel)
-                "Внешний вид" -> SettingsGroup {
-                    ThemeModeSelector(state.settings.themeMode,viewModel::setThemeMode)
-                    SwitchRow("Динамические цвета",state.settings.dynamicColorEnabled,viewModel::setDynamicColor,"Подстраивать палитру под обои")
-                }
+                "Внешний вид" -> AppearanceSettings(state.settings,viewModel)
                 "Уведомления" -> SettingsGroup {
                     SwitchRow("Новые сообщения",state.settings.messageNotificationsEnabled,viewModel::setMessageNotifications)
                     SwitchRow("Задачи и напоминания",state.settings.taskNotificationsEnabled,viewModel::setTaskNotifications)
@@ -150,10 +163,7 @@ fun SettingsScreen(onSignOut:()->Unit,onContacts:()->Unit,onNotifications:()->Un
                     SwitchRow("Отправлять отчёты о прочтении",state.settings.sendReadReceipts,viewModel::setReadReceipts)
                     SwitchRow("Показывать, что я печатаю",state.settings.sendTypingIndicator,viewModel::setTypingIndicator)
                 }
-                "Данные и синхронизация" -> SettingsGroup {
-                    SwitchRow("Загружать медиа только по Wi-Fi",state.settings.autoDownloadMediaOnWifiOnly,viewModel::setWifiOnlyMedia)
-                    SyncStatusRow(state.sync)
-                }
+                "Данные и память" -> DataStorageSettings(state.sync,state.settings,viewModel)
             }
         }
     }

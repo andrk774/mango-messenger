@@ -24,16 +24,18 @@ internal fun RoutingContext.browserSession(): Boolean {
     return true
 }
 
-internal fun RoutingContext.browserRefresh(): String = call.request.cookies[COOKIE] ?: throw AppException.Unauthorized()
+internal fun RoutingContext.browserRefresh(): String = call.request.cookies[browserCookieName()] ?: throw AppException.Unauthorized()
+
+private fun RoutingContext.browserCookieName(): String = if ((call.request.headers["Host"] ?: call.request.local.serverHost).substringBefore(':') in setOf("localhost", "127.0.0.1")) COOKIE else "__Host-messenger_session"
 
 internal fun RoutingContext.setBrowserSession(token: String, expires: Instant) {
     // HTTP is supported only for loopback development. Real hosts always require HTTPS.
-    val host = call.request.headers["Host"].orEmpty().substringBefore(':')
+    val host = (call.request.headers["Host"] ?: call.request.local.serverHost).substringBefore(':')
     call.response.cookies.append(Cookie(
-        name = COOKIE, value = token, path = "/v1/auth", httpOnly = true,
+        name = browserCookieName(), value = token, path = if (browserCookieName() == COOKIE) "/v1/auth" else "/", httpOnly = true,
         secure = host !in setOf("localhost", "127.0.0.1"),
         maxAge = Duration.between(Instant.now(), expires).seconds.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(),
-        extensions = mapOf("SameSite" to "Strict"),
+        extensions = mapOf("SameSite" to if (browserCookieName() == COOKIE) "Strict" else "Lax"),
     ))
 }
 

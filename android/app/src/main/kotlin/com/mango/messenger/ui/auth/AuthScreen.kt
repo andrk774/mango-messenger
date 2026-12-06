@@ -2,6 +2,9 @@ package com.mango.messenger.ui.auth
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +18,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.mango.core.designsystem.component.MangoPasswordField
 import com.mango.core.designsystem.component.MangoPrimaryButton
 import com.mango.core.designsystem.component.MangoTextButton
@@ -52,7 +60,22 @@ fun AuthScreen(
         return
     }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val mangoLogin = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val code = result.data?.getStringExtra("code").orEmpty()
+            val verifier = result.data?.getStringExtra("verifier").orEmpty()
+            if (code.isNotBlank() && verifier.isNotBlank()) viewModel.mangoLogin(code, verifier)
+        } else result.data?.getStringExtra("error")?.let(viewModel::browserError)
+    }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            viewModel.refreshLoginOptions()
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -66,6 +89,23 @@ fun AuthScreen(
     Scaffold(
         modifier = modifier,
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            Box(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                FilledTonalIconButton(
+                    onClick = { offline = true },
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WifiOff,
+                        contentDescription = "Общаться без интернета",
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+        },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -77,7 +117,6 @@ fun AuthScreen(
             verticalArrangement = Arrangement.Center,
         ) {
             Spacer(Modifier.height(28.dp))
-            androidx.compose.material3.TextButton(onClick = { offline = true }) { Text("Общаться без интернета") }
             com.mango.core.designsystem.component.MangoArtwork()
             Spacer(Modifier.height(16.dp))
 
@@ -103,7 +142,9 @@ fun AuthScreen(
             Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally) {
 
             when (state.step) {
-                AuthStep.LOGIN -> LoginForm(state, viewModel)
+                AuthStep.LOGIN -> LoginForm(state, viewModel) {
+                    mangoLogin.launch(android.content.Intent(context, com.mango.messenger.MangoLoginActivity::class.java))
+                }
                 AuthStep.REGISTER -> RegisterForm(state, viewModel)
                 AuthStep.VERIFY_EMAIL -> VerifyForm(state, viewModel)
             }
@@ -115,7 +156,7 @@ fun AuthScreen(
 }
 
 @Composable
-private fun LoginForm(state: AuthUiState, viewModel: AuthViewModel) {
+private fun LoginForm(state: AuthUiState, viewModel: AuthViewModel, onMangoLogin: () -> Unit) {
     MangoTextField(
         value = state.email,
         onValueChange = viewModel::onEmailChange,
@@ -142,6 +183,18 @@ private fun LoginForm(state: AuthUiState, viewModel: AuthViewModel) {
         loading = state.isBusy,
         modifier = Modifier.fillMaxWidth(),
     )
+    if (state.mangoLoginAvailable) {
+        Spacer(Modifier.height(12.dp))
+        androidx.compose.material3.Button(
+            onClick = onMangoLogin,
+            enabled = !state.isBusy,
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                containerColor = androidx.compose.ui.graphics.Color(0xFFFFCF42),
+                contentColor = androidx.compose.ui.graphics.Color(0xFF24342C),
+            ),
+        ) { Text("Войти с Mango ID") }
+    }
     Spacer(Modifier.height(8.dp))
 
     MangoTextButton(

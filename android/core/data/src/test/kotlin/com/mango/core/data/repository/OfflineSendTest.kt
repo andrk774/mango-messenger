@@ -78,6 +78,13 @@ class OfflineSendTest {
         override val default = dispatcher
     }
 
+    private var encryptedFailure: String? = null
+    private val encrypted = object : com.mango.core.data.e2ee.EncryptedChatGateway {
+        override suspend fun required(group: String) = database.conversationDao().findById(group)?.e2eeRequired == true
+        override suspend fun send(group: String, text: String, reply: String?): String = error(encryptedFailure ?: "Keys unavailable")
+        override suspend fun sync(group: String): Int = error("Keys unavailable")
+    }
+
     private val conversationId = ConversationId("conv-1")
 
     @Before
@@ -109,6 +116,7 @@ class OfflineSendTest {
             time = time,
             dispatchers = testDispatchers,
             logger = NoOpLogger(),
+            encrypted = encrypted,
         )
         taskRepository = LocalTaskRepository(
             database = database,
@@ -140,6 +148,20 @@ class OfflineSendTest {
 
     @After
     fun tearDown() = database.close()
+
+    @Test
+    fun `protected chat never queues plaintext when keys are missing`() = runTest {
+        val chat = checkNotNull(database.conversationDao().findById(conversationId.value))
+        database.conversationDao().upsertFromServer(chat.copy(e2eeRequired = true))
+        assertTrue(messageRepository.sendText(conversationId, "Must stay private") is Outcome.Failure)
+        assertTrue(messageRepository.sendAttachment(conversationId, android.net.Uri.parse("file:///not-read"), "Private caption") is Outcome.Failure)
+        assertTrue(messageRepository.loadHistory(conversationId, null, 100) is Outcome.Failure)
+        assertTrue(messageRepository.observeRecentMessages(conversationId).first().isEmpty())
+        assertEquals(0, database.outboxDao().all().size)
+        // A stale bootstrap response cannot clear the locally pinned protection flag.
+        database.conversationDao().upsertFromServer(chat.copy(e2eeRequired = false))
+        assertTrue(database.conversationDao().findById(conversationId.value)!!.e2eeRequired)
+    }
 
     @Test
     fun `sending a message offline stores it locally and queues the operation`() = runTest {
@@ -555,6 +577,7 @@ class OfflineSendTest {
                 override suspend fun conversations(limit: Int) = fail()
                 override suspend fun createConversation(body: CreateConversationRequestDto) = fail()
                 override suspend fun conversation(id: String) = fail()
+                override suspend fun setFavourite(id: String, request: com.mango.core.network.dto.FavouriteRequestDto) = fail()
                 override suspend fun members(id: String) = fail()
                 override suspend fun renameConversation(id: String, body: com.mango.core.network.dto.UpdateConversationRequestDto) = fail()
                 override suspend fun addMembers(id: String, body: com.mango.core.network.dto.AddMembersRequestDto) = fail()

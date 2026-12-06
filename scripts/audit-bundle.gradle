@@ -1,0 +1,13 @@
+allprojects {
+    afterEvaluate {
+        if (path == ':app') {
+            tasks.register('auditBundle', Copy) {
+                dependsOn tasks.named('testClasses')
+                from(configurations.testRuntimeClasspath) { into 'lib' }
+                from(sourceSets.test.output) { into 'classes' }
+                from(sourceSets.main.output) { into 'classes' }
+                into rootProject.layout.buildDirectory.dir('audit-bundle')
+            }
+        }
+    }
+}

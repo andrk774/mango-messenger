@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mango.core.designsystem.theme.BubbleShapes
 import com.mango.core.designsystem.theme.MangoTheme
 import com.mango.core.model.MessageDeliveryStatus
@@ -64,16 +65,16 @@ fun MessageBubble(
     isGroupedWithPrevious: Boolean = false,
     onReactionClick: ((String) -> Unit)? = null,
     mediaContent: (@Composable () -> Unit)? = null,
+    backgroundColor: androidx.compose.ui.graphics.Color? = null,
+    foregroundColor: androidx.compose.ui.graphics.Color? = null,
+    textSize: Int = 16,
 ) {
     val inlineMeta = !isDeleted && !text.isNullOrEmpty() && mediaContent == null && reactions.isEmpty()
     val semantic = MangoTheme.semanticColors
-    val bubbleColor = if (isOutgoing) semantic.outgoingBubble else semantic.incomingBubble
-    val contentColor = if (isOutgoing) semantic.onOutgoingBubble else semantic.onIncomingBubble
-    val shape = when {
-        isGroupedWithPrevious -> BubbleShapes.grouped
-        isOutgoing -> BubbleShapes.outgoing
-        else -> BubbleShapes.incoming
-    }
+    val bubbleColor = backgroundColor ?: if (isOutgoing) semantic.outgoingBubble else semantic.incomingBubble
+    val contentColor = foregroundColor ?: if (isOutgoing) semantic.onOutgoingBubble else semantic.onIncomingBubble
+    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp,
+        bottomStart = if (isOutgoing) 18.dp else 5.dp, bottomEnd = if (isOutgoing) 5.dp else 18.dp)
 
     val accessibilityLabel = buildString {
         append(if (isOutgoing) "Исходящее сообщение" else "Входящее сообщение")
@@ -107,7 +108,7 @@ fun MessageBubble(
                 .width(IntrinsicSize.Max)
                 .clip(shape)
                 .background(bubbleColor)
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
                 .semantics { contentDescription = accessibilityLabel },
         ) {
             if (senderName != null && !isOutgoing && !isGroupedWithPrevious) {
@@ -135,12 +136,12 @@ fun MessageBubble(
             } else if (!text.isNullOrEmpty()) {
                 if (inlineMeta) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                        LinkedMessageText(text = text, color = contentColor)
+                        LinkedMessageText(text = text, color = contentColor, textSize = textSize)
                         MessageMetaRow(timeLabel, isEdited, isPinned, isOutgoing, deliveryStatus, contentColor,
                             modifier = Modifier.align(Alignment.Bottom))
                     }
                 } else {
-                    LinkedMessageText(text = text, color = contentColor)
+                    LinkedMessageText(text = text, color = contentColor, textSize = textSize)
                 }
             }
 
@@ -239,6 +240,8 @@ private fun MessageMetaRow(
         Text(
             text = timeLabel,
             style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
             color = contentColor.copy(alpha = 0.7f),
         )
         if (isOutgoing) {

@@ -44,6 +44,12 @@ import retrofit2.http.Query
  */
 interface AuthApi {
 
+    @GET("v1/auth/options")
+    suspend fun options(): Response<com.mango.core.network.dto.AuthOptionsDto>
+
+    @POST("v1/auth/mobile/exchange")
+    suspend fun mobileExchange(@Body body: com.mango.core.network.dto.MobileExchangeRequestDto): Response<TokenPairDto>
+
     @POST("v1/auth/register")
     suspend fun register(@Body body: RegisterRequestDto): Response<AcceptedDto>
 
@@ -95,6 +101,9 @@ interface AuthApi {
 }
 
 interface MessagingApi {
+    @PUT("v1/conversations/{id}/favourite")
+    suspend fun setFavourite(@Path("id") id: String, @Body request: com.mango.core.network.dto.FavouriteRequestDto): Response<ConversationDto>
+
     @PUT("v1/messages/{id}/reactions")
     suspend fun react(@Path("id") id: String, @Body request: com.mango.core.network.dto.ReactionRequestDto): Response<MessageDto>
 

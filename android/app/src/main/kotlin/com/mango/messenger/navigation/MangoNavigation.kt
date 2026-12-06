@@ -1,5 +1,7 @@
 package com.mango.messenger.navigation
 
+import androidx.compose.material.icons.filled.ViewKanban
+import androidx.compose.material.icons.outlined.ViewKanban
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 object Routes {
     const val CHATS = "chats"
     const val TASKS = "tasks"
+    const val BOARDS = "boards"
     const val CONTACTS = "contacts"
     const val NOTIFICATIONS = "notifications"
     const val SETTINGS = "settings"
@@ -63,6 +66,12 @@ val topLevelDestinations = listOf(
         label = com.mango.messenger.R.string.nav_tasks,
         selectedIcon = Icons.Filled.Checklist,
         unselectedIcon = Icons.Outlined.Checklist,
+    ),
+    TopLevelDestination(
+        route = Routes.BOARDS,
+        label = com.mango.messenger.R.string.nav_boards,
+        selectedIcon = Icons.Filled.ViewKanban,
+        unselectedIcon = Icons.Outlined.ViewKanban,
     ),
     TopLevelDestination(
         route = Routes.SETTINGS,

@@ -80,8 +80,8 @@ services:
 
   backend:
     build:
-      context: ../../backend
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: backend/Dockerfile
     environment:
       MANGO_ENV: ${MANGO_ENV:-LOCAL}
       MANGO_HTTP_PORT: "8080"

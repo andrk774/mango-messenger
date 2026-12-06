@@ -42,3 +42,18 @@ recovery-password.txt
 __pycache__/
 *.py[cod]
 /scripts/chat-live-test-body.txt
+# React homepage build (the backend builds these resources during packaging).
+backend/landing/node_modules/
+backend/landing/dist/
+backend/landing/test-results/
+backend/landing/playwright-report/
+
+# Local publication artifacts and credentials
+/artifacts/
+/output/
+**/*.private.json
+**/*.private.env
+*.dpapi
+*.p12
+*.pfx
+crypto/**/output/

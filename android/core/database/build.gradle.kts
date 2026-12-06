@@ -11,6 +11,8 @@ android {
 dependencies {
     implementation(projects.core.model)
     implementation(projects.core.common)
+    implementation(projects.core.security)
+    implementation("net.zetetic:sqlcipher-android:4.21.0@aar")
     implementation(libs.room.paging)
     implementation(libs.paging.runtime)
 
@@ -18,4 +20,6 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.paging.testing)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }

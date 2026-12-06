@@ -29,10 +29,24 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class ChatFilter(val label: String) {
+    ALL("Все"), UNREAD("Непрочитанные"), FAVOURITES("Избранное"), GROUPS("Группы")
+}
+
+internal fun List<Conversation>.matchingFilter(filter: ChatFilter): List<Conversation> = filter { c ->
+    when (filter) {
+        ChatFilter.ALL -> true
+        ChatFilter.UNREAD -> c.unreadCount > 0
+        ChatFilter.FAVOURITES -> c.isFavourite
+        ChatFilter.GROUPS -> c.type == com.mango.core.model.ConversationType.GROUP
+    }
+}
+
 data class ChatsUiState(
     val isLoading: Boolean = true,
     val conversations: List<Conversation> = emptyList(),
     val searchQuery: String = "",
+    val filter: ChatFilter = ChatFilter.ALL,
     val sync: SyncSnapshot = SyncSnapshot(0, 0, null),
     val isRefreshing: Boolean = false,
 ) {
@@ -63,9 +77,32 @@ sealed interface ChatsEvent {
 
 @HiltViewModel
 class ChatsViewModel @Inject constructor(
+    private val accountFeatures: com.mango.core.network.AccountFeaturesRemote,
     private val conversationRepository: ConversationRepository,
     syncStatusRepository: SyncStatusRepository,
 ) : ViewModel() {
+
+
+    suspend fun textAiAvailable():Boolean = (accountFeatures.textAiStatus() as? Outcome.Success)?.value?.text == true
+    suspend fun textAi(request:com.mango.core.network.TextAiRequest):String = when(val result=accountFeatures.textAi(request)) {
+        is Outcome.Success -> result.value.text
+        is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
+    }
+
+    private val filter = MutableStateFlow(ChatFilter.ALL)
+    private val favouriteChanges = mutableSetOf<String>()
+
+    fun onFilterChange(value: ChatFilter) { filter.value = value }
+
+    fun toggleFavourite(conversation: Conversation) {
+        if (!favouriteChanges.add(conversation.id.value)) return
+        viewModelScope.launch {
+            try {
+                val result = conversationRepository.setFavourite(conversation.id, !conversation.isFavourite)
+                if (result is Outcome.Failure) _events.emit(ChatsEvent.Message(result.error.toOnlineOnlyMessage()))
+            } finally { favouriteChanges.remove(conversation.id.value) }
+        }
+    }
 
     private val searchQuery = MutableStateFlow("")
     private val isRefreshing = MutableStateFlow(false)
@@ -85,10 +122,12 @@ class ChatsViewModel @Inject constructor(
         searchQuery.debounce(150),
         syncStatusRepository.observeSnapshot(),
         isRefreshing,
-    ) { conversations, query, sync, refreshing ->
+        filter,
+    ) { conversations, query, sync, refreshing, selectedFilter ->
         ChatsUiState(
             isLoading = false,
-            conversations = conversations.filterByQuery(query),
+            conversations = conversations.filterByQuery(query).matchingFilter(selectedFilter),
+            filter = selectedFilter,
             searchQuery = query,
             sync = sync,
             isRefreshing = refreshing,

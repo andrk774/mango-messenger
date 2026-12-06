@@ -4,6 +4,9 @@ import com.mango.backend.common.ApiJson
 import com.mango.backend.common.AppException
 import com.mango.backend.common.Database
 import com.mango.backend.common.IdGenerator
+import com.mango.backend.common.RateLimiter
+import com.mango.backend.common.InMemoryRateLimiter
+import com.mango.backend.common.RateLimits
 import com.mango.backend.common.TimeSource
 import com.mango.backend.common.validate
 import com.mango.backend.sync.EventBus
@@ -36,6 +39,7 @@ class MessageService(
     private val eventBus: EventBus,
     private val ids: IdGenerator,
     private val time: TimeSource,
+    private val rateLimiter: RateLimiter = InMemoryRateLimiter(time),
 ) {
 
     suspend fun send(
@@ -69,6 +73,18 @@ class MessageService(
             requireLength(body, "body", max = MAX_BODY_LENGTH)
         }
 
+        // A retry of an accepted operation must still work after the send quota is exhausted.
+        // Check access before reading the idempotency record; recheck in the write transaction.
+        val accepted = database.readOnly { connection ->
+            repository.membership(connection, conversationId, userId)
+                ?: throw AppException.Forbidden("Чат недоступен")
+            repository.requireLegacyWritesAllowed(connection, conversationId)
+            repository.findByClientMsgId(connection, conversationId, userId, request.clientMsgId)
+        }
+        if (accepted != null) return SendResult(accepted, created = false)
+        val quota = rateLimiter.acquire("message-send:$userId", RateLimits.MESSAGE_SEND_LIMIT, RateLimits.MESSAGE_SEND_WINDOW)
+        if (!quota.allowed) throw AppException.RateLimited(quota.retryAfterSeconds)
+
         val now = time.now()
 
         val (result, events) = database.transaction { connection ->
@@ -82,6 +98,7 @@ class MessageService(
             if (!repository.lockConversation(connection, conversationId)) {
                 throw AppException.Forbidden("Чат недоступен")
             }
+            repository.requireLegacyWritesAllowed(connection, conversationId)
 
             repository.findByClientMsgId(connection, conversationId, userId, request.clientMsgId)
                 ?.let { return@transaction SendResult(it, created = false) to emptyList<StoredEvent>() }
@@ -193,6 +210,8 @@ class MessageService(
 
             repository.membership(connection, existing.conversationId, userId)
                 ?: throw AppException.Forbidden("Чат недоступен")
+            repository.lockConversation(connection, existing.conversationId)
+            repository.requireLegacyWritesAllowed(connection, existing.conversationId)
 
             // Править можно только свои сообщения. Права администратора
             // чата на это не распространяются: подмена чужих слов —
@@ -235,6 +254,7 @@ class MessageService(
             repository.membership(connection, existing.conversationId, userId) ?: throw AppException.Forbidden("Чат недоступен")
             repository.lockConversation(connection, existing.conversationId)
             val current = repository.messageById(connection, messageId) ?: throw AppException.NotFound("Сообщение")
+            repository.requireLegacyWritesAllowed(connection, existing.conversationId)
             if (current.deletedAt != null) throw AppException.Conflict("Сообщение удалено")
             repository.setReaction(connection, messageId, userId, request.emoji, request.add, time.now())
             val updated = repository.messageById(connection, messageId)!!

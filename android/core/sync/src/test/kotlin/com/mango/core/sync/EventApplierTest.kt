@@ -75,6 +75,46 @@ class EventApplierTest {
     fun tearDown() = database.close()
 
     @Test
+    fun `older batch never regresses the durable cursor or clears reset flag`() = runTest {
+        applier.applyBatch(listOf(messageCreated(20, "newer", 2)))
+        database.outboxDao().setNeedsReset("GLOBAL", true)
+        applier.applyBatch(listOf(messageCreated(10, "older", 1)))
+        val state = database.outboxDao().syncState("GLOBAL")!!
+        assertEquals(20L, state.lastEventId)
+        assertTrue(state.needsReset)
+    }
+
+    @Test
+    fun `malformed known event rolls back the whole batch and cursor`() = runTest {
+        applier.applyBatch(listOf(messageCreated(5, "initial", 1)))
+        val result = runCatching { applier.applyBatch(listOf(messageCreated(6, "must-rollback", 2), event(7, "MESSAGE_CREATED", "{}"))) }
+        assertTrue("A failed known event must not be acknowledged", result.isFailure)
+        assertNull(database.messageDao().findById("must-rollback"))
+        assertEquals(5L, database.outboxDao().syncState("GLOBAL")!!.lastEventId)
+    }
+
+    @Test
+    fun `realtime does not acknowledge missing journal events`() = runTest {
+        applier.applyBatch(listOf(messageCreated(5, "initial", 1)))
+        applier.applyRealtime(messageCreated(9, "realtime", 3))
+        assertNotNull(database.messageDao().findById("realtime"))
+        assertEquals(5L, database.outboxDao().syncState("GLOBAL")!!.lastEventId)
+        applier.applyBatch(listOf(messageCreated(7, "missing", 2), messageCreated(9, "realtime", 3)))
+        assertNotNull(database.messageDao().findById("missing"))
+        assertEquals(9L, database.outboxDao().syncState("GLOBAL")!!.lastEventId)
+    }
+
+    @Test
+    fun `journal replay cannot resurrect a message deleted over websocket`() = runTest {
+        val original=messageCreated(5,"deleted-message",1)
+        applier.applyBatch(listOf(original))
+        applier.applyRealtime(event(7,"MESSAGE_DELETED","""{"conversationId":"$conversationId","messageId":"deleted-message","seq":1,"deletedAt":"2026-11-12T10:05:00Z"}"""))
+        applier.applyRealtime(original.copy(id=6))
+        assertNotNull(database.messageDao().findById("deleted-message")!!.deletedAt)
+        assertNull(database.messageDao().findById("deleted-message")!!.body)
+    }
+
+    @Test
     fun `notification stays read after repeated message delivery`() = runTest {
         applier.applyBatch(listOf(messageCreated(eventId = 5, messageId = "notice-1", seq = 1)))
         val first = database.notificationDao().observeAll().first()

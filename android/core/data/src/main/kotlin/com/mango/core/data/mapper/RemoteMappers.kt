@@ -49,11 +49,13 @@ fun MessageDto.toEntity(): MessageEntity = MessageEntity(
 )
 
 fun ConversationDto.toEntity(): ConversationEntity = ConversationEntity(
+    e2eeRequired = e2eeRequired,
     id = id,
     type = runCatching { ConversationType.valueOf(type) }.getOrDefault(ConversationType.DIRECT),
     title = title,
     avatarUrl = avatarUrl,
     memberCount = memberCount,
+    isFavourite = isFavourite,
     pinnedMessageCount = 0,
     lastEventSeq = lastEventSeq,
     lastReadSeq = lastReadSeq,

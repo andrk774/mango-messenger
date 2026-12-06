@@ -5,17 +5,19 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const root = path.resolve(__dirname, '../backend/app/src/main/resources');
+const root = process.env.MANGO_WEB_TEST_ROOT || path.resolve(__dirname, '../backend/app/src/main/resources');
 const out = path.resolve(__dirname, '../artifacts/web-acceptance');
 fs.mkdirSync(out, { recursive: true });
 const routes = {'/web/welcome.js':'web/welcome.js','/':'web/index.html','/web/':'web/web.html','/web/app.js':'web/app.js','/web/style.css':'web/style.css','/admin/':'admin/index.html','/admin/app.js':'admin/app.js','/admin/style.css':'admin/style.css'};
 routes['/web/kanban.css']='web/kanban.css';
+ routes['/web/workspace.js']='web/workspace.js';routes['/web/workspace.css']='web/workspace.css';
 routes['/web/studio.css']='web/studio.css';
 routes['/web/browser-session.js']='web/browser-session.js';
 routes['/admin/browser-session.js']='web/browser-session.js';
 let browserRemembered=false;
 routes['/web/admin-sso.js']='web/admin-sso.js';
 routes['/web/mango-mark.svg']='web/mango-mark.svg';
+routes['/web/avatar-fixture.svg']='web/mango-mark.svg';
 routes['/admin/mango-mark.svg']='web/mango-mark.svg';
 routes['/web/calls-ui.js']='web/calls-ui.js';
 routes['/web/chat-live.js']='web/chat-live.js';
@@ -23,17 +25,22 @@ routes['/web/kanban.js']='web/kanban.js';
 routes['/web/media.js']='web/media.js';
 routes['/web/stories.js']='web/stories.js';
 routes['/web/stories.css']='web/stories.css';
+routes['/web/text-ai.js']='web/text-ai.js';
 routes['/admin/kubernetes.js']='admin/kubernetes.js';
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+for(const name of ['backups','image-ai','text-ai'])routes['/admin/'+name+'.js']='admin/'+name+'.js';
+let failTextAI=true;
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const server = http.createServer((req,res) => {
   const file = routes[new URL(req.url,'http://localhost').pathname];
   if (!file) { res.writeHead(404).end(); return; }
   res.writeHead(200, {'Content-Type':file.endsWith('.svg')?'image/svg+xml':file.endsWith('.js')?'application/javascript; charset=utf-8':file.endsWith('.css')?'text/css':'text/html; charset=utf-8','Content-Security-Policy':csp});
-  res.end(fs.readFileSync(path.join(root,file)));
+  res.end(fs.readFileSync(file==='admin/app.js'&&process.env.MANGO_ADMIN_APP_JS?process.env.MANGO_ADMIN_APP_JS:path.join(root,file)));
 });
 const user = {id:'10000000-0000-4000-8000-000000000001',displayName:'Тест браузера',username:'browser',email:'browser@example.test'};
 const peer = {id:'10000000-0000-4000-8000-000000000002',displayName:'Участник команды',username:'peer'};
 const chat = {id:'20000000-0000-4000-8000-000000000001',title:'Проверка команды',type:'GROUP',unreadCount:0};
+let chatShellFixtures=null;
+const serverFavourites=new Map();
 const members = [{userId:user.id,displayName:user.displayName,role:'OWNER'},{userId:peer.id,displayName:peer.displayName,role:'MEMBER'}];
 let messages = [{id:'30000000-0000-4000-8000-000000000001',conversationId:chat.id,senderId:peer.id,senderName:peer.displayName,seq:1,type:'TEXT',body:'Обсудим проект: https://example.test/plan <img src=x onerror=alert(1)>',createdAt:new Date().toISOString(),reactions:[],attachments:[]}];
 let kubernetes={context:'docker-desktop',namespace:'mango-dev',deployment:'backend',service:'backend'};
@@ -56,16 +63,19 @@ async function fixture(route) {
  if(p.startsWith('/v1/stories/')) {if(method==='DELETE'){storyFixture=null;result={};}else result={image:storyFixture.image};return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(result)});}
  if (method !== 'GET') mutations.push({p,body});
  if(p==='/v1/boards') {if(method==='GET')result={items:boardFixture?[boardFixture]:[]};else{boardFixture={...body,ownerId:user.id,version:1,unread:0,columns:[{id:'todo',title:'Todo'},{id:'doing',title:'Doing'},{id:'done',title:'Done'}],cards:[],tasks,events:[]};result=boardFixture;}}
- else if(p.startsWith('/v1/boards/')) {if(method==='POST'&&!p.endsWith('/read')){assert.equal(body.version,boardFixture.version);if(body.op==='place'){boardFixture.cards=boardFixture.cards.filter(c=>c.taskId!==body.taskId);boardFixture.cards.push({...body,position:body.position||0});}if(body.op==='settings'){boardFixture.title=body.title;boardFixture.columns=body.columns;}boardFixture.version++;}result={...boardFixture,tasks};}
+ else if(p.startsWith('/v1/boards/')) {if(method==='POST'&&!p.endsWith('/read')){assert.equal(body.version,boardFixture.version);if(body.op==='place'){boardFixture.cards=boardFixture.cards.filter(c=>c.taskId!==body.taskId);boardFixture.cards.push({...body,position:body.position||0});}if(body.op==='attach'){(boardFixture.assets??=[]).push({id:body.assetId,...body});}if(body.op==='detach'){boardFixture.assets=boardFixture.assets.filter(a=>a.id!==body.assetId);}if(body.op==='settings'){boardFixture.title=body.title;boardFixture.columns=body.columns;}boardFixture.version++;}result={...boardFixture,tasks};}
  else if (p==='/v1/site') result={name:'Mango',registrationOpen:true};
+ else if (p==='/v1/ai/text/status') result={text:true};
  else if(p==='/v1/auth/refresh'){status=browserRemembered?200:401;result=browserRemembered?{accessToken:'fixture-access',refreshToken:'browser-cookie'}:{};}
  else if(p==='/v1/auth/browser-clear'){browserRemembered=false;}
+ else if(p==='/v1/auth/session-provider'){result={provider:'local'};}
  else if (p==='/v1/auth/login') {browserRemembered=true;assert.equal(body.device.platform,'WEB');result={accessToken:'fixture-access',refreshToken:'fixture-refresh'};}
  else if (p==='/v1/users/me/welcome') result=welcomeTasks;
  else if (p.startsWith('/v1/users/me/welcome/')) {const t=welcomeTasks.find(t=>t.kind===p.split('/').pop());t.status=body.status;result=t;}
  else if (p==='/v1/users/me') result=user;
  else if (p==='/v1/users/me/account') result={points:25,subscriptionUntil:null};
- else if (p==='/v1/conversations') result=method==='GET'?{items:[chat]}:chat;
+ else if (p==='/v1/conversations') result=method==='GET'?{items:(chatShellFixtures||[chat]).map(c=>({...c,isFavourite:serverFavourites.get(user.id)?.has(c.id)||false}))}:chat;
+ else if(p.endsWith('/favourite')&&method==='PUT'){const id=p.split('/')[3];const favourites=serverFavourites.get(user.id)||new Set();body.favourite?favourites.add(id):favourites.delete(id);serverFavourites.set(user.id,favourites);result={...(chatShellFixtures||[chat]).find(c=>c.id===id),isFavourite:body.favourite};}
  else if (p==='/v1/users/search') result={items:[peer]};
  else if (p.endsWith('/members')) result={items:members};
  else if (p.endsWith('/read')) result={};
@@ -82,10 +92,10 @@ async function fixture(route) {
  else if(p.endsWith('/reactions')) {messages[0].reactions=[{emoji:body.emoji,userId:user.id}];}
  else if(p==='/v1/tasks') {
   if(method==='GET') result={items:tasks};
-  else {result={...body,id:body.taskId,status:'TODO',version:1,assignees:body.assigneeIds.map(id=>({userId:id,displayName:peer.displayName})),commentCount:0};tasks.push(result);}
+  else {result={...body,id:body.taskId,status:'TODO',version:1,assignees:(body.assigneeIds||[]).map(id=>({userId:id,displayName:peer.displayName})),commentCount:0};tasks.push(result);}
  }
  else if(p.endsWith('/comments')) result={items:[]};
- else if(p.startsWith('/v1/tasks/')) {result=tasks[0];if(method==='PATCH'){Object.assign(result,body.changedFields);result.version++;result={task:result,conflicts:[]};}}
+ else if(p.startsWith('/v1/tasks/')) {result=tasks.find(t=>t.id===p.split('/')[3])||tasks[0];if(method==='PATCH'){Object.assign(result,body.changedFields);result.version++;result={task:result,conflicts:[]};}}
  else if(p==='/v1/calls/active') result={items:[]};
  else if(p==='/v1/admin/calls') result=method==='GET'?{revision:0,enabled:false,canSave:true,url:'',key:'',internalUrl:'',hasSecret:false,hasTurnSecret:false,turnUrls:[],relayOnly:false}:{ok:true};
  else if(p==='/v1/admin/calls/test') result={message:'LiveKit fixture OK'};
@@ -102,6 +112,9 @@ async function fixture(route) {
  else if(p==='/v1/admin/kubernetes') {if(method==='POST')kubernetes=body;result=kubernetes;}
  else if(p==='/v1/admin/kubernetes/connections')result=[{context:'docker-desktop',namespace:'mango-dev'}];
  else if(p==='/v1/admin/kubernetes/status')result={checkedAt:new Date().toISOString(),deployment:{name:'backend',readyReplicas:1,desiredReplicas:1,availableReplicas:1,generation:2,observedGeneration:2},pods:[{name:'backend-fixture',phase:'Running',ready:1,total:1,restarts:0}],volumes:[{name:'pgdata',phase:'Bound'}],service:{name:'backend',type:'ClusterIP'}};
+ else if(p==='/v1/admin/backups')result={available:false,job:{state:'idle'},copies:[]};
+ else if(p==='/v1/admin/image-ai')result={enabled:false,verified:false,model:'',monthly_microusd:1000000,request_microusd:1000};
+ else if(p==='/v1/admin/text-ai'){if(failTextAI){status=503;result={message:'Test AI temporarily unavailable'};}else result={mode:'off',provider:'openai',model:'',monthly_microusd:1000000,request_microusd:1000};}
  else if(p==='/v1/admin/settings') result={serverName:'Mango',registrationOpen:true,smtpProfileId:null};
  else if(p==='/v1/admin/audit/archive'){auditCleared=true;result={ok:true};}
  else if(p==='/v1/admin/audit'){
@@ -150,10 +163,113 @@ async function run() {
   assert.equal(await page.evaluate(()=>window.mangoAdminSession('revoked-token')),false);
   assert(await page.locator('#workspace').isHidden());
   await page.unroute('**/v1/admin/me');
+  if(process.argv.includes('--incoming-calls-only')){
+    let active=[],joined=[],polls=0;
+    await page.route('**/v1/calls/active',r=>{polls++;return r.fulfill({json:{items:active}});});
+    await page.route('**/v1/conversations/*/call/join',r=>{joined.push(new URL(r.request().url()).pathname);return r.fulfill({json:{url:'wss://fixture.invalid',token:'fixture-token',room:'fixture'}});});
+    await page.route('**/web/call.html',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><html><body>Call fixture</body></html>'}));
+    await page.goto(base+'/web/');await login(page,'#auth-form');
+    await page.locator('#app').waitFor({state:'visible'});
+    const prompt=page.locator('.incoming-call-dialog');
+    async function poll(){const before=polls;await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.waitForFunction(()=>true);for(let i=0;i<50&&polls===before;i++)await page.waitForTimeout(20);assert(polls>before);await page.waitForTimeout(80);}
+    active=[{conversationId:chat.id,title:chat.title,participants:1}];await poll();await prompt.waitFor({state:'visible'});
+    for(const width of [1365,390,320]){await page.setViewportSize({width,height:844});assert(await prompt.evaluate(d=>d.scrollWidth<=d.clientWidth+1));}
+    await prompt.getByRole('button',{name:'Отклонить',exact:true}).click();await poll();assert(await prompt.isHidden());assert.equal(joined.length,0);
+    active=[];await poll();active=[{conversationId:chat.id,title:chat.title,participants:1}];await poll();await prompt.waitFor({state:'visible'});
+    await prompt.getByRole('button',{name:'Принять',exact:true}).click();await page.locator('.call-frame').waitFor();assert.equal(joined[0],'/v1/conversations/'+chat.id+'/call/join');
+    await page.locator('#modal-close').click();await poll();assert(await prompt.isHidden());
+    active=[];await poll();active=[{conversationId:chat.id,title:chat.title,participants:1}];await poll();await prompt.waitFor({state:'visible'});
+    await page.evaluate(()=>logoutLocal());assert(await prompt.isHidden());
+    assert.deepEqual(violations,[]);console.log('PASS incoming call prompt: any chat, accept correct room, decline suppression, disappearance, new call, logout, responsive widths');return;
+  }
+  if(process.argv.includes('--new-chat-only')){
+    await page.goto(base+'/web/');await login(page,'#auth-form');await page.locator('#new-chat').click();
+    const dialog=page.locator('#modal'),input=dialog.locator('[name=q]'),type=dialog.locator('[name=type]'),title=dialog.locator('[name=title]');
+    const create=dialog.getByRole('button',{name:'Создать чат',exact:true});
+    assert(await title.isHidden());assert(await create.isDisabled());
+    let queries=[],created=[];
+    await page.route('**/v1/users/search?*',r=>{const q=new URL(r.request().url()).searchParams.get('q');queries.push(q);return r.fulfill({json:{items:q==='nobody'||q===user.username?[]:[user,peer,{...peer,id:'peer-two',username:'second',displayName:'Второй участник'}]}});});
+    await input.fill('@'+user.username);await input.press('Enter');await dialog.getByText('Это ваш логин. Для нового чата найдите другого пользователя.').waitFor();
+    assert(await create.isDisabled());
+    await input.fill('nobody');await input.press('Enter');await dialog.getByText('Пользователи не найдены.',{exact:false}).waitFor();
+    await input.fill(' @peer ');await input.press('Enter');await dialog.getByRole('button',{name:peer.displayName+' · @'+peer.username,exact:true}).waitFor();
+    assert.equal(queries.at(-1),'peer');assert.equal(await dialog.locator('[aria-pressed]').count(),2);
+    await dialog.locator('[aria-pressed]').first().click();assert(await create.isEnabled());
+    await type.selectOption('GROUP');assert(await title.isVisible());assert(await title.getAttribute('required')!==null);
+    await dialog.getByRole('button',{name:'Второй участник · @second',exact:true}).click();assert.equal(await dialog.locator('.new-chat-selection button').count(),2);
+    await type.selectOption('DIRECT');assert(await title.isHidden());assert.equal(await dialog.locator('.new-chat-selection button').count(),1);
+    for(const width of [1365,390,320]){await page.setViewportSize({width,height:900});assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));await dialog.screenshot({path:path.join(out,'new-chat-'+width+'.png')});}
+    await page.route('**/v1/conversations',r=>{if(r.request().method()==='POST'){created.push(r.request().postDataJSON());return r.fulfill({json:chat});}return r.fallback();});
+    await create.click();await dialog.waitFor({state:'hidden'});assert.equal(created.length,1);assert.equal(created[0].type,'DIRECT');assert.equal(created[0].title,null);assert.deepEqual(created[0].memberIds,[peer.id]);
+    assert.deepEqual(violations,[]);console.log('PASS new chat: self/empty search, @ normalization, participant selection, type switch, responsive dialog, direct payload');return;
+  }
+  if(process.argv.includes('--chat-shell-only')){
+    const today=new Date().toISOString(),yesterday=new Date(Date.now()-86400000).toISOString();
+    chatShellFixtures=[{...chat,title:'Команда Mango',avatarUrl:'/web/avatar-fixture.svg',lastMessage:{body:'Новый экран чатов готов к проверке',createdAt:today,senderId:peer.id}},
+      {id:'direct-1',title:'Александра Морозова',type:'DIRECT',unreadCount:3,lastMessage:{body:'Встречаемся завтра в 10:00?',createdAt:today,senderId:peer.id}},
+      {id:'direct-2',title:'Дмитрий Орлов',type:'DIRECT',unreadCount:0,avatarUrl:'/missing-avatar.png',lastMessage:{body:'Спасибо, всё получилось!',createdAt:yesterday,senderId:user.id}},
+      {id:'group-2',title:'Дизайн и идеи',type:'GROUP',unreadCount:12,lastMessage:{body:'Прикрепила варианты оформления',createdAt:today,senderId:peer.id}},
+      {id:'direct-3',title:'<img src=x onerror=alert(1)>',type:'DIRECT',unreadCount:0,avatarUrl:'javascript:alert(1)'},
+      {id:'group-3',title:'Планы на выходные',type:'GROUP',unreadCount:0,lastMessage:{body:'Давайте выберем маршрут',createdAt:yesterday,senderId:peer.id}}];
+    await page.goto(base+'/web/');await login(page,'#auth-form');await page.locator('.chat-item').first().waitFor();
+    await page.locator('#text-ai-entry').waitFor({state:'visible'});
+    for(const width of [1365,768,390,320]){
+      await page.setViewportSize({width,height:900});
+      const layout=await page.locator('.list-heading').evaluate(e=>{const title=e.querySelector('h2').getBoundingClientRect(),add=e.querySelector('#new-chat').getBoundingClientRect(),ai=e.querySelector('#text-ai-entry').getBoundingClientRect();return {fits:e.scrollWidth<=e.clientWidth+1,separate:title.right<=add.left&&add.right<=ai.left,singleLine:e.querySelector('.text-ai-label').getBoundingClientRect().height<25}});
+      assert(layout.fits&&layout.separate&&layout.singleLine,JSON.stringify({width,...layout}));
+      await page.locator('.list-heading').screenshot({path:path.join(out,'chat-heading-'+width+'.png')});
+    }
+    await page.locator('#new-chat').click();await page.getByRole('heading',{name:'Новый чат',exact:true}).waitFor();await page.locator('#modal-close').click();
+    await page.locator('#text-ai-entry').click();await page.getByRole('heading',{name:'ИИ-ассистент',exact:true}).waitFor();await page.locator('#modal-close').click();
+    await page.evaluate(()=>window.mangoClearTextAI());assert(await page.locator('#text-ai-entry').isHidden());await page.evaluate(()=>window.mangoCheckTextAI());await page.locator('#text-ai-entry').waitFor({state:'visible'});
+    await page.setViewportSize({width:1365,height:900});
+    assert.equal(await page.locator('.chat-item').count(),6);
+    await page.waitForFunction(()=>document.querySelector('.chat-avatar img')?.naturalWidth>0);
+    assert.equal(await page.locator('[data-chat-id="direct-3"] img').count(),0);
+    assert.equal(await page.locator('[data-chat-id="direct-2"] img').count(),0);
+    assert.equal(await page.locator('.chat-item time').count(),5);
+    await page.locator('[data-chat-filter=unread]').click();assert.equal(await page.locator('.chat-item').count(),2);
+    await page.locator('[data-chat-filter=groups]').click();assert.equal(await page.locator('.chat-item').count(),3);
+    await page.locator('#chat-filter').fill('не существует');await page.getByText('Ничего не найдено',{exact:true}).waitFor();
+    await page.locator('#chat-filter').fill('');await page.locator('[data-chat-filter=all]').click();
+    await page.locator('[data-chat-id="'+chat.id+'"]').click();await page.locator('#composer').waitFor({state:'visible'});
+    await page.locator('#chat-favourite').click();await page.waitForFunction(()=>document.querySelector('#chat-favourite').getAttribute('aria-pressed')==='true');
+    await page.locator('[data-chat-filter=favourites]').click();assert.equal(await page.locator('.chat-item').count(),1);
+    await page.reload();await page.locator('.chat-item').first().waitFor();await page.locator('[data-chat-filter=favourites]').click();assert.equal(await page.locator('.chat-item').count(),1);
+    const otherContext=await browser.newContext();await otherContext.route('**/v1/**',fixture);const other=await otherContext.newPage();await other.goto(base+'/web/');await other.locator('#app').waitFor({state:'visible'});await other.locator('[data-chat-filter=favourites]').click();await other.locator('.chat-item').first().waitFor();assert.equal(await other.locator('.chat-item').count(),1);
+    await other.locator('.chat-item').click();await other.locator('#chat-favourite').click();await other.waitForFunction(()=>document.querySelector('#chat-favourite').getAttribute('aria-pressed')==='false');await page.reload();await page.locator('.chat-item').first().waitFor();await page.locator('[data-chat-filter=favourites]').click();assert.equal(await page.locator('.chat-item').count(),0);await otherContext.close();
+    await page.evaluate(id=>localStorage.setItem('mango-chat-favourites:'+id,JSON.stringify(['direct-1'])),user.id);await page.reload();await page.locator('.chat-item').first().waitFor();await page.locator('[data-chat-filter=favourites]').click();await page.locator('.chat-favourites-import').click();await page.waitForFunction(()=>document.querySelectorAll('#chat-list .chat-item').length===1);assert(serverFavourites.get(user.id).has('direct-1'));
+    await page.locator('[data-chat-filter=all]').click();await page.locator('.chat-item').first().click();
+    await page.setViewportSize({width:1440,height:960});await noOverflow(page);await page.screenshot({path:path.join(out,'chat-shell-desktop.png')});
+    for(const width of [320,390,700,768,1024,1920]){await page.setViewportSize({width,height:844});await noOverflow(page);assert(await page.locator('#composer').isVisible());if(width<=700){await page.locator('#chat-list-toggle').click();assert(await page.locator('#chat-filter').isVisible());assert(await page.locator('.conversation').isHidden());await noOverflow(page);if(width===390)await page.screenshot({path:path.join(out,'chat-shell-mobile-list.png')});await page.locator('.chat-item').first().click();await noOverflow(page);if(width===390)await page.screenshot({path:path.join(out,'chat-shell-mobile-chat.png')});}}
+    await page.locator('#tab-tasks').click();assert(await page.locator('#tasks-screen').isVisible());assert(await page.locator('#chats-screen').isHidden());
+    await page.locator('#tab-boards').click();assert(await page.locator('#boards-screen').isVisible());assert(await page.locator('#tasks-screen').isHidden());
+    await page.locator('#tab-chats').click();assert(await page.locator('#chats-screen').isVisible());
+    await page.locator('.rail-more>summary').click();await page.locator('#logout').click();await page.locator('#auth').waitFor({state:'visible'});
+    const originalId=user.id;user.id=peer.id;await login(page,'#auth-form');await page.locator('.chat-item').first().waitFor();await page.locator('[data-chat-filter=favourites]').click();assert.equal(await page.locator('.chat-item').count(),0);user.id=originalId;
+    assert.deepEqual(violations,[]);console.log('PASS chat shell: filters, search/empty states, avatars/fallback, safe text, dates, favourite persistence and account isolation, separate tasks/boards, 6 viewport sizes, CSP');return;
+  }
+  if(process.argv.includes('--workspace-only')){
+    tasks=[{id:'40000000-0000-4000-8000-000000000001',title:'Вход через Mango ID',description:'Один аккаунт для всех сервисов',priority:'HIGH',status:'IN_PROGRESS',version:1,conversationId:chat.id,assignees:[{userId:user.id,displayName:'Андрей'}],commentCount:0,dueAt:new Date().toISOString(),subtaskCount:0}, {id:'40000000-0000-4000-8000-000000000002',title:'Новый экран чатов',priority:'MEDIUM',status:'TODO',version:1,conversationId:chat.id,assignees:[],commentCount:0}];
+    boardFixture={id:'50000000-0000-4000-8000-000000000001',title:'Запуск Mango',ownerId:user.id,conversationId:chat.id,version:1,unread:0,columns:[{id:'todo',title:'Запланировано'},{id:'doing',title:'В работе',wipLimit:3},{id:'review',title:'На проверке'},{id:'done',title:'Готово'}],cards:[{taskId:tasks[0].id,columnId:'doing',tags:['Mango ID'],position:0},{taskId:tasks[1].id,columnId:'todo',tags:['Дизайн'],position:0}],assets:[],events:[]};
+    await page.goto(base+'/web/');await login(page,'#auth-form');await page.locator('#tab-boards').click();await page.getByRole('button',{name:'Запуск Mango Общая доска'}).click();
+    await page.locator('.workspace-tabs').waitFor();await noOverflow(page);
+    await page.locator('.kanban-card').first().dragTo(page.locator('[data-column=review]'));await page.waitForFunction(()=>document.querySelector('[data-column=review] .kanban-card'));
+    await page.locator('.workspace-tabs').getByRole('button',{name:'Список',exact:true}).click();assert.equal(await page.locator('.workspace-table tbody tr').count(),2);
+    await page.locator('.workspace-tabs').getByRole('button',{name:'Календарь',exact:true}).click();assert(await page.locator('.calendar-day').count()>27);
+    await page.locator('.workspace-tabs').getByRole('button',{name:'Доска',exact:true}).click();await page.getByRole('button',{name:'Мои',exact:true}).click();assert.equal(await page.locator('.kanban-card').count(),1);await page.getByRole('button',{name:'Сбросить',exact:true}).click();
+    await page.locator('.kanban-title').first().click();await page.getByRole('heading',{name:'Чек-лист',exact:true}).waitFor();await page.locator('#modal [name=priority]').selectOption('URGENT');await page.locator('#modal').getByRole('button',{name:'Сохранить',exact:true}).click();await page.getByRole('heading',{name:'Чек-лист',exact:true}).waitFor();assert.equal(tasks[0].priority,'URGENT');
+    await page.locator('.workspace-checklist [name=title]').fill('Проверить Android');await page.locator('.workspace-checklist').getByRole('button',{name:'Добавить пункт',exact:true}).click();await page.locator('.workspace-checklist').getByLabel('Проверить Android',{exact:true}).check();await page.waitForFunction(()=>document.querySelector('.workspace-checklist input[type=checkbox]')?.checked);
+    await page.locator('.workspace-files [name=title]').fill('Схема входа.pdf');await page.locator('.workspace-files [name=url]').fill('https://cloud.mangoecosystem.ru/s/abcdefgh12345678');await page.getByRole('button',{name:'Прикрепить ссылку',exact:true}).click();await page.locator('.workspace-files').getByRole('link',{name:'Схема входа.pdf ↗'}).waitFor();assert.equal(boardFixture.assets.length,1);
+    await page.screenshot({path:path.join(out,'workspace-desktop.png'),fullPage:true});
+    await page.locator('#modal-close').click();await page.setViewportSize({width:390,height:844});await page.locator('.workspace-stage').selectOption('doing');assert.equal(await page.locator('.kanban-column:visible').count(),1);await noOverflow(page);await page.locator('.kanban-title:visible').first().click();await page.getByRole('heading',{name:'Чек-лист',exact:true}).waitFor();await noOverflow(page);assert((await page.locator('#modal').boundingBox()).width>380);await page.screenshot({path:path.join(out,'workspace-mobile.png')});
+    await page.locator('#modal-close').click();await page.locator('#tab-chats').click();assert(await page.locator('#new-chat').isVisible());assert.deepEqual(violations,[]);console.log('PASS workspace: drag, list/calendar, mine filter, priority, checklist panel, responsive stage/drawer, chat navigation, CSP');return;
+  }
+
   if(process.argv.includes('--ops-only')){
     await page.goto(base+'/web/');
-    await login(page,'#auth-form');await page.locator('#open-admin').waitFor({state:'visible'});
-    await page.reload();await page.locator('#app').waitFor({state:'visible'});await page.locator('#open-admin').waitFor({state:'visible'});
+    await login(page,'#auth-form');await page.locator('.rail-more>summary').click();await page.locator('#open-admin').waitFor({state:'visible'});
+    await page.reload();await page.locator('#app').waitFor({state:'visible'});await page.locator('.rail-more>summary').click();await page.locator('#open-admin').waitFor({state:'visible'});
     const standalone=await context.newPage();await standalone.goto(base+'/admin/');await standalone.locator('#workspace').waitFor({state:'visible'});await standalone.close();
     const popupPromise=context.waitForEvent('page');
     await page.locator('#open-admin').click();const admin=await popupPromise;
@@ -239,7 +355,7 @@ async function run() {
     await admin.reload();await admin.locator('#login-screen').waitFor({state:'visible'});
     await page.evaluate(()=>window.mangoCheckAdmin());
     assert(await page.locator('#open-admin').isHidden());
-    await page.locator('#logout').click();await admin.waitForEvent('close').catch(()=>{});
+    await page.locator('.rail-more>summary').click();await page.locator('#logout').click();await admin.waitForEvent('close').catch(()=>{});
     assert.deepEqual(violations,[]);console.log('PASS: web admin SSO, reload, role revocation, no stored credentials, promo generation, Kubernetes status');return;
   }
   if(process.argv.includes('--admin-only')){
@@ -288,7 +404,7 @@ async function run() {
   await page.getByRole('button',{name:'Скрыть мою историю',exact:true}).click();
   await page.getByText('Историй пока нет.',{exact:false}).waitFor();
   await page.locator('#modal-close').click();
-  await page.locator('#welcome').click();
+  await page.locator('.rail-more>summary').click();await page.locator('#welcome').click();
   await page.locator('#modal .task-card').first().click();
   await page.screenshot({path:path.join(out,'welcome-avatar-fixture.png'),fullPage:true});
   await page.getByRole('button',{name:'Выполнено',exact:true}).click();
@@ -301,10 +417,10 @@ async function run() {
   await page.locator('#modal [name=q]').waitFor();
   await page.screenshot({path:path.join(out,'welcome-new-chat-fixture.png'),fullPage:true});
   await page.locator('#modal-close').click();
-  await page.locator('#welcome').click();
+  await page.locator('.rail-more>summary').click();await page.locator('#welcome').click();
   await page.locator('#modal .task-card').nth(3).click();
   await page.getByRole('button',{name:'Создать задачу',exact:true}).click();
-  await page.locator('#modal [name=title]').waitFor();
+  await page.locator('#modal [name=title]').first().waitFor();
   await page.screenshot({path:path.join(out,'welcome-new-task-fixture.png'),fullPage:true});
 
   await page.locator('#modal-close').click();
@@ -319,8 +435,18 @@ async function run() {
   await page.waitForFunction(()=>voiceFile?.size>0);
   assert.equal(await page.evaluate(()=>voiceFile.type),'audio/webm');
   assert.equal(await page.evaluate(()=>recording),null);
+  assert.equal(await page.locator('#voice-controls .voice-player').count(),1);
+  assert.equal(await page.locator('#voice-controls .voice-transcript').count(),0);
+  assert.equal(await page.evaluate(()=>document.querySelector('#voice-preview').controls),false);
+  await page.locator('#voice-controls .voice-play').click();
+  await page.waitForFunction(()=>!document.querySelector('#voice-preview').paused);
+  await page.screenshot({path:path.join(out,'voice-draft-desktop.png'),fullPage:true});
+  for(const width of [390,320]){await page.setViewportSize({width,height:844});const box=await page.locator('#voice-controls').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);await page.locator('#voice-controls').screenshot({path:path.join(out,'voice-draft-'+width+'.png')});}
+  await page.setViewportSize({width:1365,height:900});
   await page.locator('#voice-cancel').click();
   assert.equal(await page.evaluate(()=>voiceFile),null);
+  assert(await page.evaluate(()=>document.querySelector('#voice-preview').paused));
+  assert.equal(await page.locator('#voice-controls .voice-player').count(),0);
   await page.evaluate(async()=>{
     const original=attachmentBlob;
     attachmentBlob=async()=>new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII='),c=>c.charCodeAt(0))],{type:'image/png'});
@@ -382,7 +508,8 @@ async function run() {
     messages.set('voice-fixture',{...base,id:'voice-fixture',seq:101,attachments:[{id:'wave-fixture',mimeType:'audio/wav',fileName:'voice.wav',sizeBytes:bytes.byteLength}]});
     renderMessages(true);await new Promise(r=>setTimeout(r,200));attachmentBlob=original;
   });
-  await page.route('**/v1/attachments/wave-fixture/transcript',route=>route.fulfill({json:{text:'Распознанный текст <img src=x>'}}));
+  let transcriptAttempts=0;
+  await page.route('**/v1/attachments/wave-fixture/transcript',route=>++transcriptAttempts===1?route.fulfill({status:503,json:{message:'Сервис расшифровки занят. Повторите позже'}}):route.fulfill({json:{text:'Распознанный текст <img src=x>'}}));
   await page.evaluate(async()=>{await loadMessages();});
   assert.equal(await page.locator('.message-quote').count(),1);
   assert.equal(await page.locator('.image-album:not(.single) img').count(),2);
@@ -391,12 +518,19 @@ async function run() {
   await page.locator('.voice-play').click();
   await page.locator('.voice-track input').fill('500');
   assert(await page.evaluate(()=>document.querySelector('.voice-message audio').currentTime>=.9));
-  await page.locator('.voice-transcript summary').click();await page.getByRole('button',{name:'Показать текст',exact:true}).click();
+  await page.locator('.voice-transcript summary').click();await page.getByRole('button',{name:'Расшифровать',exact:true}).click();
+  await page.getByRole('button',{name:'Повторить',exact:true}).click();
   await page.getByText('Распознанный текст <img src=x>',{exact:true}).waitFor();assert.equal(await page.locator('.voice-transcript img').count(),0);
+  await page.route('**/v1/attachments/unconfigured-fixture/transcript',route=>route.fulfill({status:503,json:{message:'Расшифровка не настроена на сервере'}}));
+  await page.evaluate(()=>{const wrap=node('div');wrap.id='unconfigured-voice';const audio=node('audio');wrap.append(audio);document.querySelector('#messages').append(wrap);voicePlayer(audio,{id:'unconfigured-fixture'},wrap);});
+  await page.locator('#unconfigured-voice summary').click();await page.locator('#unconfigured-voice').getByRole('button',{name:'Расшифровать',exact:true}).click();
+  await page.getByText('Расшифровка недоступна',{exact:true}).waitFor();
+  assert(await page.locator('#unconfigured-voice .voice-transcript button').isHidden());
+  await page.locator('#unconfigured-voice').evaluate(e=>e.remove());
   await page.locator('.image-open').first().click();await page.locator('.full-image').waitFor();await page.locator('#modal-close').click();
   await page.screenshot({path:path.join(out,'chat-desktop-fixture.png'),fullPage:true});
   await page.locator('#tab-tasks').click();await page.locator('#new-task').click();
-  await page.locator('#modal [name=title]').fill('Задача для участника');
+  await page.locator('#modal [name=title]').first().fill('Задача для участника');
   await page.locator('#modal [name=conversationId]').selectOption(chat.id);
   await page.locator('#modal .member').filter({hasText:peer.displayName}).locator('input').check();
   await page.getByRole('button',{name:'Создать задачу',exact:true}).click();
@@ -406,7 +540,7 @@ async function run() {
   await page.locator('#modal-close').click();await page.screenshot({path:path.join(out,'tasks-desktop-fixture.png'),fullPage:true});
   await page.locator('#tab-boards').click();
   await page.locator('#boards-screen').getByRole('button',{name:'＋ Доска',exact:true}).click();
-  await page.locator('#modal [name=title]').fill('Mango team board');
+  await page.locator('#modal [name=title]').first().fill('Mango team board');
   await page.locator('#modal [name=conversationId]').selectOption(chat.id);
   await page.locator('#modal button[type=submit]').click();
   await page.locator('.kanban-column').first().waitFor();
@@ -424,7 +558,7 @@ async function run() {
   await page.locator('#boards-screen input').first().fill('');
   await page.locator('[data-column=todo]').getByRole('button').click();
   await page.locator('#modal').getByRole('button',{name:'Создать новую задачу',exact:true}).click();
-  await page.locator('#modal [name=title]').fill('Проверить дизайн доски');
+  await page.locator('#modal [name=title]').first().fill('Проверить дизайн доски');
   assert.equal(await page.locator('#modal [name=conversationId]').isDisabled(),true);
   await page.locator('#modal button[type=submit]').click();
   await page.waitForFunction(()=>document.querySelectorAll('.kanban-card').length===2);
@@ -432,7 +566,7 @@ async function run() {
   await page.locator('#boards-screen').getByRole('button',{name:'Колонки и название',exact:true}).click();
   await page.locator('.kanban-settings-row input').first().fill('Запланировано');
   await page.locator('#modal').getByRole('button',{name:'＋ Колонка',exact:true}).click();
-  await page.locator('.kanban-settings-row input').last().fill('На проверке');
+  await page.locator('.kanban-settings-row').last().locator('input').first().fill('На проверке');
   await page.locator('#modal button[type=submit]').click();
   await page.waitForFunction(()=>document.querySelectorAll('.kanban-column').length===4);
   assert.equal(boardFixture.columns[0].title,'Запланировано');
@@ -444,16 +578,26 @@ async function run() {
   await page.getByRole('button',{name:'Просроченные',exact:true}).click();
   assert.equal(await page.locator('.kanban-card').count(),0);
   await page.getByRole('button',{name:'Сбросить',exact:true}).click();
-  await page.locator('.kanban-title').first().click();
-  await page.locator('#modal [name=title]').waitFor();
+  await page.locator('.workspace-tabs').getByRole('button',{name:'Список',exact:true}).click();
+  assert.equal(await page.locator('.workspace-table tbody tr').count(),2);
+  await page.locator('.workspace-tabs').getByRole('button',{name:'Календарь',exact:true}).click();
+  assert(await page.locator('.workspace-calendar').isVisible());
+  await page.locator('.workspace-tabs').getByRole('button',{name:'Доска',exact:true}).click();
+  await page.locator('.kanban-title:visible').first().click();
+  await page.locator('#modal [name=title]').first().waitFor();
   assert.equal(await page.locator('#modal').evaluate(e=>e.classList.contains('task-drawer')),true);
   await page.screenshot({path:path.join(out,'kanban-task-drawer.png'),fullPage:true});
   await page.keyboard.press('Escape');
   await page.screenshot({path:path.join(out,'kanban-desktop-fixture.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});await noOverflow(page);
   await page.screenshot({path:path.join(out,'kanban-mobile-fixture.png'),fullPage:true});
-  await page.locator('.kanban-title').first().click();
-  await page.locator('#modal [name=title]').waitFor();await noOverflow(page);
+  await page.locator('.workspace-tabs').getByRole('button',{name:'Список',exact:true}).click();
+  assert.equal(await page.locator('.workspace-table tbody tr').count(),2);
+  await page.locator('.workspace-tabs').getByRole('button',{name:'Календарь',exact:true}).click();
+  assert(await page.locator('.workspace-calendar').isVisible());
+  await page.locator('.workspace-tabs').getByRole('button',{name:'Доска',exact:true}).click();
+  await page.locator('.kanban-title:visible').first().click();
+  await page.locator('#modal [name=title]').first().waitFor();await noOverflow(page);
   await page.screenshot({path:path.join(out,'kanban-task-mobile.png')});
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:390,height:844});await noOverflow(page);
@@ -481,6 +625,13 @@ async function run() {
   assert.equal(promos[0].points,150);assert.equal(promos[0].days,7);assert.equal(promos[0].maxUses,20);
   await page.getByRole('button',{name:'Отключить',exact:true}).click();await page.getByRole('button',{name:'Включить',exact:true}).waitFor();assert.equal(promos[0].enabled,false);
   await page.locator('[data-tab=settings]').click();
+  await page.getByRole('alert').filter({hasText:'Test AI temporarily unavailable'}).waitFor();
+  await page.locator('[name=serverName]').waitFor();
+  await page.locator('[name=context]').waitFor();
+  const failedAI=page.locator('.settings-section').filter({hasText:'ИИ · текстовый помощник'});
+  failTextAI=false;await failedAI.getByRole('button',{name:'Повторить загрузку'}).click();
+  await failedAI.locator('[name=model]').waitFor();
+  assert.equal(await failedAI.getByText('Test AI temporarily unavailable',{exact:false}).count(),0);
   await page.locator('[name=context]').fill('operator-cluster');
   const namespace=page.locator('[name=namespace]');await namespace.fill('team-dev');
   await namespace.locator('xpath=ancestor::form').locator('button[type=submit]').click();

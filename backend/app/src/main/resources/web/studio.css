@@ -37,3 +37,23 @@ dialog.task-drawer .modal-head{position:sticky;top:-24px;background:#fff;padding
 
 /* Shared Mango identity: match the adaptive Android icon. */
 img.brand-mark{display:block;width:40px;height:40px;flex:none;background:transparent;box-shadow:none;border-radius:12px;object-fit:contain}
+
+/* Foreground invitation to an active conversation room. */
+.incoming-call-dialog{width:min(420px,calc(100vw - 32px));max-height:calc(100dvh - 32px);margin:auto;border:1px solid var(--line,#dce5dc);border-radius:28px;padding:28px;background:var(--surface,#fff);color:var(--text,#183e34);box-shadow:0 24px 80px #10251f40;overflow:auto}
+.incoming-call-dialog::backdrop{background:#10251f80;backdrop-filter:blur(8px)}
+.incoming-call-dialog h2{margin:0 0 16px;font-size:24px;line-height:1.2}
+.incoming-call-name{font-size:20px;font-weight:650;overflow-wrap:anywhere}
+.incoming-call-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
+.incoming-call-actions button{flex:1;min-height:48px;padding:12px 18px;border-radius:16px}
+/* Recorded voice drafts use the same player as sent voice messages. */
+#voice-controls:not([hidden]){max-width:560px;padding:16px;margin-top:12px;gap:16px;border:1px solid #d9e5da;border-radius:20px;background:#fff;box-shadow:0 3px 12px #183c2410}
+.voice-draft{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.voice-draft .voice-player{width:100%;margin:10px 0 0}
+#voice-controls .voice-play{background:#2e6349;color:#fff;min-height:44px;width:44px}
+.voice-draft .voice-time{display:block;font-variant-numeric:tabular-nums}
+#voice-cancel{flex-shrink:0;min-height:44px;border-color:#e3d9d6;color:#994b40;background:#fff9f7}
+.voice-message .file-link{font-size:12px;color:#526e59;text-decoration:none;padding:6px 0;white-space:normal}
+.voice-transcript{padding-top:8px;border-top:1px solid #496c4826;margin-top:10px}
+.voice-transcript summary{font-weight:600}
+.voice-transcript button{min-height:40px;border-radius:12px}
+@media(max-width:480px){#voice-controls:not([hidden]){padding:12px;gap:10px}.voice-draft{flex-basis:100%}#voice-cancel{margin-left:auto}}

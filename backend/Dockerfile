@@ -1,11 +1,28 @@
 # Сборка образа backend.
 #
-# Многоэтапная и герметичная: исходники собираются ВНУТРИ образа, поэтому
-# результат не зависит от того, что установлено на машине сборщика.
-# Это требование к воспроизводимости — на чистой машине и в CI получается
-# тот же образ, что и локально.
+# Многоэтапная сборка: JVM, веб и WASM собираются внутри контейнеров.
+# Lock-файлы и проверка происхождения криптографических файлов защищают
+# от случайной упаковки устаревших локальных бинарников. Это не доказательство
+# побайтовой воспроизводимости: базовые образы пока заданы изменяемыми тегами,
+# а установка системных пакетов использует сеть.
 
 # ──────────────────────────── этап сборки ────────────────────────────
+# Build from the repository root: docker build -f backend/Dockerfile .
+# The crypto engine is rebuilt from pinned source, never copied from a workstation binary.
+FROM rust:1.91.0-bookworm AS crypto
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+RUN rustup target add wasm32-unknown-unknown && cargo install --locked wasm-bindgen-cli --version 0.2.130
+WORKDIR /crypto/mango-e2ee
+COPY crypto/mango-e2ee/ ./
+RUN bash scripts/build.sh web
+
+FROM node:24-alpine AS landing
+WORKDIR /landing
+COPY backend/landing/package.json backend/landing/package-lock.json ./
+RUN npm ci --no-fund
+COPY backend/landing/ ./
+RUN npm run build
+
 FROM eclipse-temurin:21-jdk-alpine AS build
 
 WORKDIR /src
@@ -13,19 +30,19 @@ WORKDIR /src
 # Сначала копируются только файлы сборки. Слой с загруженными
 # зависимостями переиспользуется, пока не изменился их список, —
 # правка исходников не вызывает повторную загрузку.
-COPY gradle gradle
-COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
+COPY backend/gradle gradle
+COPY backend/gradlew backend/settings.gradle.kts backend/build.gradle.kts backend/gradle.properties ./
 # ВНИМАНИЕ: при добавлении модуля его файл сборки нужно добавить сюда,
 # иначе перестанет работать кеширование слоя с зависимостями.
-COPY common/build.gradle.kts common/
-COPY auth/build.gradle.kts auth/
-COPY sync/build.gradle.kts sync/
-COPY messaging/build.gradle.kts messaging/
-COPY realtime/build.gradle.kts realtime/
-COPY tasks/build.gradle.kts tasks/
-COPY storage/build.gradle.kts storage/
-COPY notifications/build.gradle.kts notifications/
-COPY app/build.gradle.kts app/
+COPY backend/common/build.gradle.kts common/
+COPY backend/auth/build.gradle.kts auth/
+COPY backend/sync/build.gradle.kts sync/
+COPY backend/messaging/build.gradle.kts messaging/
+COPY backend/realtime/build.gradle.kts realtime/
+COPY backend/tasks/build.gradle.kts tasks/
+COPY backend/storage/build.gradle.kts storage/
+COPY backend/notifications/build.gradle.kts notifications/
+COPY backend/app/build.gradle.kts app/
 
 RUN chmod +x gradlew && \
     ./gradlew --no-daemon --quiet :app:dependencies --configuration runtimeClasspath > /dev/null 2>&1 || true
@@ -33,12 +50,14 @@ RUN chmod +x gradlew && \
 # Исходники копируются целиком. Перечисление модулей здесь приводило
 # к тому, что новый модуль молча не попадал в образ и собирался
 # устаревший код — сборка при этом завершалась без явной ошибки.
-COPY . .
+COPY backend/ .
+COPY --from=crypto /crypto/mango-e2ee /crypto/mango-e2ee
+COPY --from=landing /landing/dist ./landing/dist
 
 # Тесты здесь не запускаются намеренно: интеграционные поднимают
 # контейнер PostgreSQL, а Docker-in-Docker во время сборки образа
 # недоступен. Тесты — отдельный шаг конвейера до сборки образа.
-RUN ./gradlew --no-daemon :app:installDist -x test
+RUN ./gradlew --no-daemon :app:installDist -PlandingPrebuilt=true -x test
 
 # ─────────────────────────── этап выполнения ───────────────────────────
 FROM eclipse-temurin:21-jre-alpine AS runtime

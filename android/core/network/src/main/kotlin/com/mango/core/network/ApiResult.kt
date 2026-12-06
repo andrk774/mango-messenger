@@ -3,6 +3,7 @@ package com.mango.core.network
 import com.mango.core.common.AppError
 import com.mango.core.common.Outcome
 import com.mango.core.network.dto.ErrorResponseDto
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import retrofit2.Response
 import java.io.IOException
@@ -88,6 +89,8 @@ internal fun <T> Response<T>.toAppError(): AppError {
  */
 internal suspend fun <T> apiCall(block: suspend () -> Response<T>): Outcome<T> = try {
     block().toOutcome()
+} catch (e: CancellationException) {
+    throw e
 } catch (e: UnknownHostException) {
     Outcome.Failure(AppError.Network(e))
 } catch (e: SocketTimeoutException) {

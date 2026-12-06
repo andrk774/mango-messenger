@@ -51,8 +51,8 @@ class CallSettingsStore(private val db:Database,key:ByteArray?=SmtpCipher.readKe
             put("revision",saved?.first?:0);put("canSave",cipher.canMigrate);put("enabled",current.configured)
             for(k in listOf("url","key","internalUrl"))put(k,cfg?.get(k)?:JsonPrimitive(when(k){"url"->current.url;"key"->current.key;else->current.internalUrl}))
             put("hasSecret",(cfg?.get("secret")?.jsonPrimitive?.content?:current.secret).isNotEmpty())
-            put("hasTurnSecret",cfg?.get("turnSecret")?.jsonPrimitive?.content?.isNotEmpty()==true)
-            put("turnUrls",cfg?.get("turnUrls")?:JsonArray(emptyList()));put("relayOnly",cfg?.get("relayOnly")?:JsonPrimitive(false))
+            put("hasTurnSecret",(cfg?.get("turnSecret")?.jsonPrimitive?.content?:current.turnSecret).isNotEmpty())
+            put("turnUrls",cfg?.get("turnUrls")?:JsonArray(current.turnUrls.map(::JsonPrimitive)));put("relayOnly",cfg?.get("relayOnly")?:JsonPrimitive(current.relayOnly))
         }
     }
     private suspend fun candidate(body:JsonObject):JsonObject {
@@ -61,7 +61,7 @@ class CallSettingsStore(private val db:Database,key:ByteArray?=SmtpCipher.readKe
         val enabled=body.flag("enabled")
         val urls=body["turnUrls"]?.jsonArray?.map{it.jsonPrimitive.content.trim()}.orEmpty();validateTurnUrls(urls)
         val secret=s("secret").ifEmpty{old?.get("secret")?.jsonPrimitive?.content?:CallConfig.load().secret}
-        val turnSecret=s("turnSecret").ifEmpty{old?.get("turnSecret")?.jsonPrimitive?.content.orEmpty()}
+        val turnSecret=s("turnSecret").ifEmpty{old?.get("turnSecret")?.jsonPrimitive?.content?:CallConfig.load().turnSecret}
         if(urls.isNotEmpty()&&turnSecret.length<32)invalid("TURN: нужен общий секрет не короче 32 символов")
         val relay=body.flag("relayOnly");if(relay&&urls.isEmpty())invalid("Для режима только TURN задайте TURN-сервер")
         val result=buildJsonObject {

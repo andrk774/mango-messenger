@@ -17,25 +17,48 @@ import kotlinx.serialization.json.*
 fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimiter=com.mango.backend.common.InMemoryRateLimiter(com.mango.backend.common.SystemTime),calls:CallSettingsStore?=null) {
     referralRoutes(database)
     promoContactRoutes(database)
+    giftRoutes(database)
     storyRoutes(database)
     callRoutes(database,limiter=limiter,provider={calls?.current()?:CallConfig.load()})
+    for (file in listOf("mango_e2ee.js", "mango_e2ee_bg.wasm", "durable-store.mjs", "relay-session.mjs", "chat-client.mjs", "message-envelope.mjs", "recovery-payload.mjs", "recovery-parts.mjs", "legacy-history.mjs", "legacy-pages.mjs")) get("/web/e2ee/$file") {
+        val resource=AdminService::class.java.classLoader.getResource("web/e2ee/$file")
+            ?: throw AppException.NotFound("Клиент шифрования не собран")
+        call.response.headers.append("Cache-Control","no-store")
+        call.respondBytes(resource.readBytes(),ContentType.parse(if(file.endsWith(".wasm")) "application/wasm" else "application/javascript"))
+    }
     for ((path,file,type) in listOf(
+        Triple("/web/gifts.html","gifts.html","text/html"),
+        Triple("/web/e2ee-entry.js","e2ee-entry.js","application/javascript"),
+        Triple("/web/gifts-page.js","gifts-page.js","application/javascript"),
+        Triple("/web/gifts-ui.js","gifts-ui.js","application/javascript"),
+        Triple("/web/gifts-entry.js","gifts-entry.js","application/javascript"),
+        Triple("/web/gifts.css","gifts.css","text/css"),
+        Triple("/web/workspace.js","workspace.js","application/javascript"),
+        Triple("/web/workspace.css","workspace.css","text/css"),
         Triple("/web/stories.js","stories.js","application/javascript"),
         Triple("/web/stories.css","stories.css","text/css"),
         Triple("/web/mango-mark.svg","mango-mark.svg","image/svg+xml"),
+        Triple("/web/landing.js","landing.js","application/javascript"),
+        Triple("/web/landing.css","landing.css","text/css"),
+        Triple("/web/federated-auth.js","federated-auth.js","application/javascript"),
         Triple("/web/admin-sso.js","admin-sso.js","application/javascript"),
         Triple("/web/browser-session.js","browser-session.js","application/javascript"),
         Triple("/admin/browser-session.js","browser-session.js","application/javascript"),
         Triple("/admin/mango-mark.svg","mango-mark.svg","image/svg+xml"),
         Triple("/","index.html","text/html"),Triple("/web","web.html","text/html"),Triple("/web/","web.html","text/html"),
         Triple("/web/call.html","call.html","text/html"),Triple("/web/call.css","call.css","text/css"),Triple("/web/call.js","call.js","application/javascript"),Triple("/web/calls-ui.js","calls-ui.js","application/javascript"),Triple("/web/livekit-client.umd.js","livekit-client.umd.js","application/javascript"),
-        Triple("/web/studio.css","studio.css","text/css"),Triple("/web/kanban.css","kanban.css","text/css"),Triple("/web/chat-live.js","chat-live.js","application/javascript"),Triple("/web/kanban.js","kanban.js","application/javascript"),Triple("/web/media.js","media.js","application/javascript"),Triple("/web/app.js","app.js","application/javascript"),Triple("/web/welcome.js","welcome.js","application/javascript"),Triple("/web/style.css","style.css","text/css"),
+        Triple("/web/text-ai.js","text-ai.js","application/javascript"),Triple("/web/studio.css","studio.css","text/css"),Triple("/web/kanban.css","kanban.css","text/css"),Triple("/web/chat-live.js","chat-live.js","application/javascript"),Triple("/web/kanban.js","kanban.js","application/javascript"),Triple("/web/media.js","media.js","application/javascript"),Triple("/web/app.js","app.js","application/javascript"),Triple("/web/welcome.js","welcome.js","application/javascript"),Triple("/web/style.css","style.css","text/css"),
     )) get(path) {
+        // The call page is embedded by our own web client; all other pages keep DENY.
+        if (file == "call.html") call.response.headers.append("X-Frame-Options", "SAMEORIGIN")
         call.response.headers.append("Cache-Control","no-store")
         val mediaOrigin=if(file=="call.html") runCatching {(calls?.current()?:CallConfig.load()).takeIf{it.configured}?.origin().orEmpty()}.getOrDefault("") else ""
         val mediaHttp=mediaOrigin.replaceFirst("wss://","https://").replaceFirst("ws://","http://")
-        call.response.headers.append("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' $mediaOrigin $mediaHttp; frame-src 'self'; worker-src 'self' blob:; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors ${if(file=="call.html") "'self'" else "'none'"}; form-action 'self'")
-        call.respondText(checkNotNull(AdminService::class.java.classLoader.getResource("web/$file")).readText(),ContentType.parse(type))
+        val nonce=if(file=="index.html") java.util.Base64.getEncoder().encodeToString(ByteArray(24).also{java.security.SecureRandom().nextBytes(it)}) else ""
+        val styleNonce=if(nonce.isNotEmpty()) " 'nonce-$nonce'" else ""
+        call.response.headers.append("Content-Security-Policy","default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'$styleNonce; connect-src 'self' $mediaOrigin $mediaHttp; frame-src 'self'; worker-src 'self' blob:; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors ${if(file=="call.html") "'self'" else "'none'"}; form-action 'self'")
+        val resource=checkNotNull(AdminService::class.java.classLoader.getResource("web/$file")).readText()
+        call.respondText(if(nonce.isNotEmpty()) resource.replace("MANGO_CSP_NONCE",nonce) else resource,ContentType.parse(type))
     }
     get("/v1/site") {
         call.respond(database.readOnly { c -> c.queryOne("SELECT server_name,registration_open FROM server_settings WHERE id=1") { r ->

@@ -6,6 +6,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+# Refuse stale or missing JNI before reading signing credentials or building an APK.
+& (Join-Path $PSScriptRoot 'verify-e2ee-assets.ps1') -Target android
 $keyDirectory = Join-Path $root 'secrets/release'
 New-Item -ItemType Directory -Force -Path $keyDirectory | Out-Null
 $keystore = Join-Path $keyDirectory 'mango-release.p12'

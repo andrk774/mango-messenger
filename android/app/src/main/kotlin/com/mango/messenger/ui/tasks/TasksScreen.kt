@@ -64,6 +64,7 @@ fun TasksScreen(
     onTaskClick: (TaskId) -> Unit,
     onProfile: () -> Unit,
     onNewChat: () -> Unit,
+    onBoards: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: TasksViewModel = hiltViewModel(),
 ) {
@@ -80,11 +81,11 @@ fun TasksScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
     var statusFilter by remember { mutableStateOf<TaskStatus?>(null) }
-    val visibleTasks = state.tasks.filter {
-        (query.isBlank() || it.title.contains(query, ignoreCase = true) || it.description.orEmpty().contains(query, ignoreCase = true)) &&
-            (direction==0 || direction==1 && it.id in state.incomingIds || direction==2 && it.createdBy.value==state.currentUserId) &&
-            (statusFilter==null || it.status==statusFilter)
-    }
+    var archived by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val visibleTasks = filterTaskList(state.tasks, direction, state.incomingIds, state.currentUserId, query, statusFilter, archived)
+    val archiveCount = filterTaskList(state.tasks, direction, state.incomingIds, state.currentUserId, "", null, true).size
+    LaunchedEffect(viewModel) { viewModel.onIncludeCompletedChange(true) }
+
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -101,6 +102,7 @@ fun TasksScreen(
             MangoTopAppBar(
                 title = "Задачи",
                 actions = {
+                    androidx.compose.material3.TextButton(onClick = onBoards) { Text("Доски") }
                     androidx.compose.material3.IconButton(onClick={filtersOpen=true}) {
                         Icon(androidx.compose.material.icons.Icons.Default.SwapVert,contentDescription="Фильтры и вид задач")
                     }
@@ -125,7 +127,8 @@ fun TasksScreen(
         Column(Modifier.padding(padding)) {
             PrimaryTabRow(selectedTabIndex=direction,containerColor=MaterialTheme.colorScheme.surface) {
                 listOf("Все","Входящие","Исходящие").forEachIndexed { index,label ->
-                    Tab(selected=direction==index,onClick={direction=index},text={Text(label,maxLines=1)},
+                    val count = filterTaskList(state.tasks,index,state.incomingIds,state.currentUserId,"",null,false).size
+                    Tab(selected=direction==index,onClick={direction=index},text={Text(if(count>0) "$label · $count" else label,maxLines=1)},
                         selectedContentColor=MaterialTheme.colorScheme.primary,unselectedContentColor=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -133,22 +136,26 @@ fun TasksScreen(
                 query = query, onQueryChange = { query = it }, placeholder = "Поиск задач",
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
-            androidx.compose.material3.TextButton(onClick={viewModel.onIncludeCompletedChange(!state.includeCompleted)},modifier=Modifier.padding(horizontal=16.dp)) {
+            androidx.compose.material3.TextButton(onClick={archived=!archived;statusFilter=null},modifier=Modifier.padding(horizontal=16.dp)) {
                 Icon(Icons.Default.Inventory2,null)
-                Text(if(state.includeCompleted)"  Скрыть завершённые" else "  Завершённые задачи",Modifier.padding(8.dp))
+                Text(if(archived) "  К активным задачам" else "  Архив · $archiveCount",Modifier.padding(8.dp))
             }
+            if(statusFilter!=null) androidx.compose.material3.TextButton(onClick={statusFilter=null}) { Text("${statusFilter!!.label()} · Сбросить фильтр") }
 
             when {
                 state.isLoading -> FullScreenLoading()
 
                 visibleTasks.isEmpty() -> Column {
-                    if(direction==0) WelcomeTasks(onProfile=onProfile,onChat=onNewChat,onTask={newTaskTitle=""})
+                    if(direction==0 && query.isBlank() && statusFilter==null && !archived && state.tasks.isEmpty()) WelcomeTasks(onProfile=onProfile,onChat=onNewChat,onTask={newTaskTitle=""})
                     EmptyState(
                     icon = Icons.Outlined.Checklist,
-                    title = when (state.scope) {
-                        TaskScope.MINE -> "У вас нет активных задач"
-                        TaskScope.TEAM -> "В командных чатах задач нет"
-                        TaskScope.FROM_CHATS -> "Задач из переписок пока нет"
+                    title = when {
+                        query.isNotBlank() -> "Ничего не найдено"
+                        archived -> "Архив пуст"
+                        statusFilter != null -> "Нет задач с этим статусом"
+                        direction == 1 -> "Входящих задач пока нет"
+                        direction == 2 -> "Исходящих задач пока нет"
+                        else -> "У вас нет активных задач"
                     },
                     description = "Задачу можно создать здесь или прямо из сообщения в чате.",
                     actionText = "Создать задачу",
@@ -160,7 +167,7 @@ fun TasksScreen(
                     "Kanban" -> TaskBoard(visibleTasks, onTaskClick, viewModel::onStatusChange)
                     "Календарь" -> TaskCalendar(visibleTasks, onTaskClick, viewModel::onStatusChange)
                     else -> TaskList(visibleTasks, onTaskClick, viewModel::onStatusChange,
-                        header={if(direction==0)WelcomeTasks(onProfile=onProfile,onChat=onNewChat,onTask={newTaskTitle=""})})
+                        header={})
                 }
             }
         }
@@ -173,7 +180,7 @@ fun TasksScreen(
             Text("Статус",style=MaterialTheme.typography.titleMedium)
             androidx.compose.material3.TextButton(onClick={statusFilter=null;filtersOpen=false}) {Text("Все статусы")}
             TaskStatus.entries.forEach {status->
-                androidx.compose.material3.TextButton(onClick={statusFilter=status;viewModel.onIncludeCompletedChange(true);filtersOpen=false}) {Text(status.label())}
+                androidx.compose.material3.TextButton(onClick={statusFilter=status;archived=status.isTerminal;filtersOpen=false}) {Text(status.label())}
             }
             androidx.compose.material3.HorizontalDivider()
             Text("Отображение",style=MaterialTheme.typography.titleMedium)

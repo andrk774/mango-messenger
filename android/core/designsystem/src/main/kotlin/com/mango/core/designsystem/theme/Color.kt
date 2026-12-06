@@ -118,50 +118,27 @@ val MangoLightColorScheme = lightColorScheme(
     inverseOnSurface = Neutral96,
 )
 
+// Graphite, warm yellow and faceted diamond silver.
 val MangoDarkColorScheme = darkColorScheme(
-    primary = Mango80,
-    onPrimary = Mango20,
-    primaryContainer = Mango30,
-    onPrimaryContainer = Mango90,
-    inversePrimary = Mango40,
-
-    secondary = Teal80,
-    onSecondary = Teal20,
-    secondaryContainer = Teal30,
-    onSecondaryContainer = Teal90,
-
-    tertiary = Plum80,
-    onTertiary = Plum20,
-    tertiaryContainer = Plum30,
-    onTertiaryContainer = Plum90,
-
-    error = Red80,
-    onError = Red20,
-    errorContainer = Red30,
-    onErrorContainer = Red90,
-
-    background = Neutral6,
-    onBackground = Neutral90,
-    surface = Neutral6,
-    onSurface = Neutral90,
-    surfaceVariant = NeutralVariant30,
-    onSurfaceVariant = NeutralVariant80,
-    surfaceTint = Mango80,
-
-    surfaceDim = Neutral6,
-    surfaceBright = Neutral24,
-    surfaceContainerLowest = Color(0xFF0E0C0B),
-    surfaceContainerLow = Neutral10,
-    surfaceContainer = Neutral12,
-    surfaceContainerHigh = Neutral17,
-    surfaceContainerHighest = Neutral22,
-
-    outline = NeutralVariant60,
-    outlineVariant = NeutralVariant30,
-    scrim = Color.Black,
-
-    inverseSurface = Neutral90,
-    inverseOnSurface = Neutral20,
+    primary=Color(0xFFFFD85A), onPrimary=Color(0xFF272109),
+    primaryContainer=Color(0xFF484024), onPrimaryContainer=Color(0xFFFFEDAA),
+    inversePrimary=Color(0xFF705D00),
+    secondary=Color(0xFFDCE7F3), onSecondary=Color(0xFF202831),
+    secondaryContainer=Color(0xFF343D48), onSecondaryContainer=Color(0xFFEAF2FC),
+    tertiary=Color(0xFFBBC3CD), onTertiary=Color(0xFF242A32),
+    tertiaryContainer=Color(0xFF343941), onTertiaryContainer=Color(0xFFE3E8EF),
+    background=Color(0xFF101114), onBackground=Color(0xFFF3F4F7),
+    surface=Color(0xFF17191E), onSurface=Color(0xFFF3F4F7),
+    surfaceVariant=Color(0xFF2B2F37), onSurfaceVariant=Color(0xFFBFC5D0),
+    surfaceTint=Color.Transparent,
+    surfaceDim=Color(0xFF101114), surfaceBright=Color(0xFF393E47),
+    surfaceContainerLowest=Color(0xFF0B0C0F), surfaceContainerLow=Color(0xFF1B1E24),
+    surfaceContainer=Color(0xFF22262D), surfaceContainerHigh=Color(0xFF2B3038),
+    surfaceContainerHighest=Color(0xFF353B45),
+    outline=Color(0xFF8993A2), outlineVariant=Color(0xFF464E5B),
+    error=Color(0xFFFFB4AB), onError=Color(0xFF690005),
+    errorContainer=Color(0xFF93000A), onErrorContainer=Color(0xFFFFDAD6),
+    inverseSurface=Color(0xFFE5E7EC), inverseOnSurface=Color(0xFF25282F), scrim=Color.Black,
 )
 
 /**
@@ -218,10 +195,10 @@ internal val LightSemanticColors = MangoSemanticColors(
 )
 
 internal val DarkSemanticColors = MangoSemanticColors(
-    outgoingBubble = Color(0xFF254C3D),
-    onOutgoingBubble = Color(0xFFDDECD3),
-    incomingBubble = Neutral22,
-    onIncomingBubble = Neutral90,
+    outgoingBubble = Color(0xFF484024),
+    onOutgoingBubble = Color(0xFFFFEDAA),
+    incomingBubble = Color(0xFF292E36),
+    onIncomingBubble = Color(0xFFF3F4F7),
     online = Color(0xFF6BDD8B),
     away = Color(0xFFFFB871),
     doNotDisturb = Red80,

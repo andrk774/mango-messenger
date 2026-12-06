@@ -22,12 +22,17 @@ class BrowserSessionIntegrationTest : IntegrationTestBase() {
         assertEquals("browser-cookie",login.body<JsonObject>()["refreshToken"]!!.jsonPrimitive.content)
         val restored=c.post("/v1/auth/refresh"){
             header("X-Mango-Browser","1");header(HttpHeaders.Cookie,cookie.substringBefore(';'))
-            contentType(ContentType.Application.Json);setBody(buildJsonObject{put("refreshToken","")})
+            contentType(ContentType.Application.Json);setBody(buildJsonObject{})
         }
         assertEquals(HttpStatusCode.OK,restored.status)
         val rotated=restored.headers[HttpHeaders.SetCookie]!!.substringBefore(';')
         assertNotEquals(cookie.substringBefore(';'),rotated)
         val token=restored.body<JsonObject>()["accessToken"]!!.jsonPrimitive.content
+        assertEquals(HttpStatusCode.OK,c.get("/v1/users/me"){bearerAuth(token)}.status)
+        assertEquals(HttpStatusCode.Unauthorized,c.post("/v1/auth/refresh"){
+            header("X-Mango-Browser","1")
+            contentType(ContentType.Application.Json);setBody(buildJsonObject{put("refreshToken",rotated.substringAfter('='))})
+        }.status)
         assertEquals(HttpStatusCode.Forbidden,c.get("/v1/admin/me"){bearerAuth(token)}.status)
         assertEquals(HttpStatusCode.Forbidden,c.post("/v1/auth/refresh"){
             header("X-Mango-Browser","1");header("Origin","https://evil.example");header(HttpHeaders.Cookie,rotated)

@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.util.UUID
+import java.time.Instant
 
 private val log = LoggerFactory.getLogger("RealtimeRoutes")
 
@@ -57,6 +58,8 @@ fun Route.realtimeRoutes(
             return@webSocket
         }
 
+        // AUTH is a snapshot: long-lived sockets must also honor the JWT deadline.
+        suspend fun accessAllowed() = Instant.now().isBefore(claims.expiresAt) && sessionAllowed(claims)
         val session = ClientSession(sessionId = UUID.randomUUID(), userId = claims.userId)
         hub.register(session)
 
@@ -75,7 +78,7 @@ fun Route.realtimeRoutes(
             // кадров не должно ждать медленного клиента, и наоборот.
             val sender = launch {
                 for (event in session.outgoing) {
-                    if (!sessionAllowed(claims)) {
+                    if (!accessAllowed()) {
                         close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, CloseReasons.UNAUTHENTICATED))
                         break
                     }
@@ -85,7 +88,7 @@ fun Route.realtimeRoutes(
             val accessWatcher = launch {
                 while (true) {
                     kotlinx.coroutines.delay(5_000)
-                    if (!sessionAllowed(claims)) {
+                    if (!accessAllowed()) {
                         close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, CloseReasons.UNAUTHENTICATED))
                         break
                     }
@@ -95,7 +98,7 @@ fun Route.realtimeRoutes(
             try {
                 for (frame in incoming) {
                     if (frame !is Frame.Text) continue
-                    if (!sessionAllowed(claims)) {
+                    if (!accessAllowed()) {
                         close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, CloseReasons.UNAUTHENTICATED))
                         break
                     }

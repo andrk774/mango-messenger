@@ -74,7 +74,7 @@ class AttachmentFileStore @Inject constructor(
      * Хеш считается при копировании, а не вторым проходом: большой файл
      * читается один раз.
      */
-    fun import(uri: Uri, attachmentId: String): ImportedFile {
+    fun import(uri: Uri, attachmentId: String, maximumBytes: Long = ClientAttachmentPolicy.FILE_MAX_BYTES): ImportedFile {
         val resolver = context.contentResolver
         val (displayName, declaredSize) = resolver.query(uri, null, null, null, null)?.use { cursor ->
             val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -92,7 +92,7 @@ class AttachmentFileStore @Inject constructor(
         if (mimeType !in ClientAttachmentPolicy.allowedTypes) {
             throw AttachmentRejected("Такой тип файла отправить нельзя")
         }
-        val limit = ClientAttachmentPolicy.maxBytesFor(mimeType)
+        val limit = minOf(ClientAttachmentPolicy.maxBytesFor(mimeType), maximumBytes)
         if (declaredSize != null && declaredSize > limit) {
             throw AttachmentRejected("Файл больше ${limit / (1024 * 1024)} МБ")
         }
@@ -141,8 +141,15 @@ class AttachmentFileStore @Inject constructor(
 
     /** Куда сохранять скачанный файл. Имя — как у отправителя, каталог — по вложению. */
     fun downloadTarget(attachmentId: String, fileName: String): File {
+        require(attachmentId.matches(Regex("[a-zA-Z0-9-]{1,300}"))) { "Некорректный идентификатор вложения" }
         val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").ifBlank { "file" }
-        return File(File(downloadsDir, attachmentId), safeName)
+        return File(File(downloadsDir, attachmentId).also {it.mkdirs()}, safeName)
+    }
+
+    fun clearDecryptedCache() {
+        // Only our decrypted E2EE viewer files; never touch the durable vault or queued sources.
+        downloadsDir.listFiles()?.filter {it.name.startsWith("e2ee-") && it.canonicalFile.parentFile==downloadsDir.canonicalFile}
+            ?.forEach {it.deleteRecursively()}
     }
 
     /** Размеры картинки без декодирования пикселей — только заголовок. */

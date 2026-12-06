@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
 data class ConversationUiState(
@@ -68,10 +70,27 @@ class ConversationViewModel @Inject constructor(
     private val userRepository: UserRepository,
     syncStatusRepository: SyncStatusRepository,
     settingsStore: com.mango.core.datastore.SettingsStore,
+    private val tasks: com.mango.core.data.repository.TaskRepository,
+    private val encrypted: com.mango.core.data.e2ee.EncryptedChatRepository,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val applicationContext: android.content.Context,
 ) : ViewModel() {
     val appearance = settingsStore.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.mango.core.datastore.UserSettings())
 
-    suspend fun imageAiAvailable():Boolean = (accountFeatures.imageAiStatus() as? Outcome.Success)?.value?.enabled == true
+
+    suspend fun textAiAvailable():Boolean = !encrypted.required(conversationId.value) && (accountFeatures.textAiStatus() as? Outcome.Success)?.value?.text == true
+    suspend fun textAi(request:com.mango.core.network.TextAiRequest):String {
+        check(!encrypted.required(conversationId.value)) { "Серверный ИИ не получает защищённую переписку" }
+        return when(val result=accountFeatures.textAi(request)) {
+        is Outcome.Success -> result.value.text
+        is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
+    }
+
+    }
+
+    suspend fun imageAiAvailable():Boolean = when(val result=accountFeatures.imageAiStatus()) {
+        is Outcome.Success -> result.value.enabled
+        is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
+    }
     suspend fun generateImage(id:String,prompt:String):String = when(val result=accountFeatures.generateImage(id,prompt)) {
         is Outcome.Success -> result.value.image
         is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
@@ -80,14 +99,34 @@ class ConversationViewModel @Inject constructor(
         is Outcome.Success -> result.value.id
         is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
     }
-    suspend fun transcribe(id:String):String = when(val result=accountFeatures.transcript(id)) {
+    suspend fun transcribe(id:String):String {
+        check(!encrypted.required(conversationId.value)) { "Серверная расшифровка отключена в защищённом чате" }
+        return when(val result=accountFeatures.transcript(id)) {
         is Outcome.Success -> result.value.text
         is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
+    }
+
     }
 
     private val conversationId: ConversationId = ConversationId(
         savedStateHandle.get<String>(Routes.ARG_CONVERSATION_ID).orEmpty(),
     )
+
+    suspend fun createChatTask(title: String, description: String, shared: Boolean, source: Message?): String {
+        check(!encrypted.required(conversationId.value)) { "Задача из защищённого чата не будет отправлена на сервер" }
+        val linked = source?.takeIf { shared && it.syncStatus == com.mango.core.model.SyncStatus.SYNCED }
+        val draft = com.mango.core.data.repository.NewTaskDraft(
+            title = title, description = description,
+            conversationId = if (shared) conversationId else null,
+            sourceMessageId = linked?.id,
+            sourceSenderName = linked?.let { uiState.value.memberNames[it.senderId] ?: "Участник чата" },
+            sourceTextSnapshot = linked?.text,
+        )
+        return when (val result = tasks.create(draft)) {
+            is Outcome.Success -> result.value.value
+            is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
+        }
+    }
 
     private val composerText = MutableStateFlow("")
     private val reacting = mutableSetOf<String>()
@@ -96,6 +135,9 @@ class ConversationViewModel @Inject constructor(
         if (!reacting.add(key)) return
         viewModelScope.launch {
             try {
+                if (encrypted.required(conversationId.value)) {
+                    _events.emit(ConversationEvent.Message("Реакции в защищённом формате ещё не подключены")); return@launch
+                }
                 val add = message.reactions.none { it.emoji == emoji && it.reactedByMe }
                 when (val result = messagingRemote.react(message.id.value, emoji, add)) {
                     is Outcome.Success -> eventApplier.applyServerMessage(result.value)
@@ -115,6 +157,9 @@ class ConversationViewModel @Inject constructor(
         searchQuery = normalizedQuery
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
+            if (encrypted.required(conversationId.value)) {
+                searchError.value = "Серверный поиск отключён для защищённой переписки"; searchBusy.value = false; return@launch
+            }
             searchError.value = null
             if (!append) searchResults.value = emptyList()
             if (query.trim().length < 2) { searchBusy.value = false; return@launch }
@@ -195,7 +240,7 @@ class ConversationViewModel @Inject constructor(
 
         viewModelScope.launch {
             when (val result = messageRepository.sendText(conversationId, text)) {
-                is Outcome.Success -> Unit
+                is Outcome.Success -> com.mango.core.sync.SyncWorker.enqueueAfterCurrent(androidx.work.WorkManager.getInstance(applicationContext))
                 is Outcome.Failure -> {
                     // Текст возвращается в поле: пропажа набранного —
                     // худшее, что может сделать мессенджер.
@@ -236,15 +281,18 @@ class ConversationViewModel @Inject constructor(
     }
 
     /** Файл картинки для превью: свой — сразу, чужой — после скачивания. */
-    suspend fun imageFile(attachment: com.mango.core.model.Attachment): java.io.File? =
+    // One active download per conversation; an explicit tap can reuse a completed prefetch.
+    private val mediaDownloadMutex = Mutex()
+    suspend fun imageFile(attachment: com.mango.core.model.Attachment): java.io.File? = mediaDownloadMutex.withLock {
         when (val result = messageRepository.attachmentFile(attachment.id)) {
             is Outcome.Success -> result.value
             is Outcome.Failure -> null
         }
+    }
 
     fun openAttachment(attachment: com.mango.core.model.Attachment) {
         viewModelScope.launch {
-            when (val result = messageRepository.attachmentFile(attachment.id)) {
+            when (val result = mediaDownloadMutex.withLock { messageRepository.attachmentFile(attachment.id) }) {
                 is Outcome.Success -> _events.emit(ConversationEvent.OpenFile(result.value, attachment.mimeType))
                 is Outcome.Failure -> _events.emit(ConversationEvent.Message(result.error.toUserMessage()))
             }
@@ -260,6 +308,7 @@ class ConversationViewModel @Inject constructor(
     /** Отмечает прочитанным всё до последнего подтверждённого сообщения. */
     fun markRead() {
         viewModelScope.launch {
+            if (encrypted.required(conversationId.value)) return@launch
             val lastSeq = uiState.value.messages.mapNotNull { it.seq }.maxOrNull() ?: return@launch
             conversationRepository.markRead(conversationId, lastSeq)
         }
@@ -294,6 +343,29 @@ class ConversationViewModel @Inject constructor(
             } finally {
                 isLoadingHistory.value = false
             }
+        }
+    }
+
+    suspend fun prepareEncryption(): String { encrypted.enroll(); return encrypted.verificationCard() }
+    suspend fun localEncryptionCard(): String = encrypted.verificationCard()
+    suspend fun confirmEncryptionDevice(card: String, fingerprint: String) = encrypted.confirmDevice(card, fingerprint.trim().lowercase())
+    suspend fun activateEncryption() { encrypted.activate(conversationId.value); loadHistory() }
+    suspend fun exportEncryptedHistory() = encrypted.exportHistory()
+    suspend fun restoreEncryptedHistory(text:String,key:String) = encrypted.restoreHistory(text,key)
+    suspend fun recoveredAttachment(group:String,id:String) = encrypted.restoredAttachment(group,id)
+    suspend fun recoveredHistory() = encrypted.restoredHistory()
+    suspend fun encryptionDevices() = encrypted.groupDevices(conversationId.value)
+    suspend fun setEncryptionControllers(controller:String,backups:List<String>) = encrypted.setControllers(conversationId.value,controller,backups)
+    suspend fun encryptionAccountDevices() = encrypted.accountDevices()
+    suspend fun migrateLegacyHistory() = encrypted.migrateLegacyHistory(conversationId.value)
+    suspend fun revokeEncryptionDevice(deviceId:String) = encrypted.revokeDevice(deviceId)
+    suspend fun finishEncryptionRevocations() = encrypted.finishRevocations(conversationId.value)
+    suspend fun changeEncryptionDevice(id:String,remove:Boolean) = encrypted.changeDevice(conversationId.value,id,remove)
+    suspend fun refreshEncryptedChat() {
+        if (encrypted.required(conversationId.value)) {
+            try { encrypted.sync(conversationId.value) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* Keep durable messages and queue; explicit refresh reports errors. */ }
         }
     }
 

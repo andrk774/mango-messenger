@@ -1,7 +1,8 @@
-package com.mango.messenger.ui.tasks
+﻿package com.mango.messenger.ui.tasks
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,20 +16,47 @@ import com.mango.core.model.*
 import com.mango.messenger.ui.format.TimeFormatters
 
 @Composable
-internal fun TaskInboxRow(task:Task,onClick:()->Unit,onStatus:(TaskStatus)->Unit) {
-    var menu by remember {mutableStateOf(false)}
-    Row(Modifier.fillMaxWidth().clickable(onClick=onClick).padding(vertical=18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-        MangoAvatar(initials=task.title.take(1).uppercase(),seed=task.id.value,size=56.dp)
-        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            Text(task.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text(task.conversationTitle ?: task.description?.takeIf {it.isNotBlank()} ?: if(task.conversationId!=null) "Задача в чате" else "Личная задача",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text(task.dueAt?.let {"Срок: ${TimeFormatters.dueDate(it)}"} ?: TimeFormatters.dueDate(task.createdAt),style=MaterialTheme.typography.bodySmall,color=if(task.isOverdue)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-            if(task.syncStatus!=SyncStatus.SYNCED)Text("Ожидает синхронизации",style=MaterialTheme.typography.labelSmall)
+internal fun TaskStatusButton(status: TaskStatus, onStatus: (TaskStatus) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val color = when (status) {
+        TaskStatus.IN_PROGRESS -> MaterialTheme.colorScheme.tertiary
+        TaskStatus.REVIEW -> MaterialTheme.colorScheme.secondary
+        TaskStatus.DONE -> MaterialTheme.colorScheme.primary
+        TaskStatus.CANCELLED -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Box {
+        SuggestionChip(onClick = { menu = true }, label = { Text(status.label()) },
+            icon = { Icon(if (status == TaskStatus.DONE) Icons.Outlined.CheckCircle else Icons.Outlined.ExpandMore, null, Modifier.size(16.dp)) },
+            colors = SuggestionChipDefaults.suggestionChipColors(containerColor = color.copy(alpha = .10f), labelColor = color, iconContentColor = color), border = null)
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            TaskStatus.entries.forEach { target -> DropdownMenuItem(text = { Text(target.label()) },
+                trailingIcon = { if (target == status) Icon(Icons.Outlined.Check, null) }, onClick = { menu = false; if (target != status) onStatus(target) }) }
         }
-        Box {
-            TextButton(onClick={menu=true}){Text(task.status.label(),style=MaterialTheme.typography.labelMedium)}
-            DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
-                TaskStatus.entries.forEach {status->DropdownMenuItem(text={Text(status.label())},onClick={onStatus(status);menu=false})}
+    }
+}
+
+@Composable
+internal fun TaskInboxRow(task: Task, onClick: () -> Unit, onStatus: (TaskStatus) -> Unit) {
+    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val assignee = task.assignees.firstOrNull()
+            MangoAvatar(initials = (assignee?.displayName ?: task.title).take(1).uppercase(), seed = assignee?.id?.value ?: task.id.value, size = 44.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(task.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(task.conversationTitle ?: if (task.conversationId != null) "Задача в чате" else "Личная задача",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TaskStatusButton(task.status, onStatus)
+                task.dueAt?.let { due -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.Schedule, null, Modifier.size(16.dp), tint = if (task.isOverdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(TimeFormatters.dueDate(due), style = MaterialTheme.typography.bodySmall,
+                        color = if (task.isOverdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                } }
+                task.remindAt?.let { Text("Напоминание: ${TimeFormatters.dueDate(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                if (task.assignees.isNotEmpty()) Text(task.assignees.joinToString { it.displayName }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                if (task.syncStatus != SyncStatus.SYNCED) Text(
+                    if (task.syncStatus == SyncStatus.FAILED) "Не удалось синхронизировать" else "Ожидает синхронизации",
+                    style = MaterialTheme.typography.labelSmall, color = if (task.syncStatus == SyncStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

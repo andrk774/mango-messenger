@@ -18,6 +18,7 @@ dependencies {
     api(projects.core.network)
     implementation(libs.room.ktx)
     implementation(projects.core.datastore)
+    implementation(projects.core.security)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.paging.runtime)
 
@@ -26,4 +27,6 @@ dependencies {
     testImplementation(libs.okhttp)
     // Поддельный AuthApi в тестах входа возвращает retrofit2.Response.
     testImplementation(libs.retrofit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }

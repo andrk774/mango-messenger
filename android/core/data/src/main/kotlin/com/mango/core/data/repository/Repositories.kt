@@ -33,6 +33,7 @@ interface ConversationRepository {
 
     suspend fun saveDraft(id: ConversationId, draft: String?): Outcome<Unit>
     suspend fun markRead(id: ConversationId, seq: Long): Outcome<Unit>
+    suspend fun setFavourite(id: ConversationId, favourite: Boolean): Outcome<Unit>
     suspend fun setMuted(id: ConversationId, mutedUntilMillis: Long?): Outcome<Unit>
 
     /**

@@ -22,6 +22,7 @@ fun Route.adminRoutes(service: AdminService) {
         Triple("/admin", "index.html", "text/html"), Triple("/admin/", "index.html", "text/html"),
         Triple("/admin/app.js", "app.js", "application/javascript"), Triple("/admin/style.css", "style.css", "text/css"),
         Triple("/admin/kubernetes.js", "kubernetes.js", "application/javascript"),
+        Triple("/admin/text-ai.js", "text-ai.js", "application/javascript"),
         Triple("/admin/image-ai.js", "image-ai.js", "application/javascript"),
         Triple("/admin/backups.js", "backups.js", "application/javascript"),
     )) get(path) {

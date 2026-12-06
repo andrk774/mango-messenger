@@ -74,12 +74,7 @@ fun GroupInfoScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(state.conversation?.title ?: "Группа") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
-                    }
-                },
+                title = { Text(state.conversation?.title ?: "Группа",maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 actions = {
                     if (state.canManage) {
                         IconButton(onClick = { renaming = true }) {

@@ -27,8 +27,8 @@ sealed class AppException(
      * не является участником чата. Текст НЕ раскрывает, существует ли
      * объект: иначе эндпоинт превращается в средство разведки.
      */
-    class Forbidden(message: String = "Доступ запрещён") :
-        AppException("FORBIDDEN", message)
+    class Forbidden(message: String = "Доступ запрещён", code: String = "FORBIDDEN") :
+        AppException(code, message)
 
     /** 404 — объекта нет либо он недоступен запрашивающему. */
     class NotFound(what: String = "Объект") :

@@ -78,11 +78,12 @@ class AuthRepository {
         displayName: String,
         passwordHash: String,
         now: Instant,
+        ignoreUsernameConflict: Boolean = false,
     ): UUID? = connection.queryOne(
         """
         INSERT INTO users (id, email, username, display_name, password_hash, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (email) WHERE deleted_at IS NULL DO NOTHING
+        ON CONFLICT ${if (ignoreUsernameConflict) "" else "(email) WHERE deleted_at IS NULL"} DO NOTHING
         RETURNING id
         """.trimIndent(),
         id, email, username, displayName, passwordHash, now, now,
@@ -219,7 +220,7 @@ class AuthRepository {
 
     fun listActiveSessions(connection: Connection, userId: UUID): List<SessionRecord> =
         connection.query(
-            "$SESSION_COLUMNS WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC",
+            "$SESSION_COLUMNS WHERE user_id = ? AND (revoked_at IS NULL OR revoked_reason = 'ROTATED') ORDER BY created_at DESC",
             userId,
             map = ::mapSession,
         )
@@ -251,7 +252,7 @@ class AuthRepository {
     ): List<UUID> = connection.query(
         """
         UPDATE sessions SET revoked_at = ?, revoked_reason = ?
-        WHERE user_id = ? AND revoked_at IS NULL
+        WHERE user_id = ? AND (revoked_at IS NULL OR revoked_reason = 'ROTATED')
         RETURNING id
         """.trimIndent(),
         now, reason, userId,
@@ -271,7 +272,7 @@ class AuthRepository {
     ): Int = connection.update(
         """
         UPDATE sessions SET revoked_at = ?, revoked_reason = ?
-        WHERE user_id = ? AND revoked_at IS NULL
+        WHERE user_id = ? AND (revoked_at IS NULL OR revoked_reason = 'ROTATED')
         """.trimIndent(),
         now, reason, userId,
     )

@@ -64,7 +64,7 @@ class ImageGenerationStore(private val db:Database) {
             c.update("UPDATE ai_image_settings SET cipher=? WHERE id=1",cipher.encrypt(JsonObject(d + ("verified" to JsonPrimitive(true))).toString()))
         }
     }
-    suspend fun generate(actor:UUID, body:JsonObject):JsonObject {
+    suspend fun generate(actor:UUID, body:JsonObject, forGift:Boolean=false):JsonObject {
         val prompt=validateImagePrompt(body["prompt"]?.jsonPrimitive?.content.orEmpty())
         val id=runCatching {UUID.fromString(body["id"]?.jsonPrimitive?.content)}.getOrNull()?:throw AppException.BadRequest("Нужен ID запроса")
         val d=current()
@@ -76,7 +76,8 @@ class ImageGenerationStore(private val db:Database) {
             if(c.update("INSERT INTO ai_image_requests(id,user_id) VALUES(?,?) ON CONFLICT DO NOTHING",id,actor)==0)throw AppException.Conflict("Этот запрос уже выполнялся. Повтор автоматически не запускается")
         }
         return withContext(Dispatchers.IO) {
-            val payload=buildJsonObject {put("model",d["model"]!!);put("prompt","Create a standalone messenger sticker, clean silhouette, no text unless requested. $prompt");put("n",1);put("size","1024x1024");put("output_format","png")}
+            val direction=if(forGift) "Create an original collectible digital gift, a single charming sculpted object, beautiful materials, softly lit, centered square composition, no brand logos. " else "Create a standalone messenger sticker, clean silhouette, no text unless requested. "
+            val payload=buildJsonObject {put("model",d["model"]!!);put("prompt",direction+prompt);put("n",1);put("size","1024x1024");put("output_format","png")}
             val request=HttpRequest.newBuilder(URI("https://api.openai.com/v1/images/generations")).timeout(Duration.ofSeconds(180))
                 .header("Authorization","Bearer "+d["key"]!!.jsonPrimitive.content).header("Content-Type","application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(payload.toString())).build()

@@ -10,6 +10,20 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.test.*
 
 class CallSecurityTest {
+    @Test fun `standalone environment supplies TURN with short lived credentials`() {
+        val env=mapOf("LIVEKIT_URL" to "wss://calls.example.test", "LIVEKIT_API_KEY" to "test-key",
+            "LIVEKIT_API_SECRET" to "l".repeat(32), "MANGO_TURN_URLS" to "turn:turn.example.test:3478?transport=udp,turn:turn.example.test:3478?transport=tcp",
+            "MANGO_TURN_SECRET" to "t".repeat(32), "MANGO_TURN_RELAY_ONLY" to "true")
+        val cfg=CallConfig.load(env::get)
+        assertTrue(cfg.configured);assertTrue(cfg.relayOnly);assertEquals(2,cfg.turnUrls.size)
+        val now=Instant.parse("2026-11-30T10:00:00Z")
+        val ice=turnIce(cfg.turnUrls,cfg.turnSecret,"user-test",now).single().jsonObject
+        assertEquals("${now.epochSecond+86400}:user-test",ice["username"]!!.jsonPrimitive.content)
+        assertFalse(ice.toString().contains(cfg.turnSecret))
+        assertFailsWith<IllegalArgumentException> {CallConfig.load((env+mapOf("MANGO_TURN_SECRET" to "short"))::get)}
+        assertFailsWith<IllegalArgumentException> {CallConfig.load((env+mapOf("MANGO_TURN_URLS" to ""))::get)}
+        assertFalse(CallConfig.load {null}.configured)
+    }
     @Test fun `join grant is short lived room scoped and not administrative`() {
         val config=CallConfig("wss://calls.example.test","test-key","test-secret-".repeat(4));val now=Instant.parse("2026-11-27T10:00:00Z")
         val token=callToken(config,"mango-private-room","device-session","Name",now);val parts=token.split('.')

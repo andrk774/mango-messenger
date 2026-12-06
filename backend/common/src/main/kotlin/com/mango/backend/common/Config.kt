@@ -20,6 +20,7 @@ data class AppConfig(
     val mail: MailConfig,
     val storage: StorageConfig,
     val push: PushConfig = PushConfig(credentialsFile = null),
+    val federation: FederatedAuthConfig = FederatedAuthConfig.load { null },
 ) {
     enum class Environment { LOCAL, TEST, STAGING, PRODUCTION;
 
@@ -51,6 +52,7 @@ data class AppConfig(
             }
 
             return AppConfig(
+                federation = FederatedAuthConfig.load(env),
                 environment = environment,
                 http = HttpConfig(
                     host = env("MANGO_HTTP_HOST") ?: "0.0.0.0",

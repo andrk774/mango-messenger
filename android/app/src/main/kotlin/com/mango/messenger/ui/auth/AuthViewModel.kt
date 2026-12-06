@@ -29,6 +29,7 @@ data class AuthUiState(
     val username: String = "",
     val verificationCode: String = "",
     val isBusy: Boolean = false,
+    val mangoLoginAvailable: Boolean = false,
     val fieldErrors: Map<String, String> = emptyMap(),
 ) {
     val canSubmitLogin: Boolean
@@ -61,6 +62,11 @@ class AuthViewModel @Inject constructor(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val events: Flow<AuthEvent> = _events.asSharedFlow()
+
+    suspend fun refreshLoginOptions() {
+        val available = authRepository.isMangoLoginAvailable()
+        _uiState.update { it.copy(mangoLoginAvailable = available) }
+    }
 
     fun onEmailChange(value: String) = _uiState.update { it.copy(email = value, fieldErrors = emptyMap()) }
     fun onPasswordChange(value: String) = _uiState.update { it.copy(password = value, fieldErrors = emptyMap()) }
@@ -113,8 +119,15 @@ class AuthViewModel @Inject constructor(
 
     fun login() {
         val state = _uiState.value
+        finishLogin { authRepository.login(state.email.trim(), state.password) }
+    }
+
+    fun mangoLogin(code: String, verifier: String) = finishLogin { authRepository.mangoLogin(code, verifier) }
+    fun browserError(message: String) { _events.tryEmit(AuthEvent.Message(message)) }
+
+    private fun finishLogin(action: suspend () -> Outcome<com.mango.core.data.repository.LoginResult>) {
         busy {
-            when (val result = authRepository.login(state.email.trim(), state.password)) {
+            when (val result = action()) {
                 is Outcome.Success -> when (result.value) {
                     com.mango.core.data.repository.LoginResult.SignedIn -> {
                         // Первичная загрузка до перехода на список чатов:

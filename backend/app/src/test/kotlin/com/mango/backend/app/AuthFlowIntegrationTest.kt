@@ -39,6 +39,16 @@ class AuthFlowIntegrationTest : IntegrationTestBase() {
     @BeforeEach
     fun cleanup() = resetDatabase()
 
+    @Test
+    fun `database denies revoked tokens even when revocation cache misses`() =
+        withApp(revocations = com.mango.backend.common.SessionRevocations.Disabled) { client ->
+            val tokens = client.registerVerifyLogin(email, password, "anna")
+            assertEquals(HttpStatusCode.OK, client.get("/v1/users/me") { bearerAuth(tokens.accessToken) }.status)
+            client.post("/v1/auth/logout") { bearerAuth(tokens.accessToken) }
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/v1/users/me") { bearerAuth(tokens.accessToken) }.status)
+            assertEquals(HttpStatusCode.Unauthorized, client.refresh(tokens.refreshToken).status)
+        }
+
     private val email = "anna@example.com"
     private val password = "ОченьДлинныйПароль-2026"
 
@@ -269,6 +279,8 @@ class AuthFlowIntegrationTest : IntegrationTestBase() {
     @Test
     fun `смена пароля прекращает действие выданных токенов`() = withApp { client ->
         val tokens = client.registerVerifyLogin(email, password, "anna")
+        val rotated: TokenPairResponse = client.refresh(tokens.refreshToken).body()
+        assertEquals(HttpStatusCode.OK, client.get("/v1/users/me") { bearerAuth(tokens.accessToken) }.status)
         mail.clear()
 
         client.post("/v1/auth/password/forgot") {
@@ -285,6 +297,12 @@ class AuthFlowIntegrationTest : IntegrationTestBase() {
             client.get("/v1/users/me") { bearerAuth(tokens.accessToken) }.status,
             "Восстановление доступа после кражи не должно оставлять входа",
         )
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/v1/users/me") { bearerAuth(rotated.accessToken) }.status)
+        assertEquals(HttpStatusCode.Unauthorized, client.refresh(rotated.refreshToken).status)
+        val newLogin: TokenPairResponse = client.login(email, "ЕщёОдинДлинныйПароль-2026").body()
+        assertEquals(HttpStatusCode.Unauthorized, client.refresh(tokens.refreshToken).status)
+        assertEquals(HttpStatusCode.OK, client.get("/v1/users/me") { bearerAuth(newLogin.accessToken) }.status,
+            "Retry of a token closed by password reset must not terminate the recovered login")
     }
 
     @Test

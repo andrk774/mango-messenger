@@ -31,6 +31,8 @@ import javax.inject.Singleton
  */
 interface AuthRepository {
 
+    suspend fun isMangoLoginAvailable(): Boolean = false
+
     /**
      * Есть ли действующая сессия, владелец которой совпадает с владельцем
      * локальной базы. Источник состояния для навигации: пока владелец
@@ -50,6 +52,7 @@ interface AuthRepository {
     suspend fun verifyEmail(email: String, token: String): Outcome<Unit>
 
     suspend fun login(email: String, password: String): Outcome<LoginResult>
+    suspend fun mangoLogin(code: String, verifier: String): Outcome<LoginResult>
 
     suspend fun logout(): Outcome<Unit>
 
@@ -79,9 +82,17 @@ class DefaultAuthRepository @Inject constructor(
     private val dispatchers: DispatcherProvider,
     private val logger: Logger,
     private val accountGuard: AccountGuard,
+    private val attachmentFiles: com.mango.core.data.attachment.AttachmentFileStore,
 ) : AuthRepository {
 
     private val userDao = database.userDao()
+
+    override suspend fun isMangoLoginAvailable(): Boolean = withContext(dispatchers.io) {
+        when (val result = remote.options()) {
+            is Outcome.Success -> result.value.mango
+            is Outcome.Failure -> false
+        }
+    }
 
     override val isAuthenticated: Flow<Boolean> =
         combine(sessionManager.sessionUserId, userDao.observeCurrentUser()) { sessionUser, owner ->
@@ -119,15 +130,14 @@ class DefaultAuthRepository @Inject constructor(
      * база и её очередь не тронуты.
      */
     override suspend fun login(email: String, password: String): Outcome<LoginResult> =
+        activate(remote.login(email, password, "${Build.MANUFACTURER} ${Build.MODEL}".trim(), APP_VERSION))
+
+    override suspend fun mangoLogin(code: String, verifier: String): Outcome<LoginResult> =
+        activate(remote.mobileExchange(code, verifier))
+
+    private suspend fun activate(response: Outcome<com.mango.core.network.dto.TokenPairDto>): Outcome<LoginResult> =
         withContext(dispatchers.io) {
-            val pair = when (
-                val response = remote.login(
-                    email = email,
-                    password = password,
-                    deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
-                    appVersion = APP_VERSION,
-                )
-            ) {
+            val pair = when (response) {
                 is Outcome.Failure -> return@withContext response
                 is Outcome.Success -> response.value
             }
@@ -216,6 +226,7 @@ class DefaultAuthRepository @Inject constructor(
         // и не пишет в базу после неё.
         accountGuard.exclusive {
             sessionManager.clear()
+            attachmentFiles.clearDecryptedCache()
             runCatching { database.clearAllTables() }
                 .onFailure { logger.e(TAG, "не удалось очистить локальные данные", it) }
         }
