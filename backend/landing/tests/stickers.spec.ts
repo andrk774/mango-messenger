@@ -1,6 +1,19 @@
 import { test, expect, type Page } from '@playwright/test'
 
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE1sAAAAASUVORK5CYII='
+
+test('phone sticker sheet keeps inputs readable and stays inside the viewport', async ({ page }) => {
+  await page.setViewportSize({width:320,height:740})
+  await connect(page, false)
+  await page.getByRole('button', {name:'Мои стикеры',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'Добавить стикер'})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  const name=page.getByLabel('Название стикера')
+  expect(await name.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16)
+  await name.fill('Лисёнок')
+  await page.getByRole('button',{name:'Закрыть окно'}).click()
+  await expect(page.locator('#modal')).not.toBeVisible()
+})
 type Sticker = { id: string; title: string; image: string; mimeType: string }
 async function connect(page: Page, enabled = true) {
   const state = { enabled, statusFailed: false, statusWait: null as Promise<void> | null, generations: 0, generationWait: null as Promise<void> | null, failSave: false, failGeneration: false, sends: 0, writes: [] as { id: string }[], items: [] as Sticker[] }

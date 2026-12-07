@@ -40,12 +40,20 @@ import javax.inject.Singleton
 @Serializable data class ImageAiStatus(val enabled:Boolean=false)
 @Serializable data class ImageAiRequest(val id:String,val prompt:String)
 @Serializable data class ImageAiResult(val image:String)
+@Serializable data class PersonalStickerDto(val id:String,val title:String,val mimeType:String,val size:Long,val createdAt:String)
+@Serializable data class PersonalStickersDto(val items:List<PersonalStickerDto>)
+@Serializable data class PersonalStickerImageDto(val image:String,val mimeType:String)
+@Serializable data class PersonalStickerCreateDto(val id:String,val title:String,val image:String)
 
 @Serializable data class TextAiStatus(val text:Boolean=false)
 @Serializable data class TextAiMessage(val role:String,val content:String)
 @Serializable data class TextAiRequest(val request_id:String,val action:String="chat",val prompt:String="",val message_id:String?=null,val history:List<TextAiMessage> = emptyList())
 @Serializable data class TextAiResult(val text:String)
 interface AccountFeaturesApi {
+    @GET("v1/stickers") suspend fun stickers():Response<PersonalStickersDto>
+    @GET("v1/stickers/{id}/image") suspend fun stickerImage(@Path("id") id:String,@Query("thumbnail") thumbnail:Boolean):Response<PersonalStickerImageDto>
+    @POST("v1/stickers") suspend fun saveSticker(@Body body:PersonalStickerCreateDto):Response<Unit>
+    @DELETE("v1/stickers/{id}") suspend fun deleteSticker(@Path("id") id:String):Response<Unit>
     @GET("v1/ai/text/status") suspend fun textAiStatus():Response<TextAiStatus>
     @POST("v1/ai/text") suspend fun textAi(@Body body:TextAiRequest):Response<TextAiResult>
 
@@ -84,6 +92,10 @@ interface AccountFeaturesApi {
 }
 
 @Singleton class AccountFeaturesRemote @Inject constructor(private val api:AccountFeaturesApi) {
+    suspend fun stickers()=apiCall{api.stickers()}
+    suspend fun stickerImage(id:String,thumbnail:Boolean)=apiCall{api.stickerImage(id,thumbnail)}
+    suspend fun saveSticker(id:String,title:String,image:String)=apiCall{api.saveSticker(PersonalStickerCreateDto(id,title,image))}
+    suspend fun deleteSticker(id:String)=apiCall{api.deleteSticker(id)}
     suspend fun textAiStatus()=apiCall{api.textAiStatus()}
     suspend fun textAi(body:TextAiRequest)=apiCall{api.textAi(body)}
     suspend fun imageAiStatus()=apiCall{api.imageAiStatus()}

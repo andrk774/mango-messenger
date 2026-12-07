@@ -91,6 +91,14 @@ class ConversationViewModel @Inject constructor(
         is Outcome.Success -> result.value.enabled
         is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
     }
+    private fun <T> featureValue(result:Outcome<T>):T = when(result) {
+        is Outcome.Success -> result.value
+        is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
+    }
+    suspend fun personalStickers()=featureValue(accountFeatures.stickers()).items
+    suspend fun stickerImage(id:String,thumbnail:Boolean)=featureValue(accountFeatures.stickerImage(id,thumbnail))
+    suspend fun saveSticker(id:String,title:String,image:String){featureValue(accountFeatures.saveSticker(id,title,image))}
+    suspend fun deleteSticker(id:String){featureValue(accountFeatures.deleteSticker(id))}
     suspend fun generateImage(id:String,prompt:String):String = when(val result=accountFeatures.generateImage(id,prompt)) {
         is Outcome.Success -> result.value.image
         is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())

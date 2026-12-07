@@ -145,7 +145,14 @@ fun ConversationScreen(
         onCreated={id->taskDraft=null;taskSource=null;onOpenTask(id)},onDismiss={taskDraft=null;taskSource=null}) }
     var showStickers by remember { mutableStateOf(false) }
     var showStudio by remember { mutableStateOf(false) }
-    if(showStudio) ImageStudio(viewModel::generateImage,viewModel::sendUncaptionedAttachment,
+    var imageAiReady by remember { mutableStateOf(false) }
+    LaunchedEffect(showStickers) {
+        imageAiReady=false
+        if(showStickers) try { imageAiReady=viewModel.imageAiAvailable() }
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:Exception){imageAiReady=false}
+    }
+    if(showStudio) ImageStudio(viewModel::generateImage,viewModel::saveSticker,
         available=viewModel::imageAiAvailable,onClose={showStudio=false;showStickers=true})
     if (showEmoji) EmojiPicker("Эмоджи", composerEmojis, onPick = {
         viewModel.onComposerChange(state.composerText + it)
@@ -157,13 +164,9 @@ fun ConversationScreen(
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::sendAttachment)
     }
-    val pickSticker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(viewModel::sendSticker)
-    }
-    if (showStickers) StickerPicker(onSend = viewModel::sendUncaptionedAttachment, onOwnPicture = {
-        showStickers = false
-        pickSticker.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/gif"))
-    }, onDismiss = { showStickers = false }, onCreate = {showStickers=false;showStudio=true})
+    if (showStickers) PersonalStickerPicker(load=viewModel::personalStickers,image=viewModel::stickerImage,
+        save=viewModel::saveSticker,delete=viewModel::deleteSticker,onSend=viewModel::sendUncaptionedAttachment,
+        onDismiss={showStickers=false},onCreate=if(imageAiReady){{showStickers=false;showStudio=true}}else null)
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->

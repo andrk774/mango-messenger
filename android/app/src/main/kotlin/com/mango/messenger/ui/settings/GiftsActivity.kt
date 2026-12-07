@@ -2,6 +2,10 @@ package com.mango.messenger.ui.settings
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.unit.dp
 import android.webkit.*
 import android.widget.Button
 import android.widget.LinearLayout
@@ -42,7 +46,25 @@ class GiftsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
-        container.addView(Button(this).apply { text = "‹ Назад · Подарки"; setOnClickListener { finish() } })
+        container.addView(androidx.compose.ui.platform.ComposeView(this).apply {
+            setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent { com.mango.core.designsystem.theme.MangoTheme {
+                androidx.compose.material3.Surface {
+                    androidx.compose.foundation.layout.Row(
+                        modifier=androidx.compose.ui.Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),
+                        verticalAlignment=androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.IconButton(onClick={finish()}) {
+                            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,"Назад")
+                        }
+                        androidx.compose.foundation.layout.Column {
+                            androidx.compose.material3.Text("Подарки",style=androidx.compose.material3.MaterialTheme.typography.titleLarge)
+                            androidx.compose.material3.Text("Каталог и ваша коллекция",style=androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            } }
+        })
         status = TextView(this).apply { text = "Подключаем подарки…"; setPadding(24,16,24,16) }
         container.addView(status)
         setContentView(container)
