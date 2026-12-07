@@ -35,7 +35,7 @@
 
 ## Артефакты
 
-Каталог: `C:/dev/mango-release-closure-20261206/messenger-android-design/`.
+Каталог: `mango-release-closure-20261206/messenger-android-design` (локальный архив проверки).
 
 - `Mango-Messenger-0.1.5-e2ee-preview.4.apk`
 - SHA-256 APK: `1e03c2acae03f966d59f5f5d9c3b5176d08caea339fe8eea98b9cb3a02737315`

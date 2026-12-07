@@ -107,7 +107,7 @@ Galaxy SM-S948B с Android 17 и Chrome с настоящими WASM/IndexedDB. 
 
 ## Локальные артефакты
 
-`C:/dev/messenger-e2ee-20261204/`: `live-evidence.json`, `epoch-android-tests.log`,
+`messenger-e2ee-20261204` (локальный архив проверки): `live-evidence.json`, `epoch-android-tests.log`,
 `epoch-android-build.log`, `relay-integration-tests.log`, `web-real-desktop.png`,
 `web-real-mobile.png`, `galaxy-e2ee-exchange.png`, `web-ui-final/`.
 Тестовые реквизиты, ключ восстановления, архив и профиль браузера находятся в
