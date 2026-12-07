@@ -15,7 +15,7 @@ internal class GiftPagePolicy(baseUrl: String) {
     fun allowsApi(path: String, method: String): Boolean {
         if (method == "POST") return path in setOf("/gifts/actions", "/gifts/generate")
         if (method != "GET") return false
-        return path in setOf("/users/me", "/users/me/account", "/gifts/catalog", "/gifts") ||
+        return path in setOf("/users/me", "/users/me/account", "/gifts/catalog", "/gifts", "/ai/images/status") ||
             Regex("/gifts/(art/$uuid|$uuid/history)").matches(path) ||
             Regex("/gifts\\?offset=[0-9]{1,7}(&market=true|&owner=$uuid)?").matches(path)
     }

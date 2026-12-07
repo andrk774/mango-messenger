@@ -1,6 +1,6 @@
 'use strict';
 // Shared by the web client and the authenticated Android gift window.
-window.createMangoGifts = function ({api, image, userId, root, notify, recipient = '', owner = null}) {
+window.createMangoGifts = function ({api, image, userId, root, notify, recipient = '', owner = null, availability = () => api('/ai/images/status')}) {
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  let tab=owner?'profile':'catalog',offset=0,version=0,artSequence=0,disposed=false;
  const urls=new Set();
@@ -39,14 +39,21 @@ window.createMangoGifts = function ({api, image, userId, root, notify, recipient
   const sendAction=operation(()=>({action:'SEND',designId:item.id,recipient:to.value,note:note.value,anonymous:anon.checked,price:item.price}),'Подарок доставлен в коллекцию получателя');
   const submit=button('Отправить · '+item.price+' баллов',async()=>{if(form.reportValidity())await sendAction();},'gift-primary');form.onsubmit=e=>{e.preventDefault();submit.click();};form.append(submit,button('Назад',render));panel.append(form);root.append(panel);
  }
- function aiForm(){frame('Ваш собственный подарок');root.append(el('p','Опишите идею — ИИ создаст дизайн. Выпуск одного коллекционного экземпляра и отправка стоят 100 баллов Mango. До отправки баллы не списываются.','gift-muted'));
+ async function aiForm(){if(disposed)return;frame('Подарки');const run=version;
+  const loading=el('p','Загружаем подарки…','gift-muted');loading.setAttribute('role','status');root.append(loading);
+  let enabled=false;try{enabled=(await availability()).enabled===true;}catch{}
+  if(disposed||version!==run)return;
+  if(!enabled){tab='catalog';return render();}
+  loading.remove();root.querySelector('h2').textContent='Ваш собственный подарок';root.append(el('p','Опишите идею — ИИ создаст дизайн. Выпуск одного коллекционного экземпляра и отправка стоят 100 баллов Mango. До отправки баллы не списываются.','gift-muted'));
   const form=el('form'),name=input(form,'Название'),prompt=input(form,'Как выглядит подарок?','','textarea');name.required=true;name.maxLength=80;prompt.required=true;prompt.minLength=3;prompt.maxLength=1500;prompt.placeholder='Например: хрустальный кот с золотым сердцем';const status=el('p','','gift-muted');status.setAttribute('role','status');let draft=null,signature='';
-  const create=button('Создать дизайн с ИИ',async()=>{if(!form.reportValidity())return;const key=JSON.stringify([name.value,prompt.value]);if(signature!==key){signature=key;draft={id:crypto.randomUUID(),name:name.value,prompt:prompt.value};}status.textContent='Создаём подарок… Это может занять несколько минут.';
-   try{await api('/gifts/generate',draft);notify('Дизайн сохранён в вашем каталоге');tab='catalog';await render();}catch(e){status.textContent='Генерация не завершена. Обновите каталог: если ответ потерялся, готовый дизайн появится там. Новый запрос использует дневной лимит.';throw e;}
-  },'gift-primary');form.onsubmit=e=>{e.preventDefault();create.click();};form.append(create,button('В каталог',()=>{tab='catalog';return render();}),status);root.append(form,el('p','До 5 запросов на изображения за сутки вместе со стикерами. Сбои также учитываются. ИИ может ошибаться.','gift-muted'));
+  const create=button('Создать дизайн с ИИ',async()=>{if(!enabled||!form.reportValidity())return;const key=JSON.stringify([name.value,prompt.value]);if(signature!==key){signature=key;draft={id:crypto.randomUUID(),name:name.value,prompt:prompt.value};}status.textContent='Создаём подарок… Это может занять несколько минут.';
+   try{await api('/gifts/generate',draft);if(disposed||version!==run)return;notify('Дизайн сохранён в вашем каталоге');tab='catalog';await render();}catch(e){if(disposed||version!==run)return;status.textContent='Генерация не завершена. Обновите каталог: если ответ потерялся, готовый дизайн появится там. Новый запрос использует дневной лимит.';throw e;}
+  },'gift-primary');form.onsubmit=e=>{e.preventDefault();create.click();};form.append(create,button('В каталог',()=>{tab='catalog';return render();}),status);root.append(form,el('p','До 5 запросов на изображения за 24 часа вместе со стикерами. Сбои также учитываются. ИИ может ошибаться.','gift-muted'));
+  status.textContent='Провайдер ИИ получит только описание подарка. Переписка не передаётся.';
+
  }
  async function render(){if(disposed)return;const heading=frame(owner?'Подарки в профиле':'Маленький знак внимания');const run=version;heading.append(el('p','Дарите, собирайте и находите особенные экземпляры.','gift-muted'));const nav=el('nav',undefined,'gift-tabs');nav.setAttribute('aria-label','Раздел подарков');
-  if(!owner)for(const [key,label] of [['catalog','Каталог'],['mine','Мои подарки'],['market','Маркет'],['ai','Создать с ИИ']]){const b=button(label,()=>{tab=key;offset=0;return key==='ai'?aiForm():render();});b.setAttribute('aria-current',String(tab===key));nav.append(b);}root.append(nav);
+  if(!owner)for(const [key,label] of [['catalog','Каталог'],['mine','Мои подарки'],['market','Маркет'],['ai','Создать с ИИ']]){const b=button(label,()=>{tab=key;offset=0;return key==='ai'?aiForm():render();});b.setAttribute('aria-current',String(tab===key));if(key==='ai'){b.hidden=true;Promise.resolve().then(availability).then(result=>{if(!disposed&&version===run)b.hidden=result.enabled!==true;}).catch(()=>{});}nav.append(b);}root.append(nav);
   const loading=el('p','Загружаем подарки…','gift-muted');loading.setAttribute('role','status');root.append(loading);
   try{const [items,account]=await Promise.all([api(tab==='catalog'?'/gifts/catalog':'/gifts?offset='+offset+(tab==='market'?'&market=true':'')+(owner?'&owner='+encodeURIComponent(owner):'')),api('/users/me/account')]);if(run!==version)return;loading.remove();heading.append(el('span',new Intl.NumberFormat('ru-RU').format(account.points)+' баллов','gift-balance'));
    if(!items.length)root.append(el('p',tab==='market'?'Пока нет подарков в продаже.':owner?'Нет подарков, открытых для просмотра.':'Здесь появятся ваши подарки.','gift-empty'));
@@ -55,5 +62,5 @@ window.createMangoGifts = function ({api, image, userId, root, notify, recipient
    if(tab!=='catalog'){const pages=el('div',undefined,'gift-actions');if(offset)pages.append(button('Предыдущие',()=>{offset-=50;return render();}));if(items.length===50)pages.append(button('Следующие',()=>{offset+=50;return render();}));root.append(pages);}root.append(button('Обновить',render));
   }catch(e){if(run!==version)return;loading.textContent=e.message;root.append(button('Попробовать снова',render));}
  }
- return {render,dispose(){disposed=true;release();root.classList.remove('mango-gifts');}};
+ return {render,create:aiForm,dispose(){disposed=true;release();root.classList.remove('mango-gifts');}};
 };

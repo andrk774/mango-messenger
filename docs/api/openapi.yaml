@@ -40,6 +40,8 @@ tags:
   - name: conversations
   - name: messages
   - name: tasks
+  - name: stickers
+  - name: image-ai
   - name: attachments
   - name: sync
   - name: notifications
@@ -1243,6 +1245,137 @@ paths:
         '200': { description: БД и Redis доступны }
         '503': { description: Зависимости недоступны }
 
+  /v1/ai/images/status:
+    get:
+      x-implemented: true
+      tags: [image-ai]
+      summary: Доступность генератора изображений
+      description: |
+        Нужен действующий JWT активного пользователя; административные полномочия не нужны.
+        enabled=true только при включённом сервисе, сохранённом API-ключе и успешной
+        проверке ключа и модели администратором. Ответ не содержит ключ, модель или настройки.
+        Проверка не запускает генерацию и не расходует дневной лимит пользователя.
+        Клиент скрывает кнопки и форму генератора до получения enabled=true, а также
+        при enabled=false или ошибке запроса. Обычные стикеры и каталог подарков остаются доступны.
+        Это состояние конфигурации, а не гарантия успешности следующего запроса к провайдеру.
+      responses:
+        '200':
+          description: Состояние настройки сервиса
+          headers:
+            Cache-Control:
+              description: Ответ не должен сохраняться HTTP-кешами
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [enabled]
+                properties:
+                  enabled: { type: boolean }
+              examples:
+                unconfigured: { value: { enabled: false } }
+                configured: { value: { enabled: true } }
+        '401':
+          description: Нет действительного токена или аккаунт заблокирован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Не удалось прочитать настройки; клиент оставляет генераторы скрытыми
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /v1/stickers:
+    get:
+      x-implemented: true
+      tags: [stickers]
+      summary: Личный набор стикеров
+      description: Требуется активный аккаунт с подтверждённым email. Доступен только собственный набор, без дополнительных полномочий администратора. До 100 элементов, новые первыми; изображения получаются отдельно. Cache-Control — no-store.
+      responses:
+        '200':
+          description: Набор текущего пользователя
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/PersonalSticker' } }
+              example: { items: [{ id: '00000000-0000-4000-8000-000000000001', title: 'Лиса', mimeType: 'image/png', size: 2048, createdAt: '2026-12-07T16:00:00Z' }] }
+        '401': { $ref: '#/components/responses/StickerUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      x-implemented: true
+      tags: [stickers]
+      summary: Сохранить картинку в личном наборе
+      description: |
+        Активный аккаунт с подтверждённым email. Получатель не задаётся: стикер принадлежит вызывающему пользователю.
+        JSON ограничен 14 МиБ, декодированная картинка — 10 МиБ; PNG/JPEG/GIF до 2048 × 2048.
+        GIF сохраняет анимацию: до 200 кадров, до 16 млн пикселей по сумме кадров и площади холста × числу кадров.
+        В наборе до 100 картинок общим размером до 50 МиБ. PNG/JPEG пересохраняются без метаданных.
+        Для повтора используется то же поле id и то же содержимое. Idempotency-Key этой операции не нужен.
+        Повтор с теми же данными возвращает 204, изменение названия/изображения для занятого id — 409.
+        Сохранение не отправляет сообщение и не публикует изображение другим пользователям.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, title, image]
+              properties:
+                id: { type: string, format: uuid, description: UUID запроса, сохраняется клиентом до подтверждения результата }
+                title: { type: string, minLength: 1, maxLength: 64, description: Название после удаления пробелов по краям }
+                image: { type: string, contentEncoding: base64, maxLength: 13981016, description: Только base64 без префикса data URI }
+      responses:
+        '204': { description: Стикер сохранён либо точный повтор уже сохранённого стикера }
+        '400': { description: Неверный UUID, название, формат или размеры изображения; превышено число/общий размер стикеров, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { $ref: '#/components/responses/StickerUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: UUID принадлежит другому пользователю, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: UUID уже использован с другими данными, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: Превышен размер JSON или картинки, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /v1/stickers/{id}/image:
+    get:
+      x-implemented: true
+      tags: [stickers]
+      summary: Получить свою картинку или миниатюру
+      description: Активный аккаунт с подтверждённым email; строго владелец стикера. Чужой и отсутствующий ID одинаково возвращают 404. Cache-Control — no-store.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: thumbnail, in: query, schema: { type: boolean, default: false }, description: true — статическая PNG-миниатюра до 160 × 160 }
+      responses:
+        '200':
+          description: Изображение в base64
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [image, mimeType]
+                properties:
+                  image: { type: string, contentEncoding: base64 }
+                  mimeType: { type: string, enum: [image/png, image/jpeg, image/gif] }
+        '401': { $ref: '#/components/responses/StickerUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Стикер недоступен, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /v1/stickers/{id}:
+    delete:
+      x-implemented: true
+      tags: [stickers]
+      summary: Удалить стикер из своего набора
+      description: Активный аккаунт с подтверждённым email. Повторное удаление, отсутствующий и чужой ID возвращают 204; чужие данные не изменяются. Уже отправленные вложения сообщений хранятся отдельно и остаются доступными участникам чата.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: В собственном наборе такого стикера больше нет }
+        '401': { $ref: '#/components/responses/StickerUnauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Синтаксически некорректный UUID, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
 components:
 
   securitySchemes:
@@ -1262,6 +1395,11 @@ components:
         Повтор с тем же ключом возвращает ранее сохранённый результат.
 
   responses:
+    StickerUnauthorized:
+      description: Нет действительного токена; заблокированный аккаунт также отклоняется общей аутентификацией с 401.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     Forbidden:
       description: |
         Нет прав на операцию. Возвращается в том числе когда объект
@@ -1294,6 +1432,16 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+
+    PersonalSticker:
+      type: object
+      required: [id, title, mimeType, size, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, minLength: 1, maxLength: 64 }
+        mimeType: { type: string, enum: [image/png, image/jpeg, image/gif] }
+        size: { type: integer, format: int64, minimum: 1, maximum: 10485760, description: Размер сохранённого изображения в байтах }
+        createdAt: { type: string, format: date-time }
 
     Accepted:
       type: object

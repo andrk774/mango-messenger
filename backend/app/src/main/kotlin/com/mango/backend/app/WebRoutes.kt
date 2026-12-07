@@ -17,6 +17,7 @@ import kotlinx.serialization.json.*
 fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimiter=com.mango.backend.common.InMemoryRateLimiter(com.mango.backend.common.SystemTime),calls:CallSettingsStore?=null) {
     referralRoutes(database)
     promoContactRoutes(database)
+    stickerRoutes(database)
     giftRoutes(database)
     storyRoutes(database)
     callRoutes(database,limiter=limiter,provider={calls?.current()?:CallConfig.load()})
@@ -32,6 +33,7 @@ fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimit
         Triple("/web/gifts-page.js","gifts-page.js","application/javascript"),
         Triple("/web/gifts-ui.js","gifts-ui.js","application/javascript"),
         Triple("/web/gifts-entry.js","gifts-entry.js","application/javascript"),
+        Triple("/web/image-studio.js","image-studio.js","application/javascript"),
         Triple("/web/gifts.css","gifts.css","text/css"),
         Triple("/web/workspace.js","workspace.js","application/javascript"),
         Triple("/web/workspace.css","workspace.css","text/css"),

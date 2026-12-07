@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 
-async function connect(page: Page, failAction = false) {
+async function connect(page: Page, failAction = false, ai: boolean | 'unavailable' = true) {
   await page.goto('/web/gifts.html')
-  await page.evaluate(({ failAction }) => {
+  await page.evaluate(({ failAction, ai }) => {
     const state = window as unknown as { giftTest: { actions: Record<string, unknown>[]; fail: boolean; designs: Record<string, unknown>[] } }
     const base = { supply: null, minted: 0, collectible: false }
     state.giftTest = { actions: [], fail: failAction, designs: [
@@ -17,6 +17,10 @@ async function connect(page: Page, failAction = false) {
       let status = 200
       let data: unknown = []
       if (request.path === '/users/me') data = { id: 'me' }
+      else if (request.path === '/ai/images/status') {
+        status = ai === 'unavailable' ? 503 : 200
+        data = { enabled: ai === true }
+      }
       else if (request.path === '/users/me/account') data = { points: 1200 }
       else if (request.path === '/gifts/catalog') data = state.giftTest.designs
       else if (request.path.includes('market=true')) data = [{ id: 'gift1', designId: '3', name: 'Счастливая звезда', art: 'star', collectible: true, serial: 14, mine: false, ownerName: 'Ирина', listingId: 'listing-123', price: 300 }]
@@ -30,9 +34,19 @@ async function connect(page: Page, failAction = false) {
       channel.port1.postMessage(JSON.stringify({ id: request.id, status, data }))
     }
     window.postMessage('mango-native-gifts', location.origin, [channel.port2])
-  }, { failAction })
+  }, { failAction, ai })
   await expect(page.getByRole('heading', { name: 'Маленький знак внимания' })).toBeVisible()
   await expect(page.locator('.gift-card')).toHaveCount(4)
+}
+
+for (const ai of [false, 'unavailable'] as const) {
+  test(`native gift page hides generator when AI is ${ai}`, async ({ page }) => {
+    await connect(page, false, ai)
+    await expect(page.getByRole('button', { name: 'Создать с ИИ' })).toBeHidden()
+    await page.getByRole('button', { name: /Сочное манго/ }).click()
+    await expect(page.getByLabel('Кому · логин Messenger')).toBeVisible()
+    expect(await page.evaluate(() => (window as unknown as { giftTest: { actions: unknown[] } }).giftTest.actions.length)).toBe(0)
+  })
 }
 
 test('gift catalogue: desktop, keyboard, one send and recoverable failure retain operation id', async ({ page }) => {

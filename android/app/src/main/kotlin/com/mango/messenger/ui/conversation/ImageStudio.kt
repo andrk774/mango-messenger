@@ -26,10 +26,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.sp
 
 @Composable
-internal fun ImageStudio(generate:suspend (String,String)->String, onSend:suspend (Uri)->Boolean,available:suspend()->Boolean,onClose:()->Unit) {
+internal fun ImageStudio(generate:suspend (String,String)->String, save:suspend (String,String,String)->Unit,available:suspend()->Boolean,onClose:()->Unit) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var prompt by rememberSaveable {mutableStateOf("")}
+    var title by rememberSaveable {mutableStateOf("Стикер с ИИ")}
+    var saveId by remember {mutableStateOf(UUID.randomUUID().toString())}
     var busy by remember {mutableStateOf(false)}
     var image by remember {mutableStateOf<File?>(null)}
     var error by remember {mutableStateOf<String?>(null)}
@@ -48,20 +50,23 @@ internal fun ImageStudio(generate:suspend (String,String)->String, onSend:suspen
                     Text("Стикер с ИИ",Modifier.weight(1f),fontSize=22.sp)
                     IconButton(enabled=!busy,onClick=onClose){Icon(Icons.Default.Close,"Закрыть генератор")}
                 }
+                if(ready==true) {
                 Text("Опишите персонажа, эмоцию и стиль. Например: тигр в короне радостно машет лапой.")
                 OutlinedTextField(value=prompt,onValueChange={if(it.length<=1500)prompt=it},enabled=!busy,
                     label={Text("Описание изображения")},minLines=3,modifier=Modifier.fillMaxWidth())
                 Text("Описание будет отправлено внешнему сервису ИИ. Переписка не передаётся.",style=MaterialTheme.typography.bodySmall)
+                }
                 error?.let {Text(it,color=MaterialTheme.colorScheme.error)}
                 if(ready==null){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Проверяем подключение…")}
                 if(ready==false)OutlinedButton(onClick={attempt++}){Text("Проверить ещё раз")}
                 if(busy){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Подождите, обрабатываем запрос…")}
                 image?.let {AsyncImage(model=it,contentDescription="Созданное изображение",modifier=Modifier.fillMaxWidth().height(300.dp))}
-                Button(enabled=ready==true && !busy && prompt.trim().length>=3,onClick={
+                if(ready==true) Button(enabled=!busy && prompt.trim().length>=3,onClick={
                     busy=true;error=null
                     scope.launch {
                         try {
                             val encoded=generate(UUID.randomUUID().toString(),prompt.trim())
+                            saveId=UUID.randomUUID().toString()
                             image=withContext(Dispatchers.IO){
                                 require(encoded.length<=12_000_000)
                                 val bytes=Base64.decode(encoded,Base64.DEFAULT)
@@ -74,12 +79,18 @@ internal fun ImageStudio(generate:suspend (String,String)->String, onSend:suspen
                     }
                 },modifier=Modifier.fillMaxWidth()){Text(if(image==null)"Сгенерировать" else "Создать другой вариант")}
                 image?.let {file ->
-                    Button(enabled=!busy,onClick={busy=true;error=null;scope.launch {
-                        try {if(onSend(FileProvider.getUriForFile(context,"${context.packageName}.files",file)))onClose() else error="Не удалось отправить. Попробуйте снова."}
+                    OutlinedTextField(value=title,onValueChange={if(it.length<=64)title=it},enabled=!busy,
+                        label={Text("Название стикера")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    Button(enabled=!busy&&title.trim().isNotEmpty(),onClick={busy=true;error=null;scope.launch {
+                        try {
+                            val encoded=withContext(Dispatchers.IO){Base64.encodeToString(file.readBytes(),Base64.NO_WRAP)}
+                            save(saveId,title.trim(),encoded);onClose()
+                        }
                         catch(e:kotlinx.coroutines.CancellationException){throw e}
-                        catch(_:Exception){error="Не удалось отправить изображение"}
+                        catch(e:Exception){error=e.message?:"Не удалось сохранить стикер"}
                         finally{busy=false}
-                    }},modifier=Modifier.fillMaxWidth()){Text("Отправить в чат")}
+                    }},modifier=Modifier.fillMaxWidth()){Text("Добавить в мои стикеры")}
+                    Text("Стикер сохранится в набор. Отправить его можно после выбора в чате.",style=MaterialTheme.typography.bodySmall)
                 }
             }
         }
