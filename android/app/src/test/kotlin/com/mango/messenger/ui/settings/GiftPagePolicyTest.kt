@@ -16,6 +16,12 @@ class GiftPagePolicyTest {
     @Test fun onlyGiftActionsAndBoundedReadEndpointsAreAllowed() {
         assertTrue(policy.allowsApi("/gifts/actions","POST"))
         assertTrue(policy.allowsApi("/gifts/generate","POST"))
+        assertTrue(policy.allowsApi("/ai/images/status","GET"))
+        assertFalse(policy.allowsApi("/ai/images/status","POST"))
+        assertFalse(policy.allowsApi("/ai/images/status?key=1","GET"))
+        assertFalse(policy.allowsApi("/ai/images","GET"))
+        assertFalse(policy.allowsApi("/ai/images","POST"))
+        assertFalse(policy.allowsApi("/admin/image-ai","GET"))
         assertTrue(policy.allowsApi("/gifts?offset=50&market=true","GET"))
         assertTrue(policy.allowsApi("/gifts/art/00000000-0000-4000-8000-000000000001","GET"))
         for (path in listOf("/admin/users", "/users/me", "/auth/login", "/gifts/../admin", "/gifts%2factions"))

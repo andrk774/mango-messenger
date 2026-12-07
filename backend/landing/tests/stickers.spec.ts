@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test'
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE1sAAAAASUVORK5CYII='
 type Sticker = { id: string; title: string; image: string; mimeType: string }
 async function connect(page: Page, enabled = true) {
-  const state = { enabled, generations: 0, generationWait: null as Promise<void> | null, failSave: false, failGeneration: false, sends: 0, writes: [] as { id: string }[], items: [] as Sticker[] }
+  const state = { enabled, statusFailed: false, statusWait: null as Promise<void> | null, generations: 0, generationWait: null as Promise<void> | null, failSave: false, failGeneration: false, sends: 0, writes: [] as { id: string }[], items: [] as Sticker[] }
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))
   await page.routeWebSocket('**/v1/ws', socket => { socket.onMessage(() => {}) })
@@ -20,7 +20,11 @@ async function connect(page: Page, enabled = true) {
       '/v1/gifts/catalog': [{ id: 'gift1', name: 'Сочное манго', art: 'mango', price: 10, collectible: false, supply: null, minted: 0 }],
     }
     if (path in responses) data = responses[path]
-    if (path === '/v1/ai/images/status') data = { enabled: state.enabled }
+    if (path === '/v1/ai/images/status') {
+      await state.statusWait
+      if (state.statusFailed) { status = 503; data = { message: 'Проверка временно недоступна' } }
+      else data = { enabled: state.enabled }
+    }
     if (path === '/v1/ai/images' && request.method() === 'POST') {
       state.generations++
       await state.generationWait
@@ -140,6 +144,30 @@ test('configured gift shortcut opens generation; disabled provider removes it on
   await expect(page.getByRole('button', { name: /Сочное манго/ })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Создать с ИИ', exact: true })).toBeHidden()
   expect(errors).toEqual([])
+})
+
+test('AI status failure hides generators and pending gift check never shows the form', async ({ page }) => {
+  const { state, errors } = await connect(page)
+  await expect(page.getByRole('button', { name: 'Создать подарок', exact: true })).toBeVisible()
+  let release = () => {}
+  state.statusWait = new Promise<void>(resolve => { release = resolve })
+  state.statusFailed = true
+  await page.getByRole('button', { name: 'Создать подарок', exact: true }).click()
+  await expect(page.getByText('Загружаем подарки…')).toBeVisible()
+  await expect(page.getByLabel('Как выглядит подарок?')).toBeHidden()
+  release()
+  await expect(page.getByRole('button', { name: /Сочное манго/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Создать с ИИ', exact: true })).toBeHidden()
+  await page.getByRole('button', { name: 'Закрыть окно' }).click()
+  await page.evaluate(async () => {
+    await (window as unknown as { mangoCheckImageAI: (force: boolean) => Promise<boolean> }).mangoCheckImageAI(true)
+  })
+  await expect(page.getByRole('button', { name: 'Создать подарок', exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Создать стикер с ИИ', exact: true })).toBeHidden()
+  await page.getByRole('button', { name: 'Мои стикеры', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Создать с ИИ' })).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Добавить стикер' })).toBeVisible()
+  expect(state.generations).toBe(0); expect(errors).toEqual([])
 })
 
 test('failed generation keeps the uploaded file and does not claim success', async ({ page }) => {

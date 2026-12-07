@@ -98,7 +98,7 @@ fun Route.imageGenerationRoutes(db:Database,admin:AdminService) {
         get("/v1/admin/image-ai") {admin.authorize(callerIdentity().userId,"manage");call.response.headers.append("Cache-Control","no-store");call.respond(store.publicSettings())}
         post("/v1/admin/image-ai") {val actor=callerIdentity().userId;admin.authorize(actor,"manage");store.save(actor,admin,call.receive());call.respond(buildJsonObject{put("ok",true)})}
         post("/v1/admin/image-ai/test") {admin.authorize(callerIdentity().userId,"manage");store.test();call.respond(buildJsonObject{put("message","Ключ и модель доступны. Генерация не запускалась.")})}
-        get("/v1/ai/images/status") { val d=store.publicSettings();call.respond(buildJsonObject {put("enabled",d["enabled"]!!.jsonPrimitive.boolean && d["hasKey"]!!.jsonPrimitive.boolean && d["verified"]!!.jsonPrimitive.boolean)}) }
+        get("/v1/ai/images/status") { call.response.headers.append("Cache-Control","no-store");val d=store.publicSettings();call.respond(buildJsonObject {put("enabled",d["enabled"]!!.jsonPrimitive.boolean && d["hasKey"]!!.jsonPrimitive.boolean && d["verified"]!!.jsonPrimitive.boolean)}) }
         post("/v1/ai/images") {call.response.headers.append("Cache-Control","no-store");call.respond(store.generate(callerIdentity().userId,call.receive()))}
     }
 }

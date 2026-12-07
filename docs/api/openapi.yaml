@@ -41,6 +41,7 @@ tags:
   - name: messages
   - name: tasks
   - name: stickers
+  - name: image-ai
   - name: attachments
   - name: sync
   - name: notifications
@@ -1243,6 +1244,48 @@ paths:
       responses:
         '200': { description: БД и Redis доступны }
         '503': { description: Зависимости недоступны }
+
+  /v1/ai/images/status:
+    get:
+      x-implemented: true
+      tags: [image-ai]
+      summary: Доступность генератора изображений
+      description: |
+        Нужен действующий JWT активного пользователя; административные полномочия не нужны.
+        enabled=true только при включённом сервисе, сохранённом API-ключе и успешной
+        проверке ключа и модели администратором. Ответ не содержит ключ, модель или настройки.
+        Проверка не запускает генерацию и не расходует дневной лимит пользователя.
+        Клиент скрывает кнопки и форму генератора до получения enabled=true, а также
+        при enabled=false или ошибке запроса. Обычные стикеры и каталог подарков остаются доступны.
+        Это состояние конфигурации, а не гарантия успешности следующего запроса к провайдеру.
+      responses:
+        '200':
+          description: Состояние настройки сервиса
+          headers:
+            Cache-Control:
+              description: Ответ не должен сохраняться HTTP-кешами
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [enabled]
+                properties:
+                  enabled: { type: boolean }
+              examples:
+                unconfigured: { value: { enabled: false } }
+                configured: { value: { enabled: true } }
+        '401':
+          description: Нет действительного токена или аккаунт заблокирован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Не удалось прочитать настройки; клиент оставляет генераторы скрытыми
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /v1/stickers:
     get:

@@ -14,7 +14,9 @@ class ImageGenerationIntegrationTest:IntegrationTestBase() {
     @Test fun `disabled generator is hidden and users cannot configure secrets`()=withApp {client ->
         val user=client.newUser("images@example.com","imagesuser")
         assertEquals(HttpStatusCode.Unauthorized,client.get("/v1/ai/images/status").status)
-        val status=client.get("/v1/ai/images/status"){bearerAuth(user.accessToken)}.body<JsonObject>()
+        val response=client.get("/v1/ai/images/status"){bearerAuth(user.accessToken)}
+        assertEquals("no-store",response.headers[HttpHeaders.CacheControl])
+        val status=response.body<JsonObject>()
         assertEquals(false,status["enabled"]!!.jsonPrimitive.boolean)
         assertEquals(HttpStatusCode.Forbidden,client.get("/v1/admin/image-ai"){bearerAuth(user.accessToken)}.status)
         assertEquals(HttpStatusCode.Forbidden,client.post("/v1/admin/image-ai"){bearerAuth(user.accessToken);contentType(ContentType.Application.Json);setBody("{}")}.status)
