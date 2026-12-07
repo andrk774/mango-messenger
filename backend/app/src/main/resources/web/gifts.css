@@ -8,3 +8,34 @@ dialog.gift-modal{width:min(1050px,96vw);max-width:1050px}dialog.gift-modal #mod
 
 .gift-page{margin:0;background:#fbfcf8}.gift-page #gift-notice{position:fixed;bottom:20px;left:16px;right:16px;max-width:680px;margin:auto;border:1px solid #adc9b2;border-radius:16px;padding:14px 18px;background:#245d49;color:white;font:15px/1.5 system-ui;box-shadow:0 8px 35px #0003;z-index:10}
 @media(prefers-color-scheme:dark){.gift-page{background:#17271f}.gift-tabs [aria-current=true],.mango-gifts .gift-primary{background:var(--gift-green);color:#173322}}
+
+
+/* The private sticker library follows the shared social UI reference. */
+.creation-shortcuts{display:flex;gap:8px;padding:0 0 12px;flex-wrap:wrap;flex-shrink:0}
+.creation-shortcuts button{flex:1;min-width:110px;padding:10px 8px;border:1px solid #b9cdbd;border-radius:12px;background:#edf4e8;color:#245d49;font-size:13px;font-weight:600}
+.creation-composer{display:flex;gap:4px;flex-wrap:wrap}.creation-composer button{font-size:12px;padding:7px 9px}.compose-bottom{flex-wrap:wrap}
+.ai-generator-entry[hidden],.sticker-studio [hidden]{display:none!important}
+.rail-more-menu{max-height:calc(100dvh - 120px);overflow-y:auto}
+dialog.image-studio-modal{width:min(840px,96vw);max-width:840px;border-radius:24px;padding:0;background:#fff;color:#182b3d}
+dialog.image-studio-modal .modal-head{padding:24px 28px;border-bottom:1px solid #d8e0eb;margin:0}
+dialog.image-studio-modal .modal-head h2{font-size:24px;font-weight:500;margin:0}
+dialog.image-studio-modal #modal-close{color:#287ee6;background:transparent}
+dialog.image-studio-modal #modal-body{padding:28px}
+.sticker-studio{--sticker-blue:#287ee6;--sticker-muted:#7b8999;--sticker-line:#d8e0eb;--sticker-card:#edeef0;--sticker-wash:#e8f1fc}
+.sticker-studio p{line-height:1.5}.sticker-studio .muted,.sticker-heading p{color:var(--sticker-muted)}
+.sticker-heading{display:flex;align-items:center;gap:16px;margin:0 0 26px}.sticker-heading h3{font-size:23px;margin:0 0 4px}.sticker-heading p{margin:0;font-size:15px}
+.sticker-symbol{display:grid;place-items:center;width:60px;height:60px;flex-shrink:0;border-radius:20px;color:var(--sticker-blue);background:var(--sticker-wash)}.sticker-studio svg{width:26px;height:26px;flex-shrink:0}
+.sticker-count{margin-left:auto;display:grid;place-items:center;min-width:44px;height:44px;padding:6px;border-radius:50%;color:var(--sticker-blue);background:var(--sticker-wash)}
+.sticker-library{display:flex;flex-wrap:wrap;gap:14px;margin-bottom:24px}.sticker-library article{position:relative;width:138px;min-width:0;background:var(--sticker-card);border-radius:20px;overflow:hidden}
+.sticker-pick{display:flex;flex-direction:column;align-items:center;gap:12px;width:100%;min-height:174px;padding:20px 12px;color:inherit;background:transparent;border:0;border-radius:20px;font-size:13px}.sticker-pick img{width:100px;height:100px;object-fit:contain}.sticker-pick span{max-width:100%;overflow-wrap:anywhere}
+.sticker-remove{position:absolute;right:3px;top:3px;display:grid;place-items:center;width:40px;height:44px;border:0;border-radius:15px;background:#fff;color:var(--sticker-blue);padding:9px}.sticker-remove svg{width:21px;height:21px}
+.sticker-create,.sticker-ai{display:flex;flex-direction:column;gap:24px;padding:24px;border:1px solid var(--sticker-line);border-radius:24px;margin-top:24px}.sticker-create h3,.sticker-ai h3{font-size:20px;margin:4px 0 0}.sticker-create label,.sticker-ai label{display:flex;flex-direction:column;gap:16px;font-size:16px;color:var(--sticker-muted);font-weight:600}
+.sticker-studio input:not([type=file]),.sticker-studio textarea{width:100%;padding:17px;border:1px solid var(--sticker-line);border-radius:18px;background:var(--sticker-card);color:inherit;font:inherit;box-sizing:border-box}.sticker-studio textarea{min-height:110px;resize:vertical}
+.sticker-create .sticker-upload{position:relative;align-items:center;justify-content:center;min-height:170px;padding:22px;border:1px dashed var(--sticker-blue);border-radius:20px;background:var(--sticker-wash);cursor:pointer;gap:10px;text-align:center;overflow-wrap:anywhere}
+.sticker-upload input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.sticker-upload:focus-within{outline:3px solid var(--sticker-blue);outline-offset:3px}.sticker-upload-art{display:grid;place-items:center;color:var(--sticker-blue)}.sticker-upload-art svg{width:38px;height:38px}.sticker-upload-art img{width:100px;height:100px;object-fit:contain}.sticker-upload>span:last-of-type{font-size:14px}
+.sticker-primary{width:100%;min-height:56px;padding:14px;border:0;border-radius:16px;color:white;background:var(--sticker-blue);font-size:18px;font-weight:700}.sticker-primary:disabled{opacity:.48;cursor:default}.sticker-ai form{display:flex;flex-direction:column;gap:18px}.sticker-create>p{margin:0;font-size:15px}.sticker-notice{padding:12px;background:var(--sticker-wash);border-radius:12px;color:var(--sticker-blue)}
+.sticker-studio button:focus-visible{outline:3px solid var(--sticker-blue);outline-offset:2px}
+@media(max-width:600px){dialog.image-studio-modal .modal-head{padding:18px}dialog.image-studio-modal #modal-body{padding:18px}.sticker-heading{gap:10px}.sticker-heading h3{font-size:20px}.sticker-heading p{font-size:13px}.sticker-symbol{width:48px;height:48px}.sticker-create,.sticker-ai{padding:16px;gap:20px;border-radius:20px}.sticker-library article{width:calc(50% - 7px)}.sticker-primary{font-size:16px}}
+@media(prefers-color-scheme:dark){dialog.image-studio-modal{background:#17232f;color:#e7eff7}.sticker-studio{--sticker-blue:#74b3ff;--sticker-muted:#adbdce;--sticker-line:#3b4e62;--sticker-card:#243345;--sticker-wash:#243c58}.sticker-primary{background:#287ee6}.sticker-remove{background:#17232f}.creation-shortcuts button{background:#243c2d;border-color:#4c6d55;color:#d5ead6}}
+
+.mango-gifts [hidden]{display:none!important}
