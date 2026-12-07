@@ -157,9 +157,10 @@ fun Route.authRoutes(
 
         post("/refresh") {
             val browser = browserSession()
-            val body = call.receive<RefreshRequest>()
+            // Browser requests authenticate only with the protected cookie, never a body token.
+            val token = if (browser) browserRefresh() else call.receive<RefreshRequest>().refreshToken
             val result = service.refresh(
-                refreshToken = if (browser) browserRefresh() else body.refreshToken,
+                refreshToken = token,
                 ip = call.clientIp(),
                 userAgent = call.request.userAgent(),
             )

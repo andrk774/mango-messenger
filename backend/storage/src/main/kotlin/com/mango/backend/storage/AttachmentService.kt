@@ -4,6 +4,7 @@ import com.mango.backend.common.AppException
 import com.mango.backend.common.Database
 import com.mango.backend.common.TimeSource
 import com.mango.backend.common.validate
+import com.mango.backend.common.queryOne
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
@@ -49,6 +50,11 @@ class AttachmentService(
 ) {
     private val log = LoggerFactory.getLogger(AttachmentService::class.java)
 
+    private fun requireLegacyUploadAllowed(connection: java.sql.Connection, conversationId: UUID) {
+        if (connection.queryOne("SELECT conversation_id FROM e2ee_groups WHERE conversation_id=?", conversationId) { it.getObject("conversation_id") } != null)
+            throw AppException.Conflict("Для вложений этого чата требуется сквозное шифрование; обновите приложение")
+    }
+
     suspend fun createTicket(userId: UUID, request: UploadTicketRequest): TicketResult {
         val mimeType = AttachmentPolicy.normalize(request.mimeType)
         val rule = AttachmentPolicy.ruleFor(mimeType)
@@ -74,6 +80,10 @@ class AttachmentService(
             if (!repository.isMember(connection, request.conversationId, userId)) {
                 throw AppException.Forbidden("Чат недоступен")
             }
+            // Serialize ticket issuance with E2EE activation. A pending plaintext
+            // upload must finish/cancel before a conversation changes protocol.
+            connection.queryOne("SELECT id FROM conversations WHERE id=? FOR UPDATE", request.conversationId) { it.getObject("id") }
+            requireLegacyUploadAllowed(connection, request.conversationId)
 
             val existing = repository.find(connection, request.attachmentId)
             if (existing != null) {
@@ -143,6 +153,7 @@ class AttachmentService(
         if (declaredLength != null && declaredLength > record.sizeBytes) {
             throw AppException.PayloadTooLarge("Размер больше заявленного")
         }
+        record.conversationId?.let { conversation -> database.readOnly { requireLegacyUploadAllowed(it, conversation) } }
 
         val stored = try {
             withContext(Dispatchers.IO) { storage.write(record.storageKey, content, record.sizeBytes) }

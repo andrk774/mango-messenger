@@ -33,7 +33,8 @@ import java.util.UUID
  *
  * Проверка пропускает запрос. Выбор сознательный: недоступность Redis
  * не должна превращаться в отказ в обслуживании для всех пользователей.
- * Цена — возврат к исходному окну в несколько минут на время сбоя.
+ * Main.kt дополнительно проверяет сессию в PostgreSQL на каждом защищённом
+ * запросе и при работе WebSocket. Промах этого кэша не отменяет проверку БД.
  */
 interface SessionRevocations {
 
@@ -114,8 +115,7 @@ class RedisSessionRevocations(redisUrl: String) : SessionRevocations, AutoClosea
                     SetArgs.Builder.px(ttl.toMillis().coerceAtLeast(1)),
                 )
             }.onFailure {
-                // Запись не удалась: окно отзыва остаётся прежним.
-                // Молчать нельзя — это ослабление защиты.
+                // PostgreSQL remains authoritative; report loss of the additional cache.
                 log.warn("не удалось отозвать сессию {}: {}", Redact.id(sessionId), it.message)
             }
         }
@@ -125,8 +125,7 @@ class RedisSessionRevocations(redisUrl: String) : SessionRevocations, AutoClosea
         runCatching { connection.sync().exists(key(sessionId)) > 0 }
             .getOrElse {
                 log.warn("проверка отзыва недоступна: {}", it.message)
-                // Пропускаем запрос: отказ всем из-за сбоя хранилища хуже,
-                // чем временный возврат к сроку жизни токена.
+                // Cache miss only. The caller must still verify the PostgreSQL session.
                 false
             }
     }

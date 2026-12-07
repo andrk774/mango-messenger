@@ -1,4 +1,5 @@
 package com.mango.backend.app
+import com.mango.backend.common.queryOne
 
 import com.mango.backend.common.accountSessionAllowed
 
@@ -25,6 +26,7 @@ import com.mango.backend.auth.PasswordHasher
 import com.mango.backend.auth.SmtpMailSender
 import com.mango.backend.auth.TokenService
 import com.mango.backend.auth.authRoutes
+import com.mango.backend.auth.federatedAuthRoutes
 import com.mango.backend.common.ApiJson
 import com.mango.backend.common.AppConfig
 import com.mango.backend.common.RateLimits
@@ -42,6 +44,7 @@ import com.mango.backend.messaging.ConversationService
 import com.mango.backend.messaging.MessageService
 import com.mango.backend.messaging.MessagingRepository
 import com.mango.backend.messaging.messagingRoutes
+import com.mango.backend.messaging.e2ee.e2eeRoutes
 import com.mango.backend.realtime.DEFAULT_AUTH_TIMEOUT_MILLIS
 import com.mango.backend.realtime.HEARTBEAT_SECONDS
 import com.mango.backend.realtime.LocalEventBus
@@ -57,6 +60,7 @@ import com.mango.backend.tasks.TasksRepository
 import com.mango.backend.tasks.KanbanService
 import com.mango.backend.tasks.kanbanRoutes
 import com.mango.backend.tasks.tasksRoutes
+import com.mango.backend.tasks.automationTaskRoutes
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
@@ -149,6 +153,7 @@ fun main(args: Array<String>) {
             revocations = revocations,
             pushProvider = pushProvider,
             startBackgroundJobs = true,
+            e2eeStaging = System.getenv("MANGO_E2EE_STAGING") == "true" && config.environment != AppConfig.Environment.PRODUCTION,
         )
     }
 
@@ -188,6 +193,7 @@ fun Application.mangoModule(
     revocations: SessionRevocations = InMemorySessionRevocations(time),
     pushProvider: PushProvider = LoggingPushProvider(),
     startBackgroundJobs: Boolean = false,
+    e2eeStaging: Boolean = false,
 ) {
     val ids = UuidV7Generator()
     val tokenService = TokenService(config.jwt, time)
@@ -231,6 +237,7 @@ fun Application.mangoModule(
         eventBus = eventBus,
         ids = ids,
         time = time,
+        rateLimiter = rateLimiter,
     )
 
     val taskService = TaskService(
@@ -262,6 +269,7 @@ fun Application.mangoModule(
         mail = adminService.mailSender(mailSender),
         revocations = revocations,
         accessTokenTtl = config.jwt.accessTokenTtl,
+        federation = config.federation,
     )
 
     install(DefaultHeaders) {
@@ -328,6 +336,9 @@ fun Application.mangoModule(
 
                     !database.readOnly { it.accountSessionAllowed(UUID.fromString(subject), UUID.fromString(sessionId)) } -> null
 
+                    config.federation.mode == com.mango.backend.common.FederatedAuthConfig.Mode.ECOSYSTEM &&
+                        !database.readOnly { c -> c.queryOne("SELECT auth_provider FROM sessions WHERE id=?", UUID.fromString(sessionId)) { it.getString(1) } == "mango" } -> null
+
                     else -> JWTPrincipal(credential.payload)
                 }
             }
@@ -337,6 +348,7 @@ fun Application.mangoModule(
     configureErrorHandling(config)
 
     routing {
+        federatedAuthRoutes(config.federation, authService)
         healthRoutes(database)
         nearbyRoutes(database, time, rateLimiter)
         authRoutes(
@@ -352,18 +364,24 @@ fun Application.mangoModule(
         )
         syncRoutes(syncService)
         messagingRoutes(conversationService, messageService)
+        if (e2eeStaging) {
+            e2eeRoutes(com.mango.backend.messaging.e2ee.E2eeRelay(database, rateLimiter))
+        }
+        cloudboxRoutes(database, conversationService, messageService, hub)
         realtimeRoutes(hub, tokenService, syncService, wsAuthTimeoutMillis) { claims ->
-            !revocations.isRevoked(claims.sessionId) && database.readOnly { it.accountSessionAllowed(claims.userId, claims.sessionId) }
+            !revocations.isRevoked(claims.sessionId) && database.readOnly { c -> c.accountSessionAllowed(claims.userId, claims.sessionId) && (config.federation.mode != com.mango.backend.common.FederatedAuthConfig.Mode.ECOSYSTEM || c.queryOne("SELECT auth_provider FROM sessions WHERE id=?", claims.sessionId) { it.getString(1) } == "mango") }
         }
         adminRoutes(adminService)
         kubernetesApiRoutes(adminService)
         supportRoutes(database,adminService,rateLimiter)
         imageGenerationRoutes(database,adminService)
+        textAiRoutes(database,adminService)
         backupRoutes(config.database,database,adminService)
         analyticsRoutes(database,adminService,callSettings)
         callSettingsRoutes(adminService,callSettings)
         webRoutes(database,rateLimiter,callSettings)
         tasksRoutes(taskService)
+        automationTaskRoutes(taskService, database)
         kanbanRoutes(KanbanService(database))
         attachmentsRoutes(attachmentService)
         transcriptRoutes(TranscriptService(database,attachmentService))

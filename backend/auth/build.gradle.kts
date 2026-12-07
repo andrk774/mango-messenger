@@ -6,6 +6,8 @@ plugins {
 // Зависит только от :common. Другие модули обращаются сюда через
 // публичные интерфейсы сервисов, а не через таблицы auth напрямую.
 dependencies {
+    implementation("com.nimbusds:oauth2-oidc-sdk:11.39")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     api(projects.common)
 
     implementation(libs.ktor.server.core)

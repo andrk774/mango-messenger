@@ -24,6 +24,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class TasksRemoteDataSource @Inject constructor(private val api: TasksApi) {
+    suspend fun task(taskId: String): Outcome<TaskDto> = apiCall { api.task(taskId) }
     suspend fun comments(taskId: String) = apiCall { api.comments(taskId) }
     suspend fun events(taskId: String) = apiCall { api.events(taskId) }
 

@@ -89,12 +89,10 @@ class SyncEngine @Inject constructor(
                             CatchUpResult(applied, cursor, resetRequired = true),
                         )
                     }
-                    return if (applied > 0) {
-                        // Часть событий применена — это успех, пусть и неполный.
-                        Outcome.Success(CatchUpResult(applied, cursor))
-                    } else {
-                        page
-                    }
+                    // Previous pages and their cursor are already durable.
+                    // Report the failure so WorkManager retries from that cursor
+                    // even when the outgoing queue is empty.
+                    return page
                 }
 
                 is Outcome.Success -> {
@@ -103,7 +101,14 @@ class SyncEngine @Inject constructor(
                         return Outcome.Success(CatchUpResult(applied, cursor))
                     }
 
-                    applier.applyBatch(body.events)
+                    try {
+                        applier.applyBatch(body.events)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        logger.w(TAG, "Не удалось сохранить события; курсор сохранён для повторной синхронизации")
+                        return Outcome.Failure(AppError.Storage(error))
+                    }
                     // Joining an existing chat grants access to older tasks, but
                     // their creation events predate this user's membership.
                     if (body.events.any { it.type in TASK_ACCESS_EVENTS }) refreshTasksVerified()

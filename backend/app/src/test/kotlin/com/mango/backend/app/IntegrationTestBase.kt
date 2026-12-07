@@ -23,7 +23,6 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
-import org.testcontainers.containers.PostgreSQLContainer
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -104,8 +103,10 @@ abstract class IntegrationTestBase {
      */
     protected fun withApp(
         rateLimiter: RateLimiter = NoopRateLimiter,
+        revocations: com.mango.backend.common.SessionRevocations = com.mango.backend.common.InMemorySessionRevocations(time),
         pushProvider: com.mango.backend.notifications.PushProvider =
             com.mango.backend.notifications.LoggingPushProvider(),
+        e2eeStaging: Boolean = false,
         block: suspend ApplicationTestBuilder.(HttpClient) -> Unit,
     ) = testApplication {
             application {
@@ -117,8 +118,10 @@ abstract class IntegrationTestBase {
                     time = time,
                     mailSender = mail,
                     rateLimiter = rateLimiter,
+                    revocations = revocations,
                     wsAuthTimeoutMillis = 1_000,
                     pushProvider = pushProvider,
+                    e2eeStaging = e2eeStaging,
                 )
             }
 
@@ -172,10 +175,7 @@ abstract class IntegrationTestBase {
          * Образ зафиксирован по мажорной версии: тест обязан проверять
          * ту же СУБД, что стоит в docker-compose.
          */
-        val postgres: PostgreSQLContainer<*> = PostgreSQLContainer("postgres:17-alpine")
-            .withDatabaseName("mango_test")
-            .withUsername("mango")
-            .withPassword("mango")
+        val postgres = AuditTestDatabase()
 
         lateinit var config: AppConfig
             private set

@@ -15,9 +15,9 @@ if (file("google-services.json").exists()) {
 // ─────────────────────── запуск в локальной сети ───────────────────────
 //
 // Адрес сервера: -Pmango.serverUrl=https://mango.home.arpa/ (или строкой
-// в gradle.properties пользователя). По умолчанию — хост для эмулятора.
+// в gradle.properties пользователя). По умолчанию — публичный сервер messenger.mangoecosystem.ru.
 val serverUrl = (findProperty("mango.serverUrl") as String?)?.trimEnd('/')?.plus("/")
-    ?: "http://10.0.2.2:8081/"
+    ?: "https://messenger.mangoecosystem.ru/"
 
 // Резервный IP сервера: используется, если DNS телефона не знает имени
 // (VPN, «Частный DNS»). Пусто — резерва нет.
@@ -88,8 +88,8 @@ android {
 
     defaultConfig {
         applicationId = "com.mango.messenger"
-        versionCode = 1
-        versionName = "0.1.0-alpha01"
+        versionCode = 9
+        versionName = "0.1.5-e2ee-preview.4"
 
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         buildConfigField("String", "SERVER_FALLBACK_IP", "\"$serverFallbackIp\"")

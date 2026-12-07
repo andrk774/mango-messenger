@@ -30,6 +30,7 @@ data class Message(
     val createdAt: Instant,
     /** Только у `type = SYSTEM`: что произошло с группой. */
     val system: SystemEvent? = null,
+    val historyOrigin: String? = null,
 ) {
     val isDeleted: Boolean get() = deletedAt != null
     val isEdited: Boolean get() = editedAt != null

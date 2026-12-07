@@ -1,10 +1,18 @@
 package com.mango.messenger.ui.chats
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -12,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material3.AlertDialog
@@ -32,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.mango.core.designsystem.component.ConversationListItem
 import com.mango.core.designsystem.component.EmptyState
 import com.mango.core.designsystem.component.FullScreenLoading
@@ -61,10 +71,22 @@ fun ChatsScreen(
     startNewChat: Boolean = false,
     viewModel: ChatsViewModel = hiltViewModel(),
 ) {
+    var aiReady by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showAI by remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(viewModel){aiReady=viewModel.textAiAvailable()}
+    if(showAI) com.mango.messenger.ui.conversation.TextAiDialog(viewModel::textAi,onClose={showAI=false})
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var clockTick by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            viewModel.refresh()
+            while (true) { kotlinx.coroutines.delay(60_000); clockTick++ }
+        }
+    }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val newChat by viewModel.newChat.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var showSearch by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
     var plusMenu by remember { androidx.compose.runtime.mutableStateOf(false) }
     val context=androidx.compose.ui.platform.LocalContext.current
 
@@ -91,9 +113,9 @@ fun ChatsScreen(
                     else -> null
                 },
                 actions = {
-                    androidx.compose.material3.IconButton(onClick={showSearch=!showSearch}) {
-                        Icon(Icons.Default.Search,contentDescription="Поиск чатов")
-                    }
+                    com.mango.messenger.ui.stories.StoriesEntry(compact = true)
+                    if(aiReady) androidx.compose.material3.IconButton(onClick={showAI=true}){Icon(androidx.compose.material.icons.Icons.Outlined.AutoAwesome,"ИИ-ассистент",tint=MaterialTheme.colorScheme.primary)}
+
                     if (!state.sync.isFullySynced) {
                         SyncStatusIndicator(
                             status = if (state.sync.hasProblems) {
@@ -115,36 +137,54 @@ fun ChatsScreen(
             }
         },
     ) { padding ->
-        Column(Modifier.padding(padding)) {
-            com.mango.messenger.ui.stories.StoriesEntry()
-            com.mango.core.designsystem.component.MangoWelcomeBanner("Добро пожаловать в Mango", "Четыре шага для лёгкого старта", onWelcome)
-            if(showSearch) MangoSearchBar(
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 88.dp)) {
+            item(key = "search") {
+            MangoSearchBar(
                 query = state.searchQuery,
                 onQueryChange = viewModel::onSearchQueryChange,
                 placeholder = "Поиск по чатам",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
-
+            }
+            item(key = "filters") {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChatFilter.entries.forEach { filter ->
+                    FilterChip(selected = state.filter == filter, onClick = { viewModel.onFilterChange(filter) }, label = { Text(filter.label) })
+                }
+            }
+            }
             when {
-                state.isLoading -> FullScreenLoading()
+                state.isLoading -> item(key = "loading") { FullScreenLoading() }
 
-                state.isEmpty && state.searchQuery.isBlank() -> EmptyState(
+                state.isEmpty && state.searchQuery.isBlank() && state.filter != ChatFilter.ALL -> item(key = "empty-filter") { EmptyState(
+                    icon = Icons.AutoMirrored.Outlined.Chat,
+                    title = when (state.filter) {
+                        ChatFilter.UNREAD -> "Всё прочитано"
+                        ChatFilter.FAVOURITES -> "Избранных чатов пока нет"
+                        else -> "Групп пока нет"
+                    },
+                    description = if (state.filter == ChatFilter.FAVOURITES) "Нажмите звезду рядом с чатом. Избранное синхронизируется между вашими устройствами." else "Выберите другой фильтр или начните новый разговор.",
+                ) }
+
+                state.isEmpty && state.searchQuery.isBlank() -> item(key = "empty") { EmptyState(
                     icon = Icons.AutoMirrored.Outlined.Chat,
                     title = "Пока нет чатов",
                     description = "Начните разговор с другом или соберите команду в группе.",
                     actionText = "Начать общение",
                     onAction = viewModel::openNewChat,
-                )
+                ) }
 
-                state.conversations.isEmpty() -> EmptyState(
+                state.conversations.isEmpty() -> item(key = "no-results") { EmptyState(
                     icon = Icons.AutoMirrored.Outlined.Chat,
                     title = "Ничего не найдено",
                     description = "По запросу «${state.searchQuery}» чатов нет.",
-                )
+                ) }
 
-                else -> ConversationList(
+                else -> conversationItems(
                     conversations = state.conversations,
                     onConversationClick = onConversationClick,
+                    onFavourite = viewModel::toggleFavourite,
+                    clockTick = clockTick,
                 )
             }
         }
@@ -163,22 +203,23 @@ fun ChatsScreen(
         )
     }
     if(plusMenu) androidx.compose.material3.AlertDialog(onDismissRequest={plusMenu=false},title={Text("Добавить")},text={Column{
+        androidx.compose.material3.TextButton(onClick={plusMenu=false;onWelcome()}){Text("Первые шаги")}
         androidx.compose.material3.TextButton(onClick={plusMenu=false;viewModel.openNewChat()}){Text("Новый чат")}
         for(label in listOf("Контакты на телефоне","Облачная синхронизация")) androidx.compose.material3.TextButton(onClick={plusMenu=false;context.startActivity(android.content.Intent(context,com.mango.messenger.ui.misc.PhoneContactsActivity::class.java).putExtra("pick",label=="Контакты на телефоне"))}){Text(label)}
     }},confirmButton={androidx.compose.material3.TextButton(onClick={plusMenu=false}){Text("Закрыть")}})
 }
 
-@Composable
-private fun ConversationList(
+private fun LazyListScope.conversationItems(
     conversations: List<Conversation>,
     onConversationClick: (Conversation) -> Unit,
+    onFavourite: (Conversation) -> Unit,
+    clockTick: Long,
 ) {
-    LazyColumn(Modifier.fillMaxSize()) {
         items(
             items = conversations,
             // Стабильный ключ: без него Compose пересоздаёт элементы при
             // любом изменении списка, теряя состояние и вызывая лишние recomposition.
-            key = { it.id.value },
+            key = { "chat-${it.id.value}" },
         ) { conversation ->
             ConversationListItem(
                 title = conversation.title,
@@ -194,14 +235,15 @@ private fun ConversationList(
                 ),
                 unreadCount = conversation.unreadCount,
                 isMuted = conversation.isMuted,
+                isFavourite = conversation.isFavourite,
+                onFavourite = { onFavourite(conversation) },
                 deliveryStatus = conversation.lastMessage
                     ?.deliveryStatus
                     ?.takeIf { it.isLocalOnly },
                 onClick = { onConversationClick(conversation) },
             )
-            HorizontalDivider(Modifier.padding(start = 80.dp))
+
         }
-    }
 }
 
 @Composable

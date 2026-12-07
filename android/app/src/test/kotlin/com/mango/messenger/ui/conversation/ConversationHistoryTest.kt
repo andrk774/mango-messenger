@@ -50,7 +50,7 @@ class ConversationHistoryTest {
             every { settings.settings } returns flowOf(UserSettings())
             val vm = ConversationViewModel(mockk(), mockk(), mockk(),
                 SavedStateHandle(mapOf(Routes.ARG_CONVERSATION_ID to "chat")),
-                messages, chats, users, sync, settings)
+                messages, chats, users, sync, settings, mockk(), encrypted = mockk(relaxed = true), applicationContext = mockk(relaxed = true))
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect() }
             advanceUntilIdle()
             assertEquals(200, vm.uiState.value.messages.size)

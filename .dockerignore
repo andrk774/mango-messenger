@@ -1,0 +1,23 @@
+# Allow only the two source trees needed by backend/Dockerfile.
+**
+!backend/
+!backend/**
+!crypto/
+!crypto/mango-e2ee/
+!crypto/mango-e2ee/**
+**/.git
+**/.gradle
+**/.kotlin
+**/build
+**/target
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report
+**/.env
+**/.env.*
+**/*.jks
+**/*.keystore
+**/*.private.*
+**/*.log
+**/local.properties

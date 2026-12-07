@@ -1,7 +1,12 @@
 package com.mango.backend.auth
+import com.mango.backend.common.FederatedAuthConfig
+import com.mango.backend.common.e2eeRevocationGate
+import com.mango.backend.common.revokeE2eeDevice
+import com.mango.backend.common.sessionFamily
 
 import com.mango.backend.common.isBlocked
 import com.mango.backend.common.queryOne
+import com.mango.backend.common.query
 import com.mango.backend.common.update
 
 import com.mango.backend.common.AppException
@@ -41,6 +46,7 @@ class AuthService(
      */
     private val revocations: SessionRevocations = SessionRevocations.Disabled,
     private val accessTokenTtl: Duration = Duration.ofMinutes(15),
+    private val federation: com.mango.backend.common.FederatedAuthConfig = com.mango.backend.common.FederatedAuthConfig.load { null },
 ) {
 
     private val log = LoggerFactory.getLogger(AuthService::class.java)
@@ -58,6 +64,8 @@ class AuthService(
                 c.update("UPDATE users SET display_name=?,username=?,bio=?,updated_at=now() WHERE id=?", name, username, body.bio.trim(), owner)
             }
         } catch (e: SQLException) {
+            if (e.sqlState == "P0001" && e.message?.contains("Username is managed through Mango ID") == true)
+                throw AppException.Conflict("Этот логин управляется через Mango ID. Измените его в профиле Mango ID.", listOf("username"))
             if (e.isUniqueViolation()) throw AppException.Conflict("Это имя пользователя уже занято", listOf("username"))
             throw e
         }
@@ -77,6 +85,7 @@ class AuthService(
      * в поиске, поэтому о его занятости сообщается прямо.
      */
     suspend fun register(command: RegisterCommand) {
+        requireLocalLogin()
         validate {
             requireNotBlank(command.email, "email", "Укажите адрес электронной почты")
             requireMatches(command.email, "email", EMAIL_REGEX, "Некорректный адрес")
@@ -154,6 +163,7 @@ class AuthService(
 
     /** Подтверждение адреса по коду из письма, выданному этой почте. */
     suspend fun verifyEmail(email: String, token: String) {
+        requireLocalLogin()
         val now = time.now()
         val hash = tokens.hashOneTimeToken(token)
 
@@ -184,6 +194,7 @@ class AuthService(
      * наличие учётной записи.
      */
     suspend fun login(command: LoginCommand): TokenPairResult {
+        requireLocalLogin()
         val email = command.email.trim().lowercase()
         val now = time.now()
 
@@ -194,7 +205,8 @@ class AuthService(
             throw AppException.Unauthorized(INVALID_CREDENTIALS)
         }
 
-        if (!passwordHasher.verify(command.password, user.passwordHash)) {
+        val localEnabled = database.readOnly { it.queryOne("SELECT local_credentials_enabled FROM users WHERE id=?", user.id) { row -> row.getBoolean(1) } == true }
+        if (!passwordHasher.verify(command.password, user.passwordHash) || !localEnabled) {
             throw AppException.Unauthorized(INVALID_CREDENTIALS)
         }
 
@@ -264,14 +276,23 @@ class AuthService(
         // с ним — защита не сработала бы вовсе. Отказ выбрасывается
         // ПОСЛЕ фиксации изменений.
         val outcome = database.transaction { connection ->
+            connection.queryOne("SELECT oidc_issuer FROM sessions WHERE refresh_token_hash=?",hash) { it.getString(1) }?.let { issuer ->
+                connection.queryOne("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",issuer) { true }
+            }
             var session = repository.findSessionByRefreshHash(connection, hash)
                 ?: return@transaction RefreshOutcome.UnknownToken
 
             connection.queryOne("SELECT id FROM users WHERE id=? FOR UPDATE", session.userId) { it.getString("id") }
             session = repository.findSessionByRefreshHash(connection, hash) ?: return@transaction RefreshOutcome.UnknownToken
             if (connection.isBlocked(session.userId)) return@transaction RefreshOutcome.UnknownToken
+            if (federation.mode == FederatedAuthConfig.Mode.ECOSYSTEM &&
+                connection.queryOne("SELECT auth_provider FROM sessions WHERE id=?", session.id) { it.getString(1) } != "mango")
+                return@transaction RefreshOutcome.UnknownToken
 
             if (!session.isActive) {
+                // Only replay of an exchanged token indicates reuse. Retrying a
+                // deliberately closed session must not revoke a later login.
+                if (session.revokedReason != REASON_ROTATED) return@transaction RefreshOutcome.UnknownToken
                 val revoked = repository.revokeAllSessionsReturningIds(
                     connection, session.userId, REASON_REUSE, now,
                 )
@@ -343,8 +364,29 @@ class AuthService(
 
     suspend fun logout(sessionId: UUID) {
         val now = time.now()
-        database.transaction { repository.revokeSession(it, sessionId, REASON_LOGOUT, now) }
-        revocations.revoke(sessionId, accessTokenTtl)
+        val closed=database.transaction { c ->
+            val owner=c.queryOne("SELECT user_id FROM sessions WHERE id=?",sessionId){it.getObject(1,UUID::class.java)} ?: return@transaction emptyList<UUID>()
+            c.queryOne("SELECT id FROM users WHERE id=? FOR UPDATE",owner){true}
+            c.sessionFamily(sessionId).onEach { id ->
+                c.update("UPDATE sessions SET revoked_at=?,revoked_reason=? WHERE id=? AND (revoked_at IS NULL OR revoked_reason='ROTATED')",now,REASON_LOGOUT,id)
+            }
+        }
+        closed.forEach { revocations.revoke(it, accessTokenTtl) }
+    }
+    suspend fun sessionProvider(sessionId: UUID): String? = database.readOnly { c ->
+        c.queryOne("SELECT auth_provider FROM sessions WHERE id=?",sessionId) { it.getString(1) }
+    }
+
+    suspend fun federatedLogout(provider: String, event: OidcClient.Logout) {
+        val revoked = database.transaction { c ->
+            c.queryOne("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", event.issuer) { true }
+            val fresh = c.update("INSERT INTO oidc_logout_events(issuer,jti,subject,sid,issued_at) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
+                event.issuer, event.id, event.subject, event.sid, event.issuedAt)
+            if (fresh == 0) return@transaction emptyList<UUID>()
+            c.query("UPDATE sessions SET revoked_at=?,revoked_reason='oidc_logout' WHERE auth_provider=? AND oidc_issuer=? AND (?::text IS NULL OR oidc_subject=?) AND (?::text IS NULL OR oidc_sid=?) AND oidc_issued_at<=? AND (revoked_at IS NULL OR revoked_reason='ROTATED') RETURNING id",
+                time.now(),provider,event.issuer,event.subject,event.subject,event.sid,event.sid,event.issuedAt) { it.getObject(1,UUID::class.java) }
+        }
+        revoked.forEach { revocations.revoke(it,accessTokenTtl) }
     }
 
     suspend fun listSessions(userId: UUID, currentSessionId: UUID): List<SessionView> =
@@ -363,7 +405,9 @@ class AuthService(
     /** Отзыв чужой сессии: разрешён только владельцу. */
     suspend fun revokeSession(userId: UUID, sessionId: UUID) {
         val now = time.now()
-        database.transaction { connection ->
+        val closed=database.transaction { connection ->
+            connection.e2eeRevocationGate()
+            connection.queryOne("SELECT id FROM users WHERE id=? FOR UPDATE",userId){true}
             val session = repository.findSessionById(connection, sessionId)
                 ?: throw AppException.NotFound("Сессия")
 
@@ -371,9 +415,13 @@ class AuthService(
             // считать секретом, он виден в списке устройств.
             if (session.userId != userId) throw AppException.Forbidden()
 
-            repository.revokeSession(connection, sessionId, REASON_REVOKED, now)
+            val device=connection.queryOne("SELECT e2ee_device_id FROM sessions WHERE id=?",sessionId){it.getObject(1,UUID::class.java)}
+            if(device!=null) connection.revokeE2eeDevice(userId,device,now)
+            else connection.sessionFamily(sessionId).onEach { id ->
+                connection.update("UPDATE sessions SET revoked_at=?,revoked_reason=? WHERE id=? AND (revoked_at IS NULL OR revoked_reason='ROTATED')",now,REASON_REVOKED,id)
+            }
         }
-        revocations.revoke(sessionId, accessTokenTtl)
+        closed.forEach { revocations.revoke(it,accessTokenTtl) }
     }
 
     // ─────────────────────── восстановление пароля ───────────────────────
@@ -385,12 +433,14 @@ class AuthService(
      * по той же причине, что и при регистрации.
      */
     suspend fun requestPasswordReset(email: String) {
+        requireLocalLogin()
         val normalized = email.trim().lowercase()
         val now = time.now()
 
         val token = database.transaction { connection ->
             val user = repository.findUserByEmail(connection, normalized)
                 ?: return@transaction null
+            if (connection.queryOne("SELECT local_credentials_enabled FROM users WHERE id=?", user.id) { it.getBoolean(1) } != true) return@transaction null
 
             // Предыдущие запросы аннулируются: иначе несколько писем
             // давали бы несколько действующих ссылок одновременно.
@@ -427,6 +477,7 @@ class AuthService(
      * у злоумышленника не должно остаться действующего входа.
      */
     suspend fun resetPassword(email: String, token: String, newPassword: String) {
+        requireLocalLogin()
         validate {
             check(
                 newPassword.length >= MIN_PASSWORD_LENGTH,
@@ -445,6 +496,7 @@ class AuthService(
                 connection, hash, AuthTokenPurpose.PASSWORD_RESET, normalizeEmail(email), now,
             ) ?: throw AppException.BadRequest("Код неверен или устарел")
 
+            if (connection.queryOne("SELECT local_credentials_enabled FROM users WHERE id=? FOR UPDATE", userId) { it.getBoolean(1) } != true) throw AppException.Forbidden("Local credentials are disabled")
             repository.updatePasswordHash(connection, userId, newHash, now)
             repository.revokeAllSessionsReturningIds(
                 connection, userId, REASON_PASSWORD_CHANGED, now,
@@ -457,6 +509,76 @@ class AuthService(
     /** Почта хранится в нижнем регистре без пробелов — так же она и ищется. */
     private fun normalizeEmail(email: String): String = email.trim().lowercase()
 
+    private fun requireLocalLogin() {
+        if (!federation.localLoginAllowed) throw AppException.Forbidden("Use Mango ID to sign in")
+    }
+
+    /** Explicit linking requires a live local session and a fresh password proof. */
+    suspend fun proveLink(userId: UUID, sessionId: UUID, password: String) {
+        if (!federation.accountLinking) throw AppException.Forbidden("Account linking disabled")
+        if (password.length !in 1..128) throw AppException.Unauthorized()
+        val hash = database.readOnly { c -> c.queryOne("SELECT u.password_hash FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=? AND s.id=? AND u.local_credentials_enabled AND u.deleted_at IS NULL AND s.revoked_at IS NULL AND s.expires_at>now() AND s.auth_provider='local'",userId,sessionId) { it.getString(1) } }
+        if (hash == null || !passwordHasher.verify(password,hash)) throw AppException.Unauthorized("Password confirmation failed")
+    }
+
+    suspend fun linkIdentity(userId: UUID, sessionId: UUID, provider: String, identity: OidcClient.Identity) {
+        if (!federation.accountLinking) throw AppException.Forbidden("Account linking disabled")
+        database.transaction { c ->
+            c.queryOne("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", identity.issuer) { true }
+            val active = c.queryOne("SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=? AND s.id=? AND u.local_credentials_enabled AND u.deleted_at IS NULL AND s.revoked_at IS NULL AND s.expires_at>now() AND s.auth_provider='local' FOR UPDATE OF u,s",userId,sessionId) { true }
+            if (active != true || c.isBlocked(userId)) throw AppException.Unauthorized("Local session expired")
+            if (c.queryOne("SELECT 1 FROM oidc_logout_events WHERE issuer=? AND (subject IS NULL OR subject=?) AND (sid IS NULL OR sid=?) AND issued_at>=? LIMIT 1",identity.issuer,identity.subject,identity.sid,identity.issuedAt) { true } == true) throw AppException.Unauthorized()
+            if (!FederatedIdentityRepository().link(c,ids.newId(),userId,provider,identity.issuer,identity.subject)) throw AppException.Conflict("Identity or provider already linked",emptyList())
+        }
+    }
+    /** Verified external identity is the sole lookup key. Email is only used for new enrollment. */
+    suspend fun federatedLogin(provider: String, identity: OidcClient.Identity, username: String? = null,
+        displayName: String? = null): TokenPairResult? = database.transaction { c ->
+        c.queryOne("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", identity.issuer) { true }
+        if (c.queryOne("SELECT 1 FROM oidc_logout_events WHERE issuer=? AND (subject IS NULL OR subject=?) AND (sid IS NULL OR sid=?) AND issued_at>=? LIMIT 1",
+                identity.issuer,identity.subject,identity.sid,identity.issuedAt) { true } == true)
+            throw AppException.Unauthorized("Provider session has ended; start again")
+        val links = FederatedIdentityRepository()
+        var userId = links.findUser(c, identity.issuer, identity.subject)
+        if (userId == null) {
+            val automatic = provider == "mango" && username == null && displayName == null
+            val chosenUsername = if (automatic) MangoProfile.username(identity) else username
+            val chosenName = if (automatic) MangoProfile.displayName(identity) else displayName
+            if (chosenUsername == null || chosenName == null) return@transaction null
+            if (!USERNAME_REGEX.matches(chosenUsername) || chosenName.isBlank() || chosenName.length > 80)
+                throw AppException.BadRequest("Choose a valid username and display name")
+            val email = identity.email?.let(::normalizeEmail)
+            if (!identity.emailVerified || email == null || !EMAIL_REGEX.matches(email))
+                throw AppException.Forbidden("A verified email from the identity provider is required")
+            if (c.queryOne("SELECT registration_open FROM server_settings WHERE id=1") { it.getBoolean(1) } == false)
+                throw AppException.Forbidden("Registration is closed")
+            userId = ids.newId()
+            val passwordHash = passwordHasher.hash(OidcClient.random())
+            var inserted = repository.insertUser(c, userId, email, chosenUsername, chosenName,
+                passwordHash, time.now(), ignoreUsernameConflict = automatic)
+            if (automatic && inserted == null && repository.findUserByEmail(c, email) == null) {
+                // Atomic ON CONFLICT handles concurrent local registrations too.
+                for (attempt in 1..5) {
+                    val uniqueName = chosenUsername.take(19) + "_" + UUID.randomUUID().toString().replace("-", "").take(12)
+                    inserted = repository.insertUser(c, userId, email, uniqueName, chosenName,
+                        passwordHash, time.now(), ignoreUsernameConflict = true)
+                    if (inserted != null) break
+                }
+            }
+            if (inserted == null) throw AppException.Conflict("An account already uses this email; accounts are never linked automatically", listOf("email"))
+            c.update("UPDATE users SET local_credentials_enabled=false,email_verified=true WHERE id=?", userId)
+            if (!links.link(c, ids.newId(), userId, provider, identity.issuer, identity.subject))
+                throw AppException.Conflict("Identity is already linked", emptyList())
+        }
+        val active = c.queryOne("SELECT id FROM users WHERE id=? AND deleted_at IS NULL FOR UPDATE", userId) { it.getObject(1) }
+        if (active == null || c.isBlocked(userId)) throw AppException.Forbidden("Account unavailable")
+        c.update("UPDATE federated_identity_links SET last_login_at=now() WHERE issuer=? AND subject=?", identity.issuer, identity.subject)
+        issueSession(c, userId, null, null, null, "OIDC browser", time.now(), provider).also { result ->
+            c.update("UPDATE sessions SET oidc_issuer=?,oidc_subject=?,oidc_sid=?,oidc_issued_at=? WHERE id=?",
+                identity.issuer,identity.subject,identity.sid,identity.issuedAt,result.sessionId)
+        }
+    }
+
     private fun issueSession(
         connection: java.sql.Connection,
         userId: UUID,
@@ -465,6 +587,7 @@ class AuthService(
         ip: String?,
         userAgent: String?,
         now: Instant,
+        authProvider: String = "local",
     ): TokenPairResult {
         val sessionId = ids.newId()
         val refresh = tokens.issueRefreshToken()
@@ -482,6 +605,11 @@ class AuthService(
             userAgent = userAgent,
         )
 
+        val origin = previousSessionId?.let { previous ->
+            connection.queryOne("SELECT auth_provider FROM sessions WHERE id=?", previous) { it.getString(1) }
+        } ?: authProvider
+        connection.update("UPDATE sessions SET auth_provider=? WHERE id=?", origin, sessionId)
+        if (previousSessionId != null) connection.update("UPDATE sessions n SET e2ee_device_id=p.e2ee_device_id,oidc_issuer=p.oidc_issuer,oidc_subject=p.oidc_subject,oidc_sid=p.oidc_sid,oidc_issued_at=p.oidc_issued_at FROM sessions p WHERE n.id=? AND p.id=?",sessionId,previousSessionId)
         val access = tokens.issueAccessToken(userId, sessionId)
 
         return TokenPairResult(

@@ -27,7 +27,7 @@ interface MessageDao {
     @Query(
         """
         SELECT * FROM messages
-        WHERE conversation_id = :conversationId AND deleted_at IS NULL
+        WHERE conversation_id = :conversationId AND (deleted_at IS NULL OR history_origin IS NOT NULL)
         ORDER BY (seq IS NULL) DESC, seq DESC, created_at DESC
         """,
     )

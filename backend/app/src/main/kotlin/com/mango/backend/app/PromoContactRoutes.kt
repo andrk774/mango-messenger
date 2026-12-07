@@ -24,7 +24,7 @@ private fun normalizedPromo(value:String)=value.trim().uppercase(java.util.Local
     if(!it.matches(Regex("[A-Z0-9_-]{4,40}"))) invalid("Промокод: 4–40 латинских букв, цифр, дефисов или подчёркиваний")
 }
 private fun promoAdmin(c:Connection,user:UUID) {
-    val role=c.queryOne("SELECT role FROM service_admins WHERE user_id=? FOR SHARE",user){it.getString(1)}
+    val role=c.queryOne("SELECT mango_effective_role(u.id::text,(SELECT role FROM service_admins WHERE user_id=u.id),'OWNER',NULL) FROM users u WHERE u.id=? FOR SHARE OF u",user){it.getString(1)}
     if(role !in setOf("OWNER","ADMIN") || c.isBlocked(user)) throw AppException.Forbidden("Требуются права владельца или администратора")
 }
 private fun contactJson(r:java.sql.ResultSet)=buildJsonObject {

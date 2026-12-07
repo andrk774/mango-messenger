@@ -47,6 +47,24 @@ class RealtimeIntegrationTest : IntegrationTestBase() {
     fun cleanup() = resetDatabase()
 
     @Test
+    fun `open socket stops accepting frames after access token expiry`() = withApp { client ->
+        val user = client.newUser("expiry@example.test", "expiry")
+        val original = com.auth0.jwt.JWT.decode(user.accessToken)
+        val token = com.auth0.jwt.JWT.create().withIssuer(config.jwt.issuer).withAudience(config.jwt.audience)
+            .withSubject(original.subject).withClaim("sid", original.getClaim("sid").asString())
+            .withExpiresAt(java.time.Instant.now().plusSeconds(2))
+            .sign(com.auth0.jwt.algorithms.Algorithm.HMAC256(config.jwt.secret))
+        val socket=ws()
+        socket.sendFrame(ClientFrame.Auth(token))
+        assertTrue(socket.nextServerFrame() is ServerFrame.ServerHello)
+        kotlinx.coroutines.delay(2_200)
+        socket.sendFrame(ClientFrame.Ping)
+        assertNull(socket.nextServerFrame(), "Expired access token must not receive PONG or new data")
+        assertNotNull(withTimeout(5_000) { socket.closeReason.await() }, "Server must close the expired socket")
+        socket.close()
+    }
+
+    @Test
     fun `соединение без аутентификации закрывается`() = withApp { client ->
         val ws = ws()
 
@@ -243,7 +261,7 @@ class RealtimeIntegrationTest : IntegrationTestBase() {
 
     // ──────────────────────── вспомогательное ────────────────────────
 
-    private suspend fun io.ktor.server.testing.ApplicationTestBuilder.ws(): WebSocketSession {
+    private suspend fun io.ktor.server.testing.ApplicationTestBuilder.ws(): io.ktor.client.plugins.websocket.DefaultClientWebSocketSession {
         val wsClient = createClient { install(WebSockets) }
         return wsClient.webSocketSession("/v1/ws")
     }

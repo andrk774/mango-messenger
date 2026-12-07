@@ -34,12 +34,21 @@ import javax.inject.Singleton
 @Serializable data class SupportReplyDto(val id:String,val body:String)
 @Serializable data class SupportOkDto(val ok:Boolean)
 @Serializable data class CallGrantDto(val url:String,val token:String,val room:String,val iceServers:List<CallIceServerDto> = emptyList(),val relayOnly:Boolean=false)
+@Serializable data class ActiveCallDto(val conversationId:String,val title:String,val participants:Int)
+@Serializable data class ActiveCallsDto(val items:List<ActiveCallDto> = emptyList())
 
 @Serializable data class ImageAiStatus(val enabled:Boolean=false)
 @Serializable data class ImageAiRequest(val id:String,val prompt:String)
 @Serializable data class ImageAiResult(val image:String)
 
+@Serializable data class TextAiStatus(val text:Boolean=false)
+@Serializable data class TextAiMessage(val role:String,val content:String)
+@Serializable data class TextAiRequest(val request_id:String,val action:String="chat",val prompt:String="",val message_id:String?=null,val history:List<TextAiMessage> = emptyList())
+@Serializable data class TextAiResult(val text:String)
 interface AccountFeaturesApi {
+    @GET("v1/ai/text/status") suspend fun textAiStatus():Response<TextAiStatus>
+    @POST("v1/ai/text") suspend fun textAi(@Body body:TextAiRequest):Response<TextAiResult>
+
     @GET("v1/ai/images/status") suspend fun imageAiStatus():Response<ImageAiStatus>
     @POST("v1/ai/images") suspend fun generateImage(@Body body:ImageAiRequest):Response<ImageAiResult>
     @GET("v1/stories") suspend fun stories(@Query("offset") offset:Int):Response<List<StoryDto>>
@@ -51,6 +60,7 @@ interface AccountFeaturesApi {
     @POST("v1/support") suspend fun createSupport(@Body body:SupportCreateDto):Response<ReportResultDto>
     @POST("v1/support/{id}/reply") suspend fun replySupport(@Path("id") id:String,@Body body:SupportReplyDto):Response<SupportOkDto>
     @POST("v1/conversations/{id}/call/join") suspend fun joinCall(@Path("id") id:String):Response<CallGrantDto>
+    @GET("v1/calls/active") suspend fun activeCalls():Response<ActiveCallsDto>
     @POST("v1/users/me/promos") suspend fun redeemPromo(@Body code:ReferralCodeDto):Response<PromoResultDto>
     @GET("v1/users/me/contacts") suspend fun cloudContacts():Response<List<CloudContactDto>>
     @DELETE("v1/users/me/contacts/{id}") suspend fun removeCloudContact(@Path("id") id:String):Response<Unit>
@@ -74,6 +84,8 @@ interface AccountFeaturesApi {
 }
 
 @Singleton class AccountFeaturesRemote @Inject constructor(private val api:AccountFeaturesApi) {
+    suspend fun textAiStatus()=apiCall{api.textAiStatus()}
+    suspend fun textAi(body:TextAiRequest)=apiCall{api.textAi(body)}
     suspend fun imageAiStatus()=apiCall{api.imageAiStatus()}
     suspend fun generateImage(id:String,prompt:String)=apiCall{api.generateImage(ImageAiRequest(id,prompt))}
     suspend fun stories(offset:Int=0)=apiCall{api.stories(offset)}
@@ -85,6 +97,7 @@ interface AccountFeaturesApi {
     suspend fun createSupport(body:SupportCreateDto)=apiCall{api.createSupport(body)}
     suspend fun replySupport(id:String,body:SupportReplyDto)=apiCall{api.replySupport(id,body)}
     suspend fun joinCall(id:String)=apiCall{api.joinCall(id)}
+    suspend fun activeCalls()=apiCall{api.activeCalls()}
     suspend fun redeemPromo(code:String)=apiCall{api.redeemPromo(ReferralCodeDto(code))}
     suspend fun cloudContacts()=apiCall{api.cloudContacts()}
     suspend fun removeCloudContact(id:String)=apiCall{api.removeCloudContact(id)}

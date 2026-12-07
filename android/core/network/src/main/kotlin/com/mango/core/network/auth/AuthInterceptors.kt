@@ -46,8 +46,10 @@ class AuthInterceptor @Inject constructor(
         const val HEADER = "Authorization"
 
         val PUBLIC_PATHS = listOf(
+            "/v1/auth/options",
             "/v1/auth/register",
             "/v1/auth/login",
+            "/v1/auth/mobile/exchange",
             "/v1/auth/refresh",
             "/v1/auth/verify-email",
             "/v1/auth/password/forgot",
@@ -75,6 +77,8 @@ class TokenAuthenticator @Inject constructor(
         // сохранённую сессию и подставлять её токен нельзя: это токен
         // другого, возможно, аккаунта.
         if (response.request.header(CANDIDATE_HEADER) != null) return null
+        if (response.request.url.encodedPath.endsWith("/v1/auth/options")) return null
+        if (response.request.url.encodedPath.endsWith("/v1/auth/mobile/exchange")) return null
 
         // Защита от зацикливания: если запрос уже повторялся с новым
         // токеном и снова получил 401, обновление не помогает.
@@ -86,7 +90,9 @@ class TokenAuthenticator @Inject constructor(
         // Authenticator синхронен по контракту OkHttp, поэтому ожидание
         // здесь неизбежно. Вызов выполняется в потоке OkHttp, а не в
         // главном, и защищён замком от параллельных обновлений.
-        val refreshed = runBlocking { sessionManager.refresh() }
+        val rejectedToken = response.request.header("Authorization")
+            ?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ") ?: return null
+        val refreshed = runBlocking { sessionManager.refresh(rejectedToken) }
         if (!refreshed) return null
 
         val token = sessionManager.currentAccessToken() ?: return null

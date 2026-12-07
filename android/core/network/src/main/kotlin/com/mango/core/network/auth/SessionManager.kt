@@ -85,13 +85,17 @@ class SessionManager @Inject constructor(
      *
      * @return `true`, если после вызова есть действующий access token.
      */
-    suspend fun refresh(): Boolean = refreshMutex.withLock {
+    suspend fun refresh(rejectedAccessToken: String? = null): Boolean = refreshMutex.withLock {
         val current = tokenStore.tokens.value ?: tokenStore.load() ?: return false
 
         // Пока ждали замок, другой вызов мог уже обновить токены.
         // Повторять обмен нельзя: предъявление отозванного refresh
         // трактуется сервером как компрометация.
-        if (!current.isAccessExpired(time.nowMillis())) return true
+        if (rejectedAccessToken != null) {
+            // A 401 is authoritative even when this device's clock is behind.
+            // Another waiter may already have replaced the rejected token.
+            if (current.accessToken != rejectedAccessToken) return true
+        } else if (!current.isAccessExpired(time.nowMillis())) return true
 
         val response = runCatching {
             refreshApi.get().refresh(RefreshRequestDto(current.refreshToken))

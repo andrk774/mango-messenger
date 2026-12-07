@@ -157,7 +157,6 @@ import kotlin.math.round
     DisposableEffect(Unit) {onDispose {signal?.cancel();model.hide();bluetooth.close()}}
     if(meshMode){MeshPanel(onBack={meshMode=false});return}
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        TextButton(onClick=onBack) {Text("Назад")}
         Text("Люди рядом",style=MaterialTheme.typography.headlineMedium)
         OutlinedButton(onClick={signal?.cancel();model.hide();bluetooth.close();meshMode=true}){Text("Без интернета · Bluetooth и Wi-Fi")}
         Row {

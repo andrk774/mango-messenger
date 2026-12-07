@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -79,16 +80,21 @@ import javax.inject.Inject
     override fun onCleared(){close()}
 }
 
-@Composable fun StoriesEntry(vm:StoriesViewModel=hiltViewModel()) {
+@Composable fun StoriesEntry(compact:Boolean=false, vm:StoriesViewModel=hiltViewModel()) {
     var opened by remember {mutableStateOf(false)}
-    Surface(onClick={opened=true;vm.load()},shape=RoundedCornerShape(22.dp),color=MaterialTheme.colorScheme.secondaryContainer,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp)) {
-        Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            StoryRing("＋")
-            Column(Modifier.weight(1f)){Text("Истории",style=MaterialTheme.typography.titleMedium);Text("Моменты для своих · 24 часа",style=MaterialTheme.typography.bodySmall)}
-            Text("Открыть ›",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+    if(compact) IconButton(onClick={opened=true;vm.load()}) {
+        Icon(androidx.compose.material.icons.Icons.Outlined.CollectionsBookmark,"Истории",tint=MaterialTheme.colorScheme.primary)
+    } else Surface(onClick={opened=true;vm.load()},shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.primary.copy(alpha=.07f),modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp)) {
+        Row(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Surface(shape=CircleShape,color=MaterialTheme.colorScheme.surface,modifier=Modifier.size(40.dp)) {
+                Box(contentAlignment=Alignment.Center){Text("＋",style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary)}
+            }
+            Column(Modifier.weight(1f)){Text("Истории",style=MaterialTheme.typography.titleSmall);Text("Моменты на 24 часа",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+            Text("›",style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)
         }
     }
     if(!opened)return
+    androidx.activity.compose.BackHandler(vm.selected != null) { vm.close() }
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var draft by remember{mutableStateOf<Bitmap?>(null)}
@@ -130,7 +136,7 @@ import javax.inject.Inject
                 }else if(vm.selected!=null){
                     item{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){StoryRing(vm.selected!!.displayName.take(1).uppercase());Column{Text(vm.selected!!.displayName,style=MaterialTheme.typography.titleMedium);Text("До "+java.time.format.DateTimeFormatter.ofPattern("dd MMM, HH:mm",androidx.compose.ui.platform.LocalLocale.current.platformLocale).withZone(java.time.ZoneId.systemDefault()).format(Instant.parse(vm.selected!!.expiresAt)),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}}}
                     vm.image?.let{bitmap->item{Image(bitmap.asImageBitmap(),"История",modifier=Modifier.fillMaxWidth().heightIn(max=520.dp).clip(RoundedCornerShape(24.dp)))}}
-                    item{Row{TextButton(onClick=vm::close){Text("Назад")};if(vm.selected?.mine==true)TextButton(onClick=vm::remove,enabled=!vm.busy){Text("Скрыть мою историю")}}}
+                    item{Row{if(vm.selected?.mine==true)TextButton(onClick=vm::remove,enabled=!vm.busy){Text("Скрыть мою историю")}}}
                 }else {
                     item{Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(Color(0xFF204F40),Color(0xFF3C775C)))).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text("Поделитесь моментом",style=MaterialTheme.typography.titleLarge,color=Color.White)

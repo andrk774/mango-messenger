@@ -7,6 +7,10 @@
 Проверено по файлам проекта 3 декабря 2026. Команды рассчитаны на PowerShell, если явно не указан Linux. Docker-команды запускаются из корня соответствующего проекта. Для контейнерной сборки нужны Git и Docker Engine/Compose v2; Windows — Docker Desktop с Linux containers. `docker compose config --quiet` проверяет конфигурацию, не выводя секреты.
 
 
+## Подготовка криптографических модулей
+
+В текущей предварительной версии перед сборкой сервера/Android нужно собрать WASM/JNI из закреплённых Rust-исходников. Выполните инструкции [crypto/mango-e2ee/README.md](../crypto/mango-e2ee/README.md) и проверку `scripts/verify-e2ee-assets.ps1`. Бинарные WASM/JNI не хранятся в Git; Gradle намеренно отклоняет отсутствующие или устаревшие результаты сборки.
+
 ## Без экосистемы
 
 ```powershell

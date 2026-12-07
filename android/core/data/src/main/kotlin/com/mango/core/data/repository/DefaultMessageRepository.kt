@@ -58,6 +58,7 @@ class DefaultMessageRepository @Inject constructor(
     private val time: TimeProvider,
     private val dispatchers: DispatcherProvider,
     private val logger: Logger,
+    private val encrypted: com.mango.core.data.e2ee.EncryptedChatGateway,
 ) : MessageRepository {
 
     private val messageDao = database.messageDao()
@@ -109,6 +110,9 @@ class DefaultMessageRepository @Inject constructor(
 
         val senderId = userDao.currentUserId()
             ?: return@withContext Outcome.Failure(AppError.Unauthorized)
+
+        protectedOperation(conversationId.value) { ClientOpId(encrypted.send(conversationId.value, trimmed, replyTo?.value)) }
+            ?.let { return@withContext it }
 
         // clientOpId генерируется ДО записи и переживает перезапуск приложения:
         // он же служит ключом идемпотентности на сервере.
@@ -187,6 +191,9 @@ class DefaultMessageRepository @Inject constructor(
         uri: android.net.Uri,
         caption: String?,
     ): Outcome<ClientOpId> = withContext(dispatchers.io) {
+        protectedOperation<ClientOpId>(conversationId.value) {
+            ClientOpId(encrypted.sendAttachment(conversationId.value, uri, caption))
+        }?.let { return@withContext it }
         val senderId = userDao.currentUserId()
             ?: return@withContext Outcome.Failure(AppError.Unauthorized)
 
@@ -313,6 +320,15 @@ class DefaultMessageRepository @Inject constructor(
             val entity = attachmentDao.findById(id.value)
                 ?: return@withContext Outcome.Failure(AppError.NotFound("attachment"))
 
+            entity.messageId?.takeIf { it.startsWith("e2ee-") || entity.id.startsWith("e2ee-archive-") }?.let { messageId ->
+                val group = messageDao.findById(messageId)?.conversationId
+                    ?: return@withContext Outcome.Failure(AppError.NotFound("message"))
+                // Never use legacy signed URLs, even after logout, missing keys or a
+                // failed AEAD check. Decrypt and verify before returning a cache file.
+                return@withContext runCatching { encrypted.attachment(group,id.value) }
+                    .fold({ Outcome.Success(it) }, { Outcome.Failure(AppError.Storage(it)) })
+            }
+
             entity.localUri?.let { java.io.File(it) }?.takeIf { it.isFile }?.let {
                 return@withContext Outcome.Success(it)
             }
@@ -334,6 +350,10 @@ class DefaultMessageRepository @Inject constructor(
 
     override suspend fun retry(clientOpId: ClientOpId): Outcome<Unit> =
         withContext(dispatchers.io) {
+            messageDao.findById(clientOpId.value)?.let { message ->
+                protectedOperation(message.conversationId) { encrypted.sync(message.conversationId); Unit }
+                    ?.let { return@withContext it }
+            }
             val operation = outboxDao.findByClientOpId(clientOpId.value)
                 ?: return@withContext Outcome.Failure(AppError.NotFound("operation"))
 
@@ -391,6 +411,7 @@ class DefaultMessageRepository @Inject constructor(
 
     override suspend fun editText(id: MessageId, newText: String): Outcome<Unit> =
         withContext(dispatchers.io) {
+            protectedMessageOperation(id)?.let { return@withContext it }
             val trimmed = newText.trim()
             if (trimmed.isEmpty()) {
                 return@withContext Outcome.Failure(
@@ -430,6 +451,7 @@ class DefaultMessageRepository @Inject constructor(
 
     override suspend fun delete(id: MessageId, forEveryone: Boolean): Outcome<Unit> =
         withContext(dispatchers.io) {
+            protectedMessageOperation(id)?.let { return@withContext it }
             val existing = messageDao.findById(id.value)
                 ?: return@withContext Outcome.Failure(AppError.NotFound("message"))
 
@@ -460,6 +482,7 @@ class DefaultMessageRepository @Inject constructor(
 
     override suspend fun toggleReaction(id: MessageId, emoji: String): Outcome<Unit> =
         withContext(dispatchers.io) {
+            protectedMessageOperation(id)?.let { return@withContext it }
             val currentUserId = userDao.currentUserId()
                 ?: return@withContext Outcome.Failure(AppError.Unauthorized)
 
@@ -525,6 +548,8 @@ class DefaultMessageRepository @Inject constructor(
         beforeSeq: Long?,
         limit: Int,
     ): Outcome<Int> = withContext(dispatchers.io) {
+        protectedOperation(conversationId.value) { if (beforeSeq == null) encrypted.sync(conversationId.value) else 0 }
+            ?.let { return@withContext it }
         when (val response = remote.messages(conversationId.value, beforeSeq, null, limit)) {
             is Outcome.Failure -> response
             is Outcome.Success -> {
@@ -542,6 +567,22 @@ class DefaultMessageRepository @Inject constructor(
                 }.fold({ Outcome.Success(it) }, { Outcome.Failure(AppError.Storage(it)) })
             }
         }
+    }
+
+    private suspend fun protectedMessageOperation(id: MessageId): Outcome<Unit>? {
+        val message = messageDao.findById(id.value) ?: return null
+        return protectedOperation(message.conversationId) { error("Это действие ещё не поддерживается в защищённом чате") }
+    }
+
+    private suspend fun <T> protectedOperation(group: String, block: suspend () -> T): Outcome<T>? = try {
+        // A persisted server flag also protects clients with a missing or damaged private store.
+        if (database.conversationDao().findById(group)?.e2eeRequired == true || encrypted.required(group)) {
+            Outcome.Success(block())
+        } else null
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Outcome.Failure(AppError.Validation(mapOf("encryption" to (e.message ?: "Не удалось открыть защищённый чат"))))
     }
 
     private companion object {

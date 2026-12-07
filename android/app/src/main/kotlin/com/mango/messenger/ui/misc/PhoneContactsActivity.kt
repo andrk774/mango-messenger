@@ -88,7 +88,8 @@ private fun PhoneContactsPage(context:Context,remote:AccountFeaturesRemote,datab
         }
     }
     LaunchedEffect(Unit){if(startPicker){try{picker.launch(Intent(Intent.ACTION_PICK,Phone.CONTENT_URI))}catch(_:Exception){status="На телефоне нет приложения для выбора контакта"}}else work{reload()}}
-    Scaffold(topBar={TopAppBar(title={Text("Контакты и синхронизация")},navigationIcon={TextButton(onClick=onClose){Text("Назад")}})}){padding->
+    androidx.activity.compose.BackHandler(onBack=onClose)
+    Scaffold(topBar={TopAppBar(title={Text("Контакты и синхронизация",maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)})}){padding->
         Column(Modifier.padding(padding).fillMaxSize().padding(horizontal=16.dp)){
             Text("Контакты на телефоне",style=MaterialTheme.typography.titleMedium)
             TextButton(enabled=!busy,onClick={try{picker.launch(Intent(Intent.ACTION_PICK,Phone.CONTENT_URI))}catch(_:Exception){status="На телефоне нет приложения для выбора контакта"}}){Text("Выбрать контакт на телефоне")}

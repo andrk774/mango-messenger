@@ -7,8 +7,19 @@ import kotlinx.coroutines.runBlocking
 internal fun runOwnerCommand(args: Array<String>): Int {
     if (args.contentEquals(arrayOf("--help"))) {
         println("Usage: app --bootstrap-owner USERNAME")
+        println("       app --migrate-only (separate migration job; no HTTP listener)")
         println("Grant OWNER to an existing verified, unblocked account. Existing owners are preserved.")
         return 0
+    }
+    if (args.contentEquals(arrayOf("--migrate-only"))) {
+        return try {
+            Migrations.run(AppConfig.load().database)
+            println("Database migrations complete; no HTTP listener started.")
+            0
+        } catch (_: Exception) {
+            System.err.println("Migration failed. Existing data retained; inspect the migration job logs.")
+            1
+        }
     }
     if (args.size != 2 || args[0] != "--bootstrap-owner" || !args[1].matches(Regex("[A-Za-z0-9_]{3,32}"))) {
         System.err.println("Usage: app --bootstrap-owner USERNAME")

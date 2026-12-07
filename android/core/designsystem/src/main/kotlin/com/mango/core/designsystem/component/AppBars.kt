@@ -39,6 +39,11 @@ fun MangoTopAppBar(
 ) {
     TopAppBar(
         modifier = modifier,
+        navigationIcon = {
+            if (onNavigateBack != null) IconButton(onClick = onNavigateBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
+            }
+        },
         title = {
             Column {
                 Text(
@@ -55,16 +60,6 @@ fun MangoTopAppBar(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        },
-        navigationIcon = {
-            if (onNavigateBack != null) {
-                IconButton(onClick = onNavigateBack) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Назад",
                     )
                 }
             }
@@ -94,10 +89,17 @@ fun ConversationTopAppBar(
     typingLabel: String? = null,
     onNavigateBack: (() -> Unit)? = null,
     onTitleClick: (() -> Unit)? = null,
+    containerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surface,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     TopAppBar(
         modifier = modifier,
+        navigationIcon = {
+            if (onNavigateBack != null) IconButton(onClick = onNavigateBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад к чатам")
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = containerColor),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -134,13 +136,6 @@ fun ConversationTopAppBar(
                             maxLines = 1,
                         )
                     }
-                }
-            }
-        },
-        navigationIcon = {
-            if (onNavigateBack != null) {
-                IconButton(onClick = onNavigateBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
                 }
             }
         },

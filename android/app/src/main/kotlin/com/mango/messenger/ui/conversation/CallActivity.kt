@@ -42,6 +42,7 @@ class CallActivity : ComponentActivity() {
         layout.addView(Button(this).apply {setText(com.mango.messenger.R.string.callactivity_text_0);setOnClickListener{finish()}})
         val status=TextView(this).apply{setText(com.mango.messenger.R.string.callactivity_text_1);setPadding(16,16,16,16)};layout.addView(status);setContentView(layout)
         val id=intent.getStringExtra("conversationId")?:return finish()
+        CallPromptSession.dismissed.add(id)
         lifecycleScope.launch {
             val result=account.joinCall(id)
             if(result !is Outcome.Success){status.setText(com.mango.messenger.R.string.callactivity_text_2);return@launch}
@@ -72,7 +73,9 @@ class CallActivity : ComponentActivity() {
                     if(initialized||!sameOrigin(url)||URI(url).path!="/web/call.html")return
                     initialized=true
                     val payload=JSONObject().put("url",grant.url).put("token",grant.token).put("video",intent.getBooleanExtra("video",false)).put("relayOnly",grant.relayOnly).put("iceServers",org.json.JSONArray().apply { grant.iceServers.forEach { put(JSONObject().put("urls",org.json.JSONArray(it.urls)).put("username",it.username).put("credential",it.credential)) } }).toString()
-                    view.evaluateJavascript("window.startMangoCall($payload)",null);status.visibility=android.view.View.GONE
+                    view.evaluateJavascript("window.startMangoCall($payload)",null)
+                    if(intent.getBooleanExtra("autoJoin",false))view.evaluateJavascript("document.getElementById('join')?.click()",null)
+                    status.visibility=android.view.View.GONE
                 }
                 override fun onReceivedError(view:WebView,request:WebResourceRequest,error:WebResourceError){if(request.isForMainFrame){status.setText(com.mango.messenger.R.string.callactivity_text_3);status.visibility=android.view.View.VISIBLE}}
             }

@@ -34,6 +34,16 @@ class TokenServiceTest {
     private val service = TokenService(config, time)
 
     @Test
+    fun `signed access token without expiry is rejected`() {
+        val token = com.auth0.jwt.JWT.create()
+            .withIssuer(config.issuer).withAudience(config.audience)
+            .withSubject(UUID.randomUUID().toString())
+            .withClaim("sid", UUID.randomUUID().toString())
+            .sign(com.auth0.jwt.algorithms.Algorithm.HMAC256(config.secret))
+        assertNull(service.verifyAccessToken(token))
+    }
+
+    @Test
     fun `access token содержит пользователя и сессию`() {
         val userId = UUID.randomUUID()
         val sessionId = UUID.randomUUID()

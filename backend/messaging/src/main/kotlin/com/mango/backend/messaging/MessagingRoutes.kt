@@ -85,6 +85,12 @@ fun Route.messagingRoutes(
                 )
             }
 
+            put("/{conversationId}/favourite") {
+                val caller = callerIdentity()
+                val body = call.receive<FavouriteRequest>()
+                call.respond(conversations.setFavourite(caller.userId, pathUuid("conversationId"), body.favourite))
+            }
+
             put("/{conversationId}/read") {
                 val caller = callerIdentity()
                 val body = call.receive<MarkReadRequest>()

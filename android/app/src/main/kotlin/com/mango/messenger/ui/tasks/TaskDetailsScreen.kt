@@ -149,18 +149,23 @@ fun TaskDetailsScreen(onNavigateBack: () -> Unit, viewModel: TaskDetailsViewMode
         var description by remember(value.id) { mutableStateOf(value.description.orEmpty()) }
         var date by remember(value.id) { mutableStateOf(value.dueAt?.atZone(ZoneId.systemDefault())?.toLocalDate()?.toString().orEmpty()) }
         var reminder by remember(value.id) { mutableStateOf(value.remindAt?.atZone(ZoneId.systemDefault())?.toLocalDateTime()?.toString().orEmpty()) }
-        Column(Modifier.padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(padding).imePadding().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(Modifier.fillMaxWidth(), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text(value.conversationTitle ?: if(value.conversationId!=null) "Задача в чате" else "Личная задача",style=MaterialTheme.typography.labelLarge)
+                    Text(value.title,style=MaterialTheme.typography.headlineSmall)
+                    TaskStatusButton(value.status, viewModel::status)
+                    value.source?.let { Text("Из сообщения: ${it.textSnapshot.orEmpty()}",maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall) }
+                }
+            }
+            Text("Детали",style=MaterialTheme.typography.titleMedium)
             OutlinedTextField(title, { title = it }, label = { Text("Название") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(description, { description = it }, label = { Text("Описание") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(date, { date = it }, label = { Text("Срок: ГГГГ-ММ-ДД; пусто — без срока") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(reminder, {reminder=it},label={Text("Напоминание: ГГГГ-ММ-ДД ЧЧ:ММ")},supportingText={Text("Местное время телефона; пусто — без напоминания")},modifier=Modifier.fillMaxWidth())
             Button(onClick = { viewModel.save(title, description, date, reminder) }, enabled = title.isNotBlank()) { Text("Сохранить") }
             feedback?.let { Text(it) }
-            Text("Статус: ${value.status.label()}")
-            TaskStatus.entries.forEach { status ->
-                FilterChip(selected = value.status == status, onClick = { viewModel.status(status) }, label = { Text(status.label()) })
-            }
-            value.source?.let { Text("Из сообщения: ${it.textSnapshot.orEmpty()}") }
+
             if (value.conversationId != null) {
                 Text("Совместная задача: участники чата видят её в разделе «Команда», назначенные исполнители — также в «Мои».")
                 Text("Назначить исполнителей", style = MaterialTheme.typography.titleMedium)

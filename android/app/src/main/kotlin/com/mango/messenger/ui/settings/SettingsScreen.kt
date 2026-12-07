@@ -238,6 +238,12 @@ class SettingsViewModel @Inject constructor(
 
     fun setThemeMode(mode: ThemeMode) = update { settingsStore.setThemeMode(mode) }
     fun setChatBackground(background:com.mango.core.datastore.ChatBackground)=update {settingsStore.setChatBackground(background)}
+    fun setMessageTextSize(size: Int) = update { settingsStore.setMessageTextSize(size) }
+    fun setMessageColor(color: com.mango.core.datastore.MessageColor) = update { settingsStore.setMessageColor(color) }
+    fun setPhotoDownload(mode: com.mango.core.datastore.MediaDownloadMode) = update { settingsStore.setPhotoDownload(mode) }
+    fun setVideoDownload(mode: com.mango.core.datastore.MediaDownloadMode) = update { settingsStore.setVideoDownload(mode) }
+    fun setVoiceDownload(mode: com.mango.core.datastore.MediaDownloadMode) = update { settingsStore.setVoiceDownload(mode) }
+    fun setMediaInRoaming(enabled: Boolean) = update { settingsStore.setMediaInRoaming(enabled) }
     fun setDynamicColor(enabled: Boolean) = update { settingsStore.setDynamicColorEnabled(enabled) }
     fun setMessageNotifications(enabled: Boolean) =
         update { settingsStore.setMessageNotificationsEnabled(enabled) }
@@ -283,8 +289,8 @@ internal fun SettingsLink(title: String, icon: ImageVector, enabled: Boolean=tru
         modifier=Modifier.clickable(enabled=enabled, onClick=onClick),
         headlineContent={Text(title, style=MaterialTheme.typography.bodyLarge)},
         leadingContent={
-            Surface(shape=RoundedCornerShape(9.dp), color=accent) {
-                Icon(icon, contentDescription=null, tint=Color.White,
+            Surface(shape=RoundedCornerShape(11.dp), color=accent.copy(alpha=.12f)) {
+                Icon(icon, contentDescription=null, tint=accent,
                     modifier=Modifier.padding(7.dp).size(20.dp))
             }
         },

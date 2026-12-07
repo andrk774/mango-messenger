@@ -5,3 +5,7 @@ build/
 **/.gradle/
 local.properties
 *.log
+**/node_modules/
+landing/dist/
+landing/test-results/
+landing/playwright-report/

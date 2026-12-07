@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -68,7 +69,7 @@ internal fun StickerPicker(onSend: suspend (Uri) -> Boolean, onOwnPicture: () ->
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(onDismissRequest = { if (!sending) onDismiss() }, title = { Text("Стикеры Mango") }, text = {
         Column {
-            onCreate?.let { create -> Button(enabled = !sending, onClick = create) { Text("\u0421\u043e\u0437\u0434\u0430\u0442\u044c") } }
+            onCreate?.let { create -> Button(modifier = Modifier.fillMaxWidth(), enabled = !sending, onClick = create) { Text("Создать стикер с ИИ") } }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (sending) LinearProgressIndicator()
             LazyVerticalGrid(GridCells.Fixed(2), modifier = Modifier.heightIn(max = 360.dp)) {

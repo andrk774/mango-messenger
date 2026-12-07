@@ -82,6 +82,7 @@ class DefaultConversationRepository @Inject constructor(
                     draft = it.draft,
                     updatedAt = java.time.Instant.ofEpochMilli(it.updatedAt),
                     myRole = it.myRole,
+                    isFavourite = it.isFavourite,
                 )
             }
         }
@@ -127,6 +128,7 @@ class DefaultConversationRepository @Inject constructor(
 
     override suspend fun markRead(id: ConversationId, seq: Long): Outcome<Unit> =
         withContext(dispatchers.io) {
+            if (conversationDao.findById(id.value)?.e2eeRequired == true) return@withContext Outcome.Success(Unit)
             val now = time.nowMillis()
             val clientOpId = idGenerator.newId()
             runCatching {
@@ -152,6 +154,18 @@ class DefaultConversationRepository @Inject constructor(
             runCatching { conversationDao.setMuted(id.value, mutedUntilMillis) }
                 .fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
         }
+
+    override suspend fun setFavourite(id: ConversationId, favourite: Boolean): Outcome<Unit> = withContext(dispatchers.io) {
+        val account = userDao.currentUserId() ?: return@withContext Outcome.Failure(AppError.Unauthorized)
+        when (val result = remote.setFavourite(id.value, favourite)) {
+            is Outcome.Failure -> result
+            is Outcome.Success -> runCatching {
+                database.withTransaction {
+                    if (userDao.currentUserId() == account) conversationDao.upsertFromServer(result.value.toEntity())
+                }
+            }.fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
+        }
+    }
 
     override suspend fun refresh(): Outcome<Unit> = withContext(dispatchers.io) {
         when (val response = remote.conversations()) {

@@ -6,7 +6,8 @@
   <section class="welcome"><div class="brand"><img class="logo brand-mark" src="/admin/mango-mark.svg" width="40" height="40" alt=""> mango</div><p class="eyebrow">ПАНЕЛЬ УПРАВЛЕНИЯ</p><h1>Всё важное.<br>Под контролем.</h1><p>Пользователи, обращения и настройки вашего Mango — в одном месте.</p><div class="welcome-footer">Чаты объединяют людей.<br>Порядок начинается здесь.</div></section>
   <section class="login-card"><p class="eyebrow">ДОБРО ПОЖАЛОВАТЬ</p><h2>Вход администратора</h2><p class="muted">Используйте аккаунт Mango с правами администратора сервиса.</p>
     <form id="login-form"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Войти в панель</button></form>
-    <p class="small muted">После обновления страницы потребуется повторный вход.</p>
+    <div id="admin-providers" class="admin-providers" aria-live="polite"></div>
+    <p id="session-status" class="small muted" role="status">Проверяем сохранённый вход…</p>
   </section>
 </main>
 <div id="workspace" hidden>
@@ -17,6 +18,6 @@
   <main class="content"><header class="page-header"><div><p class="eyebrow">MANGO ADMIN</p><h1 id="page-title">Обзор сервера</h1><p id="page-description" class="muted"></p></div><button id="refresh">Обновить ↻</button></header><div id="view" aria-live="polite"></div></main>
 </div>
 <dialog id="dialog"><div class="dialog-heading"><h2 id="dialog-title"></h2><button id="close-dialog" aria-label="Закрыть">✕</button></div><div id="dialog-body"></div></dialog>
-<script src="/admin/image-ai.js"></script>
+<script src="/admin/image-ai.js"></script><script src="/admin/text-ai.js"></script>
 <script src="/admin/backups.js"></script>
 </body></html>

@@ -43,6 +43,12 @@ import javax.inject.Singleton
 @Singleton
 class AuthRemoteDataSource @Inject constructor(private val api: AuthApi) {
 
+    suspend fun options(): Outcome<com.mango.core.network.dto.AuthOptionsDto> = apiCall { api.options() }
+
+    suspend fun mobileExchange(code: String, verifier: String): Outcome<TokenPairDto> = apiCall {
+        api.mobileExchange(com.mango.core.network.dto.MobileExchangeRequestDto(code, verifier))
+    }
+
     suspend fun register(
         email: String,
         password: String,
@@ -95,6 +101,9 @@ class MessagingRemoteDataSource @Inject constructor(private val api: MessagingAp
     suspend fun react(id: String, emoji: String, add: Boolean) = apiCall { api.react(id, com.mango.core.network.dto.ReactionRequestDto(emoji, add)) }
     suspend fun searchMessages(id: String, query: String, beforeSeq: Long? = null) =
         apiCall { api.searchMessages(id, query, beforeSeq) }
+
+    suspend fun setFavourite(id: String, favourite: Boolean): Outcome<ConversationDto> =
+        apiCall { api.setFavourite(id, com.mango.core.network.dto.FavouriteRequestDto(favourite)) }
 
     suspend fun conversations(limit: Int = 50): Outcome<ConversationsResponseDto> =
         apiCall { api.conversations(limit) }

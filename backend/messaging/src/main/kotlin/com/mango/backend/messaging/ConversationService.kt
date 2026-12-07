@@ -124,6 +124,24 @@ class ConversationService(
                 ?: throw AppException.Forbidden("Чат недоступен")
         }
 
+    /** A private membership preference; only this account receives the sync event. */
+    suspend fun setFavourite(userId: UUID, conversationId: UUID, favourite: Boolean): ConversationDto {
+        val (result, events) = database.transaction { connection ->
+            repository.lockConversationForChange(connection, conversationId)
+                ?: throw AppException.Forbidden("Чат недоступен")
+            val current = view(connection, userId, conversationId)
+            if (current.isFavourite == favourite) return@transaction current to emptyList<StoredEvent>()
+            connection.prepareStatement("UPDATE conversation_members SET is_favourite=? WHERE conversation_id=? AND user_id=?").use {
+                it.setBoolean(1, favourite); it.setObject(2, conversationId); it.setObject(3, userId)
+                if (it.executeUpdate() != 1) throw AppException.Forbidden("Чат недоступен")
+            }
+            view(connection, userId, conversationId) to eventLog.append(connection,
+                conversationViews(connection, conversationId, listOf(userId), EventTypes.CONVERSATION_UPDATED))
+        }
+        publish(events)
+        return result
+    }
+
     suspend fun members(userId: UUID, conversationId: UUID): MembersResponse =
         database.readOnly { connection ->
             repository.membership(connection, conversationId, userId)

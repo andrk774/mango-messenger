@@ -8,6 +8,23 @@ import kotlin.random.Random
 
 class RetryPolicyTest {
 
+    @Test
+    fun `rate limit is not a permanent message failure`() {
+        assertTrue(RetryPolicy.Default.shouldRetry(AppError.RateLimited(60), attempt = 1_000))
+    }
+
+    @Test
+    fun `invalid or zero retry hint retains minimum backoff`() {
+        for (seconds in listOf(-1L, 0L)) {
+            assertTrue(RetryPolicy.Default.effectiveDelayMillis(AppError.RateLimited(seconds), 0) >= 1_000)
+        }
+    }
+
+    @Test
+    fun `huge retry hint does not overflow`() {
+        assertTrue(RetryPolicy.Default.effectiveDelayMillis(AppError.RateLimited(Long.MAX_VALUE), 0) > 0)
+    }
+
     private val policy = RetryPolicy(
         baseDelayMillis = 1_000,
         maxDelayMillis = 60_000,

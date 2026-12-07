@@ -54,6 +54,9 @@ data class EditMessageRequest(val body: String)
 @Serializable
 data class MarkReadRequest(val seq: Long)
 
+@Serializable
+data class FavouriteRequest(val favourite: Boolean)
+
 // ──────────────────────────── ответы ────────────────────────────
 
 @Serializable
@@ -146,6 +149,8 @@ data class ConversationDto(
     val lastMessage: MessageDto? = null,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val isFavourite: Boolean = false,
+    val e2eeRequired: Boolean = false,
 )
 
 @Serializable

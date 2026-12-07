@@ -55,6 +55,54 @@ class SettingsStoreTest {
 
     private fun file(name: String) = temporaryFolder.root.resolve("$name.preferences_pb")
 
+    @Test fun `appearance and media preferences survive restart independently`() = runTest {
+        val target=file("appearance-media")
+        withSettings(target) {store,_->
+            store.setMessageTextSize(20);store.setMessageColor(MessageColor.LILAC)
+            store.setChatBackground(ChatBackground.SAND)
+            store.setPhotoDownload(MediaDownloadMode.NEVER)
+            store.setVideoDownload(MediaDownloadMode.WIFI)
+            store.setVoiceDownload(MediaDownloadMode.ALWAYS)
+            store.setMediaInRoaming(true)
+        }
+        withSettings(target) {store,_->
+            val s=store.settings.first()
+            assertEquals(20,s.messageTextSize);assertEquals(MessageColor.LILAC,s.messageColor)
+            assertEquals(ChatBackground.SAND,s.chatBackground)
+            assertEquals(MediaDownloadMode.NEVER,s.photoDownload)
+            assertEquals(MediaDownloadMode.WIFI,s.videoDownload)
+            assertEquals(MediaDownloadMode.ALWAYS,s.voiceDownload)
+            assertTrue(s.mediaInRoaming);assertTrue(s.sendReadReceipts)
+        }
+    }
+
+    @Test fun `media policy blocks cellular metered wifi roaming and offline correctly`() {
+        val wifi=MediaNetwork(true,true,false,false)
+        val mobile=MediaNetwork(true,false,true,false)
+        assertTrue(MediaDownloadMode.WIFI.permits(wifi,false))
+        assertFalse(MediaDownloadMode.WIFI.permits(mobile,false))
+        assertFalse(MediaDownloadMode.WIFI.permits(wifi.copy(metered=true),false))
+        for(mode in MediaDownloadMode.entries) {
+            assertFalse(mode.permits(wifi.copy(connected=false),true))
+            assertFalse(mode.permits(mobile.copy(roaming=true),false))
+        }
+        assertTrue(MediaDownloadMode.ALWAYS.permits(mobile,false))
+        assertTrue(MediaDownloadMode.ALWAYS.permits(mobile.copy(roaming=true),true))
+        assertFalse(MediaDownloadMode.NEVER.permits(wifi,true))
+    }
+
+    @Test fun `legacy wifi preference migrates without overriding explicit media choice`() = runTest {
+        withSettings(file("migration")) {store,_->
+            store.setAutoDownloadMediaOnWifiOnly(false)
+            assertEquals(MediaDownloadMode.ALWAYS,store.settings.first().photoDownload)
+            store.setPhotoDownload(MediaDownloadMode.NEVER)
+            store.setAutoDownloadMediaOnWifiOnly(true)
+            assertEquals(MediaDownloadMode.NEVER,store.settings.first().photoDownload)
+            store.setMessageTextSize(99)
+            assertEquals(22,store.settings.first().messageTextSize)
+        }
+    }
+
     @Test fun `chat background survives reopening settings`() = runTest {
         val target=file("background")
         withSettings(target) {store,_->store.setChatBackground(ChatBackground.MINT)}

@@ -1,5 +1,6 @@
 package com.mango.core.sync
 
+import androidx.room.withTransaction
 import com.mango.core.common.AppError
 import com.mango.core.common.Logger
 import com.mango.core.common.Outcome
@@ -128,15 +129,17 @@ class OutboxProcessor @Inject constructor(
 
             when (val outcome = dispatch(operation)) {
                 is Outcome.Success -> {
-                    outboxDao.delete(operation.id)
-                    outboxDao.unblockResolved(time.nowMillis())
-                    // Ответ сервера применяется ПОСЛЕ удаления операции.
-                    // Порядок важен для задач: при применении поверх
-                    // серверной версии накладываются ещё не отправленные
-                    // правки, и только что отправленная правка не должна
-                    // попасть в их число — иначе отклонённое сервером
-                    // значение вернулось бы в интерфейс.
-                    outcome.value.invoke()
+                    // Delete and apply in one durable commit. A crash or storage
+                    // failure must leave the original idempotency key available
+                    // for retry, and must not unblock dependent operations.
+                    database.withTransaction {
+                        // Pending task patches are overlaid by the applier, so
+                        // remove this acknowledged patch before applying its reply.
+                        outboxDao.delete(operation.id)
+                        outcome.value.invoke()
+                        outboxDao.unblockResolved(time.nowMillis())
+                    }
+                    outcome.value.notifyCommitted()
                     processed++
                 }
 
@@ -153,9 +156,12 @@ class OutboxProcessor @Inject constructor(
                     }
                     if (retryPolicy.shouldRetry(error, operation.attemptCount)) {
                         val delay = retryPolicy.effectiveDelayMillis(error, operation.attemptCount)
+                        val retryAt = time.nowMillis().let { now ->
+                            if (now > Long.MAX_VALUE - delay) Long.MAX_VALUE else now + delay
+                        }
                         outboxDao.scheduleRetry(
                             id = operation.id,
-                            nextAttemptAt = time.nowMillis() + delay,
+                            nextAttemptAt = retryAt,
                             error = error::class.simpleName,
                             nowMillis = time.nowMillis(),
                         )
@@ -164,13 +170,15 @@ class OutboxProcessor @Inject constructor(
                         // Повтор не изменит исход: операция остаётся
                         // в очереди со статусом отказа, и решение
                         // принимает пользователь.
-                        outboxDao.markFailed(
-                            operation.id,
-                            error = describe(error),
-                            nowMillis = time.nowMillis(),
-                        )
-                        markEntityFailed(operation)
-                        failDependents(operation)
+                        database.withTransaction {
+                            outboxDao.markFailed(
+                                operation.id,
+                                error = describe(error),
+                                nowMillis = time.nowMillis(),
+                            )
+                            markEntityFailed(operation)
+                            failDependents(operation)
+                        }
                         failed++
                     }
                 }
@@ -190,8 +198,16 @@ class OutboxProcessor @Inject constructor(
      * Успех несёт действие «применить ответ сервера», которое выполняется
      * после удаления операции из очереди (см. [runOnce]).
      */
-    private suspend fun dispatch(operation: OutboxOperationEntity): Outcome<AfterCommit> =
-        when (operation.opType) {
+    private suspend fun dispatch(operation: OutboxOperationEntity): Outcome<LocalCommit> {
+        // An operation queued before enrollment must not leak its plaintext after
+        // the conversation has switched transports. Keep it visible as failed.
+        val payload = runCatching { OutboxJson.parseToJsonElement(operation.payloadJson) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+        val group = (payload?.get("conversationId") as? kotlinx.serialization.json.JsonPrimitive)?.content
+            ?: if (operation.entityType == "MESSAGE") messageDao.findById(operation.entityId)?.conversationId else null
+        if (group != null && database.conversationDao().findById(group)?.e2eeRequired == true && operation.opType != OpType.SAVE_DRAFT) {
+            return Outcome.Failure(AppError.Validation(mapOf("encryption" to "Чат защищён. Операция старого формата не отправлена.")))
+        }
+        return when (operation.opType) {
             OpType.SEND_MESSAGE -> sendMessage(operation)
             OpType.EDIT_MESSAGE -> editMessage(operation)
             OpType.DELETE_MESSAGE -> deleteMessage(operation)
@@ -214,10 +230,11 @@ class OutboxProcessor @Inject constructor(
                 ),
             )
         }
+    }
 
     // ─────────────────────────── сообщения ───────────────────────────
 
-    private suspend fun sendMessage(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun sendMessage(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<SendMessagePayload>(operation) ?: return malformed(operation)
 
         return remote.sendMessage(
@@ -230,25 +247,25 @@ class OutboxProcessor @Inject constructor(
         ).map { message ->
             // Ответ применяется тем же кодом, что и событие из сокета:
             // одно место, где серверное сообщение попадает в базу.
-            AfterCommit { applier.applyServerMessage(message) }
+            LocalCommit { applier.applyServerMessage(message) }
         }
     }
 
-    private suspend fun editMessage(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun editMessage(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<EditMessagePayload>(operation) ?: return malformed(operation)
         return remote.editMessage(payload.messageId, payload.text)
-            .map { message -> AfterCommit { applier.applyServerMessage(message) } }
+            .map { message -> LocalCommit { applier.applyServerMessage(message) } }
     }
 
-    private suspend fun deleteMessage(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun deleteMessage(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<DeleteMessagePayload>(operation) ?: return malformed(operation)
         return remote.deleteMessage(payload.messageId).map { NOTHING }
     }
 
-    private suspend fun markRead(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun markRead(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<MarkReadPayload>(operation) ?: return malformed(operation)
         return remote.markRead(payload.conversationId, payload.seq).map {
-            AfterCommit {
+            LocalCommit {
                 // A confirmed read cursor also completes older failed read receipts.
                 // Never clear unrelated conversations or receipts beyond this cursor.
                 outboxDao.all().filter { it.opType == OpType.MARK_READ && it.status == OutboxStatus.FAILED }
@@ -272,7 +289,7 @@ class OutboxProcessor @Inject constructor(
      * идентификатором безопасен; если файл уже принят (ответ на прошлую
      * попытку потерялся), сервер так и скажет, и передача пропускается.
      */
-    private suspend fun uploadAttachment(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun uploadAttachment(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<UploadAttachmentPayload>(operation) ?: return malformed(operation)
         val file = File(payload.localPath)
         if (!file.isFile) {
@@ -292,7 +309,7 @@ class OutboxProcessor @Inject constructor(
                 durationMs = payload.durationMs,
             ),
         )
-        val done = AfterCommit { attachmentDao.updateStatus(payload.attachmentId, SyncStatus.SYNCED, null) }
+        val done = LocalCommit { attachmentDao.updateStatus(payload.attachmentId, SyncStatus.SYNCED, null) }
 
         return when (ticket) {
             is Outcome.Failure -> ticket
@@ -324,7 +341,7 @@ class OutboxProcessor @Inject constructor(
 
     // ───────────────────────────── задачи ─────────────────────────────
 
-    private suspend fun createTask(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun createTask(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<CreateTaskPayload>(operation) ?: return malformed(operation)
 
         return tasksRemote.create(
@@ -337,7 +354,7 @@ class OutboxProcessor @Inject constructor(
             parentTaskId = payload.parentTaskId,
             assigneeIds = payload.assigneeIds,
             sourceMessageId = payload.sourceMessageId,
-        ).map { task -> AfterCommit { applier.applyServerTask(task) } }
+        ).map { task -> LocalCommit { applier.applyServerTask(task) } }
     }
 
     /**
@@ -348,7 +365,7 @@ class OutboxProcessor @Inject constructor(
      * истина; о проигравших полях сообщается интерфейсу — пользователь
      * должен узнать, что его правка не прошла, а не обнаружить это сам.
      */
-    private suspend fun patchTask(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun patchTask(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<PatchTaskPayload>(operation) ?: return malformed(operation)
 
         return tasksRemote.patch(
@@ -357,32 +374,33 @@ class OutboxProcessor @Inject constructor(
             changedFields = payload.changedFields,
             fieldTimestamps = payload.fieldTimestamps,
         ).map { response ->
-            AfterCommit {
-                applier.applyServerTask(response.task)
+            LocalCommit(notifyCommitted = {
                 if (response.conflicts.isNotEmpty()) {
                     conflicts.report(TaskConflict(response.task.id, response.task.title, response.conflicts))
                 }
+            }) {
+                applier.applyServerTask(response.task)
             }
         }
     }
 
-    private suspend fun deleteTask(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun deleteTask(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<DeleteTaskPayload>(operation) ?: return malformed(operation)
         return tasksRemote.delete(payload.taskId).map { NOTHING }
     }
 
-    private suspend fun setAssignees(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun setAssignees(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<SetTaskAssigneesPayload>(operation) ?: return malformed(operation)
         return tasksRemote.assignees(payload.taskId, payload.add, payload.remove)
-            .map { task -> AfterCommit { applier.applyServerTask(task) } }
+            .map { task -> LocalCommit { applier.applyServerTask(task) } }
     }
 
-    private suspend fun addComment(operation: OutboxOperationEntity): Outcome<AfterCommit> {
+    private suspend fun addComment(operation: OutboxOperationEntity): Outcome<LocalCommit> {
         val payload = decode<AddTaskCommentPayload>(operation) ?: return malformed(operation)
         // Идентификатор локальной копии служит ключом дедупликации:
         // повтор после обрыва не создаст второй комментарий.
         return tasksRemote.addComment(payload.taskId, clientOpId = payload.commentId, body = payload.body)
-            .map { comment -> AfterCommit { applier.applyServerComment(comment) } }
+            .map { comment -> LocalCommit { applier.applyServerComment(comment) } }
     }
 
     /**
@@ -462,17 +480,19 @@ class OutboxProcessor @Inject constructor(
             OpType.UPLOAD_ATTACHMENT,
         )
 
-        private val NOTHING = AfterCommit { }
+        private val NOTHING = LocalCommit { }
     }
 }
 
 /**
- * Действие, выполняемое после удаления операции из очереди.
- *
- * Обычно это запись ответа сервера в локальную базу.
+ * Database changes committed atomically with removing the outbox operation.
+ * UI notifications are emitted only after the transaction succeeds.
  */
-fun interface AfterCommit {
-    suspend operator fun invoke()
+private class LocalCommit(
+    val notifyCommitted: () -> Unit = {},
+    private val apply: suspend () -> Unit,
+) {
+    suspend operator fun invoke() = apply()
 }
 
 /** Правка задачи, проигравшая конкурирующему изменению. */

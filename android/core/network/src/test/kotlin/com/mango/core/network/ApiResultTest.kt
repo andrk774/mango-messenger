@@ -29,6 +29,13 @@ import kotlin.test.assertTrue
 class ApiResultTest {
 
     @Test
+    fun `cancellation remains cancellation instead of a permanent API error`() = runTest {
+        val cancelled = kotlinx.coroutines.CancellationException("worker stopped")
+        val failure = runCatching { apiCall<Unit> { throw cancelled } }.exceptionOrNull()
+        kotlin.test.assertSame(cancelled, failure)
+    }
+
+    @Test
     fun `успешный ответ возвращает тело`() {
         val outcome = Response.success("данные").toOutcome()
         assertEquals("данные", (outcome as Outcome.Success).value)

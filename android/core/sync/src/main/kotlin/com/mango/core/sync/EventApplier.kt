@@ -76,12 +76,14 @@ class EventApplier @Inject constructor(
         database.withTransaction {
             events.forEach { event -> applyOne(event) }
 
-            val lastId = events.maxOf { it.id }
+            val previous = outboxDao.syncState(scope)
+            val lastId = maxOf(previous?.lastEventId ?: 0, events.maxOf { it.id })
             outboxDao.upsertSyncState(
                 SyncStateEntity(
                     scope = scope,
                     lastEventId = lastId,
                     lastSyncedAt = System.currentTimeMillis(),
+                    needsReset = previous?.needsReset ?: false,
                 ),
             )
             outboxDao.advanceCursor(scope, lastId, System.currentTimeMillis())
@@ -91,10 +93,12 @@ class EventApplier @Inject constructor(
     /**
      * Применяет одно событие, пришедшее через WebSocket.
      *
-     * Курсор продвигается так же, как при догонке: сокет не является
-     * отдельным источником истины, он лишь доставляет то же самое раньше.
+     * Сокет может пропустить событие при сбое или смене экземпляра.
+     * Только полная HTTP-пачка подтверждает продвижение общего курсора.
      */
-    suspend fun applyRealtime(event: SyncEventDto) = applyBatch(listOf(event))
+    suspend fun applyRealtime(event: SyncEventDto) = database.withTransaction {
+        if (event.id > (outboxDao.syncState(GLOBAL_SCOPE)?.lastEventId ?: 0)) applyOne(event)
+    }
 
     /**
      * Применение сообщения, полученного прямым ответом сервера.
@@ -176,15 +180,15 @@ class EventApplier @Inject constructor(
                 else -> logger.d(TAG, "событие ${event.type} пока не применяется")
             }
         }.onFailure { error ->
-            // Одно нераспознанное событие не должно останавливать поток:
-            // иначе клиент навсегда застрянет на этом месте курсора
-            // и перестанет получать всё последующее.
+            // Unknown future event types are ignored by the explicit else above.
+            // Failure to apply a known event must roll back the transaction and
+            // preserve the cursor so it can be retried, never acknowledge data loss.
             logger.w(
                 TAG,
                 "не удалось применить событие ${event.id} (${event.type}): " +
                     Redact.text(error.message),
             )
-        }
+        }.getOrThrow()
     }
 
     /**
@@ -196,6 +200,12 @@ class EventApplier @Inject constructor(
      * дважды: один раз как локальное, второй — как серверное.
      */
     private suspend fun applyMessage(dto: MessageDto) {
+        val existing = messageDao.findById(dto.id)
+        // HTTP catch-up can replay an earlier create after a live edit/delete.
+        if (existing?.deletedAt != null && dto.deletedAt == null) return
+        val previousEdit = existing?.editedAt
+        if (previousEdit != null && dto.deletedAt == null &&
+            previousEdit > (dto.editedAt?.toEpochMilli() ?: 0)) return
         ensureConversationExists(dto.conversationId)
 
         rememberUser(dto.senderId, dto.senderName, null)

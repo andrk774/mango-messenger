@@ -16,6 +16,9 @@ interface AttachmentDao {
     @Query("SELECT * FROM attachments WHERE id = :id")
     suspend fun findById(id: String): AttachmentEntity?
 
+    @Query("DELETE FROM attachments WHERE message_id = :messageId")
+    suspend fun deleteForMessage(messageId: String)
+
     /**
      * Вложения сообщений чата.
      *

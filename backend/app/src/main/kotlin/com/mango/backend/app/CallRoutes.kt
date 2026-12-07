@@ -36,7 +36,21 @@ data class CallConfig(val url:String,val key:String,val secret:String,val intern
         if(u.scheme !in setOf("http","https")||u.host==null||u.userInfo!=null||u.query!=null||u.fragment!=null||u.path !in listOf("","/"))throw AppException.Unavailable("Неверный внутренний адрес звонков")
         return "${u.scheme}://${u.rawAuthority}"
     }
-    companion object {fun load()=CallConfig(System.getenv("LIVEKIT_URL").orEmpty(),System.getenv("LIVEKIT_API_KEY").orEmpty(),System.getenv("LIVEKIT_API_SECRET").orEmpty(),System.getenv("LIVEKIT_INTERNAL_URL").orEmpty())}
+    companion object {
+        fun load(env:(String)->String?=System::getenv):CallConfig {
+            val urls=env("MANGO_TURN_URLS").orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
+            validateTurnUrls(urls)
+            val secret=env("MANGO_TURN_SECRET").orEmpty()
+            require(urls.isEmpty() || secret.length>=32) { "MANGO_TURN_SECRET must contain at least 32 characters" }
+            val relay=env("MANGO_TURN_RELAY_ONLY")?.let {
+                require(it in setOf("true","false")) { "MANGO_TURN_RELAY_ONLY must be true or false" }
+                it=="true"
+            } ?: false
+            require(!relay || urls.isNotEmpty()) { "Relay-only calls require MANGO_TURN_URLS" }
+            return CallConfig(env("LIVEKIT_URL").orEmpty(),env("LIVEKIT_API_KEY").orEmpty(),
+                env("LIVEKIT_API_SECRET").orEmpty(),env("LIVEKIT_INTERNAL_URL").orEmpty(),urls,secret,relay)
+        }
+    }
 }
 
 internal fun callToken(config:CallConfig,room:String,identity:String,name:String,now:Instant=Instant.now(),admin:Boolean=false):String {

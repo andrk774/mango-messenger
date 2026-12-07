@@ -34,6 +34,7 @@ class MainViewModel @Inject constructor(
     private val workManager: WorkManager,
     private val pushRegistrar: com.mango.messenger.push.PushRegistrar,
     private val syncStatusRepository: com.mango.core.data.repository.SyncStatusRepository,
+    private val outboxProcessor: com.mango.core.sync.OutboxProcessor,
 ) : ViewModel() {
 
     private val sessionRestored = MutableStateFlow(false)
@@ -64,7 +65,20 @@ class MainViewModel @Inject constructor(
             ) { authenticated, pending -> authenticated to pending }
                 .distinctUntilChanged()
                 .collect { (authenticated, pending) ->
-                    if (authenticated && pending > 0) SyncWorker.enqueueAfterCurrent(workManager)
+                    if (authenticated && pending > 0) {
+                        // Persist background delivery first. Foreground sends must not
+                        // wait behind an older worker's exponential retry delay.
+                        SyncWorker.enqueueAfterCurrent(workManager)
+                        try {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                outboxProcessor.runUntilIdle()
+                            }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // The persisted worker retains recovery responsibility.
+                        }
+                    }
                 }
         }
         viewModelScope.launch {

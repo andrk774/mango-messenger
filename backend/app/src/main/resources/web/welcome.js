@@ -8,9 +8,24 @@ const welcomeGuides=[
 async function welcomeList(){
  const version=epoch,tasks=await api('/users/me/welcome');if(version!==epoch||!me)return;
  const body=modal('Первые шаги в Mango');
- if(!tasks.length){body.append(node('p','Приветственные задания создаются для новых аккаунтов после подтверждения email.'));return;}
+ if(!tasks.length){
+  body.append(node('p','Освойтесь в Mango: настройте профиль, пригласите близких или начните первый разговор.','welcome-intro'));
+  const grid=node('div',undefined,'welcome-guide-grid');
+  welcomeGuides.forEach(g=>{const card=node('section',undefined,'welcome-guide-card');card.append(node('h3',g[1]),node('p',g[2]),btn(g[3],()=>welcomeStart(g[0]),'welcome-guide-action'));grid.append(card);});
+  body.append(grid);return;
+ }
  body.append(node('p',`Завершено или пропущено: ${tasks.filter(t=>t.status!=='PENDING').length}/4`));
  welcomeGuides.forEach(g=>{const task=tasks.find(t=>t.kind===g[0]);if(task)body.append(btn(g[1]+' · '+({PENDING:'Новое',DONE:'Выполнено',SKIPPED:'Пропущено'}[task.status]),()=>welcomeDetails(g,task),'task-card'));});
+}
+async function welcomeStart(kind){
+ if(kind==='AVATAR'){await welcomeProfile();return;}
+ if(kind==='INVITE'){
+  const text='Присоединяйтесь к Mango Messenger: '+location.origin+'/web/';
+  if(navigator.share){try{await navigator.share({text});}catch(e){if(e.name!=='AbortError')throw e;}}
+  else {const body=modal('Пригласить в Mango'),input=node('textarea');input.value=text;input.readOnly=true;input.setAttribute('aria-label','Ссылка-приглашение');body.append(node('p','Скопируйте ссылку и отправьте её друзьям.'),input);input.focus();input.select();}
+  return;
+ }
+ $('modal').close();showScreen(kind==='CHAT'?'chats':'tasks');$(kind==='CHAT'?'new-chat':'new-task').click();
 }
 function welcomeDetails(g,task){
  const body=modal(g[1]),preview=node('section',undefined,'auth-card');preview.setAttribute('aria-label','Иллюстрация интерфейса Mango');

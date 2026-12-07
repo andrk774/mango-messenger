@@ -241,6 +241,7 @@ interface ConversationDao {
                 conversation
             } else {
                 conversation.copy(
+                    e2eeRequired = existing.e2eeRequired || conversation.e2eeRequired,
                     draft = existing.draft,
                     isArchived = existing.isArchived,
                     pinnedMessageCount = existing.pinnedMessageCount,

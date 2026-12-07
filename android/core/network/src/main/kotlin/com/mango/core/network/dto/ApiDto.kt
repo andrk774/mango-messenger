@@ -13,6 +13,9 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonElement
 import java.time.Instant
 
+@Serializable
+data class AuthOptionsDto(val mango: Boolean = false)
+
 /**
  * Разбор меток времени из ISO-8601.
  *
@@ -66,6 +69,9 @@ data class VerifyEmailRequestDto(
 
 @Serializable
 data class RefreshRequestDto(val refreshToken: String)
+
+@Serializable
+data class MobileExchangeRequestDto(val code: String, val verifier: String)
 
 @Serializable
 data class ForgotPasswordRequestDto(val email: String)
@@ -128,6 +134,9 @@ data class RegisterPushTokenRequestDto(val provider: String, val token: String)
 
 @Serializable
 data class UpdateConversationRequestDto(val title: String)
+
+@Serializable
+data class FavouriteRequestDto(val favourite: Boolean)
 
 @Serializable
 data class AddMembersRequestDto(val userIds: List<String>)
@@ -209,6 +218,8 @@ data class ConversationDto(
     val lastMessage: MessageDto? = null,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val isFavourite: Boolean = false,
+    val e2eeRequired: Boolean = false,
 )
 
 @Serializable

@@ -15,6 +15,7 @@ import com.mango.core.common.Outcome
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 /**
  * Фоновая отправка очереди и догонка событий.
@@ -31,6 +32,7 @@ class SyncWorker @AssistedInject constructor(
     private val syncEngine: SyncEngine,
     private val logger: Logger,
     private val accountGuard: com.mango.core.data.session.AccountGuard,
+    private val encrypted: com.mango.core.data.e2ee.EncryptedChatRepository,
 ) : CoroutineWorker(context, parameters) {
 
     override suspend fun doWork(): Result {
@@ -44,6 +46,14 @@ class SyncWorker @AssistedInject constructor(
             // Сначала отправка: изменения пользователя важнее догрузки
             // чужих. Кроме того, отправленное сразу вернётся событием,
             // и догонка его уже учтёт.
+            val encryptedPending = try {
+                encrypted.syncKnownGroups(); false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                logger.w(TAG, "защищённая очередь сохранена; синхронизация будет повторена")
+                true
+            }
             val outbox = outboxProcessor.runUntilIdle()
 
             val catchUp = syncEngine.catchUp()
@@ -59,8 +69,10 @@ class SyncWorker @AssistedInject constructor(
                 "фоновая синхронизация: отправлено ${outbox.processed}, " +
                     "получено ${(catchUp as Outcome.Success).value.appliedEvents}",
             )
-            if (outboxProcessor.hasPendingWork()) Result.retry() else Result.success()
+            if (encryptedPending || outboxProcessor.hasPendingWork()) Result.retry() else Result.success()
         }.getOrElse { error ->
+            // WorkManager cancellation must stop this work, not schedule a retry.
+            if (error is CancellationException) throw error
             logger.e(TAG, "фоновая синхронизация прервана", error)
             Result.retry()
         }

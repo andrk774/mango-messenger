@@ -117,6 +117,17 @@ class OutboxProcessorTest {
     }
 
     @Test
+    fun `legacy queued text cannot reach HTTP after chat protection is pinned`() = runTest {
+        enqueueLocalMessage(clientMsgId = "before-enrollment", text = "Private queued text")
+        database.conversationDao().upsertFromServer(conversation().copy(e2eeRequired = true))
+        val result = processor.runOnce()
+        assertEquals(1, result.failed)
+        assertEquals(0, server.requestCount)
+        assertEquals("Private queued text", database.messageDao().findById("before-enrollment")?.body)
+        assertEquals(OutboxStatus.FAILED, database.outboxDao().findByClientOpId("before-enrollment")?.status)
+    }
+
+    @Test
     fun `сообщение уходит на сервер и получает номер`() = runTest {
         enqueueLocalMessage(clientMsgId = "op-1", text = "Привет")
 
@@ -454,6 +465,64 @@ class OutboxProcessorTest {
     }
 
     // ──────────────────────── вспомогательное ────────────────────────
+
+    @Test
+    fun `failed local commit retains accepted operation and its blocked dependents`() = runTest {
+        enqueueLocalMessage("op-1", "Accepted before disconnect")
+        val original = database.outboxDao().findByClientOpId("op-1")!!
+        database.outboxDao().enqueue(original.copy(
+            id = "dependent", clientOpId = "dependent", opType = OpType.SAVE_DRAFT,
+            status = OutboxStatus.BLOCKED, dependsOnOpId = "op-1",
+        ))
+        database.openHelper.writableDatabase.execSQL("""
+            CREATE TRIGGER fail_message_commit BEFORE INSERT ON messages
+            WHEN NEW.id = 'srv-1' BEGIN SELECT RAISE(ABORT, 'simulated disk failure'); END
+        """.trimIndent())
+        val response = serverMessage("srv-1", 7, "op-1", "Accepted before disconnect")
+        server.enqueue(MockResponse.Builder().code(201).body(response).build())
+
+        assertTrue(runCatching { processor.runOnce() }.isFailure)
+        assertNotNull("The accepted operation must survive a local storage failure",
+            database.outboxDao().findByClientOpId("op-1"))
+        assertEquals(OutboxStatus.BLOCKED, database.outboxDao().findByClientOpId("dependent")!!.status)
+        assertNotNull(database.messageDao().findById("op-1"))
+        assertNull(database.messageDao().findById("srv-1"))
+
+        database.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_message_commit")
+        server.enqueue(MockResponse.Builder().code(200).body(response).build())
+        assertEquals(1, processor.runOnce().processed)
+        assertNull(database.outboxDao().findByClientOpId("op-1"))
+        assertEquals(OutboxStatus.PENDING, database.outboxDao().findByClientOpId("dependent")!!.status)
+        assertNull(database.messageDao().findById("op-1"))
+        assertEquals(7L, database.messageDao().findById("srv-1")!!.seq)
+        assertEquals("Retry must reuse the same payload and idempotency key",
+            server.takeRequest().body!!.utf8(), server.takeRequest().body!!.utf8())
+    }
+
+    @Test
+    fun `repeated rate limiting preserves the message and honors retry after`() = runTest {
+        enqueueLocalMessage("limited", "Keep queued")
+        val original = database.outboxDao().findByClientOpId("limited")!!
+        database.outboxDao().upsert(original.copy(attemptCount = 12))
+        server.enqueue(MockResponse.Builder().code(429).setHeader("Retry-After", "42").build())
+
+        assertEquals(1, processor.runOnce().retriesScheduled)
+        val waiting = database.outboxDao().findByClientOpId("limited")!!
+        assertEquals(OutboxStatus.PENDING, waiting.status)
+        assertEquals(time.nowMillis() + 42_000, waiting.nextAttemptAt)
+        assertEquals(MessageDeliveryStatus.PENDING, database.messageDao().findById("limited")!!.deliveryStatus)
+        assertEquals(0, processor.runOnce().processed)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `extreme retry after never wraps retry time into the past`() = runTest {
+        enqueueLocalMessage("limited", "Keep queued")
+        server.enqueue(MockResponse.Builder().code(429)
+            .setHeader("Retry-After", Long.MAX_VALUE.toString()).build())
+        assertEquals(1, processor.runOnce().retriesScheduled)
+        assertEquals(Long.MAX_VALUE, database.outboxDao().findByClientOpId("limited")!!.nextAttemptAt)
+    }
 
     private suspend fun enqueueLocalMessage(
         clientMsgId: String,

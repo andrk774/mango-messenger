@@ -27,8 +27,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){if(it){mesh.paired();mesh.listenBluetooth()}}
     LifecycleEventEffect(Lifecycle.Event.ON_STOP){mesh.stop()}
     DisposableEffect(mesh){onDispose{mesh.stop()}}
+    androidx.activity.compose.BackHandler { mesh.stop(); onBack() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        TextButton(onClick={mesh.stop();onBack()}){Text("Назад")}
         Text("Без интернета",style=MaterialTheme.typography.headlineMedium)
         Text("Временная общая комната · Bluetooth + Wi-Fi",style=MaterialTheme.typography.titleMedium)
         Text("Один код на всех участников. Сообщения шифруются кодом комнаты; все, кто его знает, могут читать и отправлять сообщения под любым именем. Это не проверенные аккаунты Mango.")

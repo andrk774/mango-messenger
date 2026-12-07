@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Videocam
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import com.mango.core.designsystem.component.ConversationTopAppBar
 import com.mango.core.designsystem.component.EmptyState
@@ -82,6 +84,7 @@ import com.mango.core.model.Message
 import com.mango.core.model.MessageType
 import com.mango.core.model.SyncStatus
 import com.mango.core.model.UserId
+import com.mango.core.datastore.permits
 import com.mango.messenger.ui.chats.initials
 import com.mango.messenger.ui.format.FileSizeFormatter
 import com.mango.messenger.ui.format.SystemEventFormatter
@@ -99,21 +102,51 @@ import java.io.File
 fun ConversationScreen(
     onNavigateBack: () -> Unit,
     onOpenInfo: (String) -> Unit,
+    onOpenTask: (String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ConversationViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val appearance by viewModel.appearance.collectAsStateWithLifecycle()
+    val mediaNetwork = rememberMediaNetwork()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val context = LocalContext.current
+    var showEncryption by remember { mutableStateOf(false) }
+    if (showEncryption) EncryptionDialog(viewModel, onClose = { showEncryption = false })
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, viewModel) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) { viewModel.refreshEncryptedChat(); kotlinx.coroutines.delay(5000) }
+        }
+    }
     var showSearch by remember { mutableStateOf(false) }
     var showEmoji by remember { mutableStateOf(false) }
+    var textAiReady by remember { mutableStateOf(false) }
+    var textAiSelection by remember { mutableStateOf<Pair<String,String>?>(null) }
+    var showTools by remember { mutableStateOf(false) }
+    var aiDraft by remember { mutableStateOf("") }
+    var taskDraft by remember { mutableStateOf<String?>(null) }
+    var taskSource by remember { mutableStateOf<Message?>(null) }
+    LaunchedEffect(viewModel, showTools){textAiReady=viewModel.textAiAvailable()}
+    val replyTarget = state.messages.firstOrNull { it.senderId != state.currentUserId && !it.isDeleted && !it.text.isNullOrBlank() && it.syncStatus == SyncStatus.SYNCED }
+    if(showTools) ChatToolsSheet(textAiReady, state.composerText.isNotBlank() && state.composerText.length <= MAX_IMPROVE_TEXT, replyTarget != null,
+        onImprove={aiDraft=state.composerText;showTools=false;textAiSelection="" to "improve"},
+        onReply={showTools=false;replyTarget?.let {textAiSelection=it.id.value to "reply"}},
+        onAssistant={showTools=false;textAiSelection="" to "chat"},
+        onTask={showTools=false;taskSource=null;taskDraft=state.composerText},onDismiss={showTools=false})
+    textAiSelection?.let{ (id,action)->TextAiDialog(viewModel::textAi,action,id.takeIf {it.isNotEmpty()},initialText=aiDraft,
+        onApply={ result ->
+            viewModel.onComposerChange(if(action=="improve") result else state.composerText+if(state.composerText.isEmpty())result else "\n"+result)
+            textAiSelection=null
+        },onClose={textAiSelection=null}) }
+    taskDraft?.let { initial -> ChatTaskDialog(initial,state.title,
+        create={title,description,shared->viewModel.createChatTask(title,description,shared,taskSource)},
+        onCreated={id->taskDraft=null;taskSource=null;onOpenTask(id)},onDismiss={taskDraft=null;taskSource=null}) }
     var showStickers by remember { mutableStateOf(false) }
     var showStudio by remember { mutableStateOf(false) }
-    var imageAiEnabled by remember { mutableStateOf(false) }
-    LaunchedEffect(showStickers) { if(showStickers) imageAiEnabled=viewModel.imageAiAvailable() }
-    if(showStudio) ImageStudio(viewModel::generateImage,viewModel::sendUncaptionedAttachment,onClose={showStudio=false;showStickers=true})
+    if(showStudio) ImageStudio(viewModel::generateImage,viewModel::sendUncaptionedAttachment,
+        available=viewModel::imageAiAvailable,onClose={showStudio=false;showStickers=true})
     if (showEmoji) EmojiPicker("Эмоджи", composerEmojis, onPick = {
         viewModel.onComposerChange(state.composerText + it)
     }, onDismiss = { showEmoji = false })
@@ -130,7 +163,7 @@ fun ConversationScreen(
     if (showStickers) StickerPicker(onSend = viewModel::sendUncaptionedAttachment, onOwnPicture = {
         showStickers = false
         pickSticker.launch(arrayOf("image/png", "image/jpeg", "image/webp", "image/gif"))
-    }, onDismiss = { showStickers = false }, onCreate = if(imageAiEnabled) ({showStickers=false;showStudio=true}) else null)
+    }, onDismiss = { showStickers = false }, onCreate = {showStickers=false;showStudio=true})
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -174,24 +207,32 @@ fun ConversationScreen(
         containerColor = com.mango.messenger.ui.settings.chatBackgroundColor(appearance.chatBackground),
         topBar = {
             ConversationTopAppBar(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(28.dp)),
+                containerColor = com.mango.messenger.ui.settings.chatBackgroundColor(appearance.chatBackground),
                 title = state.title,
                 initials = state.title.initials(),
                 avatarUrl = state.conversation?.avatarUrl,
                 statusLine = when {
+                    state.conversation?.e2eeRequired == true -> "Новые сообщения защищены · E2EE"
                     state.hasUnsent -> "${state.pendingOperations} в очереди отправки"
-                    state.isGroup -> "${state.conversation?.memberCount ?: 0} участников"
+                    state.isGroup -> TimeFormatters.plural((state.conversation?.memberCount ?: 0).toLong(), "участник", "участника", "участников")
                     else -> null
                 },
                 onNavigateBack = onNavigateBack,
                 onTitleClick = if (state.isGroup) ({ onOpenInfo(state.conversationId) }) else null,
                 actions = {
-                    IconButton(onClick={context.startActivity(Intent(context,CallActivity::class.java).putExtra("conversationId",state.conversationId).putExtra("video",false))}) {Icon(Icons.Outlined.Call,contentDescription="Аудиозвонок")}
+                    var calls by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick={calls=true}) {Icon(Icons.Outlined.Call,contentDescription="Звонок")}
+                        androidx.compose.material3.DropdownMenu(expanded=calls,onDismissRequest={calls=false},shape=RoundedCornerShape(20.dp)) {
+                            androidx.compose.material3.DropdownMenuItem(text={Text("Аудиозвонок")},leadingIcon={Icon(Icons.Outlined.Call,null)},onClick={calls=false;context.startActivity(Intent(context,CallActivity::class.java).putExtra("conversationId",state.conversationId).putExtra("video",false))})
+                            androidx.compose.material3.DropdownMenuItem(text={Text("Видеозвонок")},leadingIcon={Icon(Icons.Outlined.Videocam,null)},onClick={calls=false;context.startActivity(Intent(context,CallActivity::class.java).putExtra("conversationId",state.conversationId).putExtra("video",true))})
+                        }
+                    }
                     var menu by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick={menu=true}) {Icon(Icons.Outlined.MoreVert,"Меню чата")}
                         androidx.compose.material3.DropdownMenu(expanded=menu,onDismissRequest={menu=false},shape=RoundedCornerShape(24.dp)) {
-                            androidx.compose.material3.DropdownMenuItem(text={Text("Видеозвонок")},leadingIcon={Icon(Icons.Outlined.Videocam,null)},onClick={menu=false;context.startActivity(Intent(context,CallActivity::class.java).putExtra("conversationId",state.conversationId).putExtra("video",true))})
+                            androidx.compose.material3.DropdownMenuItem(text={Text("Защита переписки")},onClick={menu=false;showEncryption=true})
                             androidx.compose.material3.DropdownMenuItem(text={Text("Поиск")},leadingIcon={Icon(Icons.Outlined.Search,null)},onClick={menu=false;showSearch=true})
                             androidx.compose.material3.DropdownMenuItem(text={Text("Стикеры")},leadingIcon={Icon(Icons.Outlined.EmojiEmotions,null)},onClick={menu=false;showStickers=true})
                             if(state.isGroup) androidx.compose.material3.DropdownMenuItem(text={Text("Участники")},leadingIcon={Icon(Icons.Outlined.Info,null)},onClick={menu=false;onOpenInfo(state.conversationId)})
@@ -202,12 +243,9 @@ fun ConversationScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding(),
-        ) {
+        Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
+        ConversationBackdrop(com.mango.messenger.ui.settings.chatBackgroundColor(appearance.chatBackground),Modifier.matchParentSize())
+        Column(Modifier.fillMaxSize()) {
             if (state.isEmpty) {
                 EmptyState(
                     icon = Icons.AutoMirrored.Outlined.Chat,
@@ -225,8 +263,13 @@ fun ConversationScreen(
                     onReaction = viewModel::react,
                     onOpenAttachment = viewModel::openAttachment,
                     loadImage = viewModel::imageFile,
+                    autoPhotos = appearance.photoDownload.permits(mediaNetwork,appearance.mediaInRoaming),
+                    autoVideos = appearance.videoDownload.permits(mediaNetwork,appearance.mediaInRoaming),
+                    autoVoice = appearance.voiceDownload.permits(mediaNetwork,appearance.mediaInRoaming),
                     onReport = viewModel::reportUser,
                     onTranscribe = viewModel::transcribe,
+                    onCreateTask = {message->taskSource=message;taskDraft=message.text.orEmpty()},
+                    onTextAI = if(textAiReady) ({id,action->textAiSelection=id to action}) else null,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -237,9 +280,12 @@ fun ConversationScreen(
                 onTextChange = viewModel::onComposerChange,
                 onSend = viewModel::send,
                 onAttach = { pickFile.launch(ATTACHABLE_TYPES) },
+                onStickers = { showStickers = true },
                 onEmoji = { showEmoji = true },
                 onVoiceSend = viewModel::sendUncaptionedAttachment,
+                onTools = { showTools = true },
             )
+        }
         }
     }
 }
@@ -284,8 +330,13 @@ private fun MessageList(
     onReaction: (Message, String) -> Unit,
     onOpenAttachment: (Attachment) -> Unit,
     loadImage: suspend (Attachment) -> File?,
+    autoPhotos: Boolean,
+    autoVideos: Boolean,
+    autoVoice: Boolean,
     onReport: suspend (String,String) -> String,
     onTranscribe: suspend (String) -> String,
+    onCreateTask: (Message) -> Unit,
+    onTextAI: ((String,String)->Unit)?=null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -327,26 +378,36 @@ private fun MessageList(
             ) {
                 if (startsDay) {
                     Surface(modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp),
-                        shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)) {
+                        shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)) {
                         Text(TimeFormatters.dateSeparator(message.createdAt), modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                     }
+                }
+                if(message.historyOrigin!=null) {
+                    Text(if(message.historyOrigin=="legacy") "Перенесено из старой истории" else "Восстановлено из архива",
+                        style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier=Modifier.padding(horizontal=8.dp, vertical=3.dp))
                 }
                 MessageBubble(
                     modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { actions = true }),
                     isGroupedWithPrevious = grouped,
+                    backgroundColor = if(isOutgoing) chatMessageColors().outgoing else chatMessageColors().incoming,
+                    foregroundColor = chatMessageColors().ink,
+                    textSize = LocalChatAppearance.current.messageTextSize,
                     mediaContent = if (message.attachments.isEmpty()) null else { {
                         message.attachments.filterNot { it.mimeType.startsWith("audio/") }.forEach { attachment ->
                             if (attachment.isImage) {
-                                ImageAttachment(attachment, loadImage, onClick = { onOpenAttachment(attachment) })
+                                ImageAttachment(attachment, loadImage, autoPhotos, onClick = { onOpenAttachment(attachment) })
                             } else {
+                                PrefetchAttachment(attachment,autoVideos && attachment.isVideo,loadImage)
                                 FileAttachment(attachment, onClick = { onOpenAttachment(attachment) })
                             }
                             Spacer(Modifier.size(3.dp))
                         }
                         message.attachments.filter {it.mimeType.startsWith("audio/")}.forEach { attachment ->
+                            PrefetchAttachment(attachment,autoVoice,loadImage)
                             VoicePlayback(attachment.id.value,load={loadImage(attachment)},durationMs=attachment.durationMs,
-                                transcribe=if(message.syncStatus==SyncStatus.SYNCED) ({onTranscribe(attachment.id.value)}) else null)
+                                transcribe=if(message.syncStatus==SyncStatus.SYNCED && message.historyOrigin==null && !message.id.value.startsWith("e2ee-")) ({onTranscribe(attachment.id.value)}) else null)
                             UploadState(attachment)
                         }
                     } },
@@ -379,7 +440,13 @@ private fun MessageList(
                         onReaction(message, it); showReactions = false
                     }, onDismiss = { showReactions = false })
                     androidx.compose.material3.DropdownMenu(expanded = actions, onDismissRequest = { actions = false }, shape = RoundedCornerShape(20.dp)) {
-                        androidx.compose.material3.DropdownMenuItem(text = { Text("\u0420\u0435\u0430\u043a\u0446\u0438\u044f") }, onClick = { actions = false; showReactions = true })
+                        if(message.historyOrigin==null && !message.id.value.startsWith("e2ee-")) androidx.compose.material3.DropdownMenuItem(text={Text("Создать задачу")},onClick={actions=false;onCreateTask(message)})
+                        if(message.historyOrigin==null && !message.id.value.startsWith("e2ee-") && onTextAI!=null && message.syncStatus==SyncStatus.SYNCED && !message.text.isNullOrBlank()) {
+                            androidx.compose.material3.DropdownMenuItem(text={Text("Перевести с ИИ")},onClick={actions=false;onTextAI(message.id.value,"translate")})
+                            androidx.compose.material3.DropdownMenuItem(text={Text("Предложить ответ с ИИ")},onClick={actions=false;onTextAI(message.id.value,"reply")})
+                        }
+
+                        if(message.historyOrigin==null && !message.id.value.startsWith("e2ee-")) androidx.compose.material3.DropdownMenuItem(text = { Text("\u0420\u0435\u0430\u043a\u0446\u0438\u044f") }, onClick = { actions = false; showReactions = true })
                         if (!message.text.isNullOrBlank()) {
                             androidx.compose.material3.DropdownMenuItem(text = { Text("\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c") }, onClick = {
                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -417,17 +484,22 @@ private fun SystemLine(text: String) {
  * скачивается по временной ссылке один раз и дальше берётся с диска.
  */
 @Composable
-private fun ImageAttachment(
+internal fun ImageAttachment(
     attachment: Attachment,
     loadImage: suspend (Attachment) -> File?,
+    autoDownload: Boolean,
     onClick: () -> Unit,
 ) {
     var file by remember(attachment.id) { mutableStateOf(attachment.localUri?.let(::File)?.takeIf { it.isFile }) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
-    LaunchedEffect(attachment.id) {
-        if (file == null) {
-            file = loadImage(attachment)
-            failed = file == null
+    var manual by remember(attachment.id) { mutableStateOf(false) }
+    var loading by remember(attachment.id) { mutableStateOf(false) }
+    var retry by remember(attachment.id) { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(attachment.id,autoDownload,manual,retry) {
+        if (file == null && (autoDownload || manual)) {
+            loading=true;failed=false
+            try { file = loadImage(attachment); failed = file == null }
+            finally {loading=false}
         }
     }
 
@@ -444,7 +516,7 @@ private fun ImageAttachment(
             .width(280.dp)
             .aspectRatio(ratio)
             .clip(MaterialTheme.shapes.large)
-            .clickable(enabled = file != null, onClick = onClick),
+            .clickable(enabled = !loading) {if(file!=null)onClick() else {manual=true;retry++}},
     ) {
         Box(contentAlignment = Alignment.Center) {
             when {
@@ -454,11 +526,22 @@ private fun ImageAttachment(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-                failed -> Icon(Icons.Outlined.Image, contentDescription = "Картинка недоступна")
-                else -> CircularProgressIndicator(Modifier.size(32.dp))
+                loading -> CircularProgressIndicator(Modifier.size(32.dp))
+                else -> Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(16.dp)) {
+                    Icon(Icons.Outlined.Image,contentDescription=null)
+                    Text(if(failed) "Не удалось загрузить. Нажмите ещё раз" else "Нажмите, чтобы загрузить фото",
+                        textAlign=TextAlign.Center,style=MaterialTheme.typography.bodySmall)
+                }
             }
             UploadState(attachment, Modifier.align(Alignment.BottomCenter))
         }
+    }
+}
+
+@Composable
+private fun PrefetchAttachment(attachment:Attachment,enabled:Boolean,load:suspend(Attachment)->File?) {
+    LaunchedEffect(attachment.id,enabled) {
+        if(enabled && attachment.localUri?.let {File(it).isFile} != true) load(attachment)
     }
 }
 
@@ -517,24 +600,35 @@ private fun UploadState(attachment: Attachment, modifier: Modifier = Modifier) {
 @Composable
 private fun Composer(
     text: String, canSend: Boolean, onTextChange: (String) -> Unit,
-    onSend: () -> Unit, onAttach: () -> Unit, onEmoji: () -> Unit,
+    onSend: () -> Unit, onAttach: () -> Unit, onEmoji: () -> Unit, onStickers: () -> Unit,
     onVoiceSend: suspend (android.net.Uri) -> Boolean,
+    onTools: () -> Unit,
 ) {
-    Surface(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp),
-        shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f), shadowElevation = 2.dp) {
-        Box(Modifier.padding(4.dp)) {
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=10.dp,vertical=8.dp)) {
             VoiceComposer(onSend = onVoiceSend, showRecordButton = text.isBlank()) {
-                IconButton(onClick = onEmoji) { Icon(Icons.Outlined.EmojiEmotions, "Эмоджи") }
+              Surface(modifier=Modifier.weight(1f),shape=RoundedCornerShape(26.dp),color=MaterialTheme.colorScheme.surface.copy(alpha=.86f)) {
+               Row(verticalAlignment=Alignment.CenterVertically) {
+                var attachMenu by remember { mutableStateOf(false) }
+                Box {
+                 IconButton(onClick = {attachMenu=true}) { Icon(Icons.Outlined.AttachFile, "Прикрепить") }
+                 androidx.compose.material3.DropdownMenu(expanded=attachMenu,onDismissRequest={attachMenu=false}) {
+                  androidx.compose.material3.DropdownMenuItem(text={Text("Фото или файл")},onClick={attachMenu=false;onAttach()})
+                  androidx.compose.material3.DropdownMenuItem(text={Text("Задача и помощь ИИ")},onClick={attachMenu=false;onTools()})
+                  androidx.compose.material3.DropdownMenuItem(text={Text("Эмоджи")},onClick={attachMenu=false;onEmoji()})
+                 }
+                }
                 androidx.compose.foundation.text.BasicTextField(value = text, onValueChange = onTextChange,
-                    modifier = Modifier.weight(1f).padding(vertical = 12.dp), maxLines = 5,
+                    modifier = Modifier.weight(1f).heightIn(min=48.dp).padding(vertical = 13.dp), maxLines = 5,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                     decorationBox = { inner -> Box { if(text.isEmpty()) Text("Сообщение", color = MaterialTheme.colorScheme.onSurfaceVariant);inner() } })
-                IconButton(onClick = onAttach) { Icon(Icons.Outlined.AttachFile, "Прикрепить файл") }
+                IconButton(onClick = onTools) { Icon(androidx.compose.material.icons.Icons.Outlined.AutoAwesome, "Помощь ИИ и задачи", tint=MaterialTheme.colorScheme.primary) }
+                IconButton(onClick = onStickers) { Icon(Icons.Outlined.EmojiEmotions, "Стикеры") }
+               }
+              }
                 if(text.isNotBlank()) androidx.compose.material3.FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.AutoMirrored.Filled.Send, "Отправить")
                 }
             }
         }
-    }
 }

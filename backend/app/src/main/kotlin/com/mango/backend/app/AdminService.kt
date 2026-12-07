@@ -58,7 +58,7 @@ class AdminService(private val db: Database, private val config: AppConfig, priv
     }
 
     fun requireAdmin(c: Connection, actor: UUID, permission: String = "manage"): String {
-        val role=c.queryOne("SELECT role FROM service_admins WHERE user_id=?", actor) { it.getString(1) }
+        val role=c.queryOne("SELECT mango_effective_role(u.id::text,(SELECT role FROM service_admins WHERE user_id=u.id),'OWNER',NULL) FROM users u WHERE u.id=?", actor) { it.getString(1) }
         if (role == null || c.isBlocked(actor) || !ServiceRoles.allows(role, permission))
             throw AppException.Forbidden("Требуются права администратора сервиса")
         return role
@@ -69,11 +69,12 @@ class AdminService(private val db: Database, private val config: AppConfig, priv
         c.queryOne("SELECT pg_advisory_xact_lock(71832155)") { true }
         requireAdmin(c,actor,"owner")
         val role=body.text("role",20); val reason=body.text("reason",1000)
+        if(c.queryOne("SELECT 1 FROM mango_role_managed WHERE user_id=?",target.toString()){true}==true) invalid("Права этого аккаунта управляются через Mango ID")
         if(role != "USER" && role !in ServiceRoles.all) invalid("Неизвестная роль")
         lockUser(c,target)
         if(c.isBlocked(target)) invalid("Сначала разблокируйте пользователя")
         if(c.queryOne("SELECT email_verified FROM users WHERE id=?",target) {it.getBoolean(1)} != true) invalid("Email должен быть подтверждён")
-        val previous=c.queryOne("SELECT role FROM service_admins WHERE user_id=?",target) {it.getString(1)} ?: "USER"
+        val previous=c.queryOne("SELECT mango_effective_role(u.id::text,(SELECT role FROM service_admins WHERE user_id=u.id),'OWNER',NULL) FROM users u WHERE u.id=?",target) {it.getString(1)} ?: "USER"
         if(previous=="OWNER" && role!="OWNER" && c.queryOne("SELECT count(*) FROM service_admins WHERE role='OWNER'") {it.getInt(1)} == 1)
             invalid("Нельзя снять права последнего владельца")
         if(role=="USER") c.update("DELETE FROM service_admins WHERE user_id=?",target)
@@ -87,8 +88,8 @@ class AdminService(private val db: Database, private val config: AppConfig, priv
         requireAdmin(c, actor,"moderate")
         JsonArray(c.query("""SELECT u.id,u.email,u.username,u.display_name,u.email_verified,u.created_at,
           b.reason,COALESCE(a.points,0) points,a.subscription_until,
-          EXISTS(SELECT 1 FROM service_admins s WHERE s.user_id=u.id) admin,
-          COALESCE((SELECT role FROM service_admins s WHERE s.user_id=u.id),'USER') service_role
+          (mango_effective_role(u.id::text,(SELECT role FROM service_admins s WHERE s.user_id=u.id),'OWNER',NULL) IS NOT NULL) admin,
+          mango_effective_role(u.id::text,COALESCE((SELECT role FROM service_admins s WHERE s.user_id=u.id),'USER'),'OWNER','USER') service_role
           FROM users u LEFT JOIN user_blocks b ON b.user_id=u.id LEFT JOIN account_balances a ON a.user_id=u.id
           WHERE u.deleted_at IS NULL AND (strpos(lower(u.email::text),?)>0 OR strpos(lower(u.username::text),?)>0)
           AND (?::uuid IS NULL OR u.id=?::uuid)
@@ -106,7 +107,7 @@ class AdminService(private val db: Database, private val config: AppConfig, priv
         requireAdmin(c, actor,"moderate")
         val reason = body.text("reason", 1000); val blocked = body.flag("blocked")
         if (actor == target) invalid("Нельзя блокировать собственный аккаунт")
-        if (c.queryOne("SELECT 1 FROM service_admins WHERE user_id=?", target) { true } == true)
+        if (c.queryOne("SELECT 1 FROM users u WHERE u.id=? AND mango_effective_role(u.id::text,(SELECT role FROM service_admins WHERE user_id=u.id),'OWNER',NULL) IS NOT NULL", target) { true } == true)
             invalid("Администраторов нельзя блокировать через эту панель")
         lockUser(c, target)
         if (blocked) {
@@ -125,7 +126,7 @@ class AdminService(private val db: Database, private val config: AppConfig, priv
         c.queryOne("SELECT pg_advisory_xact_lock(71832155)") { true }
         val actorRole = requireAdmin(c, actor)
         lockUser(c, target)
-        val targetRole = c.queryOne("SELECT role FROM service_admins WHERE user_id=?", target) { it.getString(1) }
+        val targetRole = c.queryOne("SELECT mango_effective_role(u.id::text,(SELECT role FROM service_admins WHERE user_id=u.id),'OWNER',NULL) FROM users u WHERE u.id=?", target) { it.getString(1) }
         if (actor == target || targetRole == "OWNER" || (targetRole != null && actorRole != "OWNER"))
             throw AppException.Forbidden("Privileged credentials require the account recovery flow")
     }
