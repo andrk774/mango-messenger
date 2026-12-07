@@ -18,5 +18,5 @@
 
 Публикация заменила только ресурс `web/workspace.js` в существующем `app.jar`.
 Настройки, БД, другие библиотеки и тома сохранены; прежний JAR доступен для отката.
-Артефакты: `C:/dev/mango-release-closure-20261206/messenger-cloudbox-*.json`.
+Артефакты: `messenger-cloudbox-*.json` (локальный артефакт проверки).
 SHA-256 ресурса: `bd61c90e433ea3a2c412fd8465a55a6c46989f4db4f88ab1909c08d46da26b56`.

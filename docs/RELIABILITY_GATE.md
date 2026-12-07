@@ -5,11 +5,13 @@
 запускает тесты, два браузерных сеанса и удаляет только свои контейнеры.
 
 ```powershell
-python scripts/check-reliability.py --playwright C:/dev/vk-docs-backup/node_modules/playwright
+python scripts/check-reliability.py --playwright playwright
 ```
 
 Требуются Python 3.12, Docker в WSL Ubuntu, Java 21+, Android SDK, Node.js,
 Playwright и Chrome. Пути Java, Chrome и Playwright можно передать параметрами.
+Пакет `playwright` должен быть доступен Node.js из каталога проекта; вместо
+имени пакета параметр `--playwright` принимает полный путь к установленному модулю.
 Нужен уже настроенный Android SDK проекта; требования — в `android/gradle/libs.versions.toml`.
 Без телефона проверяются модули Android, а не поведение реального устройства.
 
@@ -45,5 +47,5 @@ Playwright и Chrome. Пути Java, Chrome и Playwright можно перед�
 Текст заявки и ссылка CloudBox сохраняются как обычная серверная задача. Это не
 E2EE-переписка; согласие отправителя запрашивается на форме SocialNet.
 Проверка трёх реальных локальных сервисов запускается из
-`C:/dev/mango-infrastructure/ops/test_form_workflow.py`.
+`ops/test_form_workflow.py` репозитория `mango-infrastructure`.
 Эти интеграционные изменения ещё не опубликованы на рабочем сервере.

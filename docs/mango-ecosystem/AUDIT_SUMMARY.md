@@ -4,7 +4,7 @@ This audit records the initial source state. Current implemented behavior and li
 
 # Mango Messenger — аудит интеграции Mango ID
 
-Дата: 2026-11-29. Репозиторий `C:\dev\mango-messenger`, ветка `main`, исходный HEAD `846e429`.
+Дата: 2026-11-29. Репозиторий `mango-messenger`, ветка `main`, исходный HEAD `846e429`.
 
 Статус: IN_PROGRESS. Рабочее дерево содержит большой объём ранее существовавших изменений Android, backend, web, инфраструктуры и тестов. Они сохранены. Коммиты, push, установка APK и production deployment не выполнялись.
 

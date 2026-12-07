@@ -4,13 +4,13 @@
 
 Локально исправлены подтверждённые дефекты синхронизации Android, обновления токена при неверных часах и срока доступа открытого WebSocket. Серверные проверки: **106/106**, выбранные Android unit/Room проверки: **117/117**. Собран подписанный APK. Это результат на текущем рабочем дереве, не утверждение о публикации исправлений на VPS. Production не изменён.
 
-**OPEN / High:** runtime Messenger в production использует PostgreSQL-роль `mango` с superuser/CREATEDB/CREATEROLE/BYPASSRLS. Подтверждение координатора: `C:\dev\mango-audit-20261201\vps-inventory.json`; секреты не выводились. Подготовлены и проверены на одноразовой БД отдельная роль runtime и команда миграций. Переключение production остаётся отдельной операцией с резервной копией и проверкой восстановления.
+**OPEN / High:** runtime Messenger в production использует PostgreSQL-роль `mango` с superuser/CREATEDB/CREATEROLE/BYPASSRLS. Подтверждение координатора: `vps-inventory.json` (локальный артефакт проверки); секреты не выводились. Подготовлены и проверены на одноразовой БД отдельная роль runtime и команда миграций. Переключение production остаётся отдельной операцией с резервной копией и проверкой восстановления.
 
 Демонстрация: пригоден тестовый кандидат с синтетическими данными. Ежедневное использование: кандидат после проверки обновления и офлайн-восстановления на устройстве. Публичный релиз: **не подтверждён** — остаются избыточные права БД, неполная динамическая Android-проверка и отсутствие двух физических устройств. Наличие TLS не означает E2EE: ADR-0009 явно фиксирует отсутствие сквозного шифрования сообщений; MLS prototype не меняет этот статус.
 
 ## Исходное состояние
 
-- Репозиторий `C:\dev\mango-messenger`; исходный `main`, HEAD `846e4293b7f31c3a48ae3e580c66a7f0813b6869`.
+- Репозиторий `mango-messenger`; исходный `main`, HEAD `846e4293b7f31c3a48ae3e580c66a7f0813b6869`.
 - Перед работой 271 dirty/untracked запись; сохранены в `evidence/baseline-status.txt`. Создана ветка `audit/2026-12-01-messenger`, существующие изменения сохранены. Коммиты и push не выполнялись.
 - Backend: Kotlin/Ktor, модули auth/common/messaging/sync/tasks/realtime/storage/notifications/app, PostgreSQL/Flyway, Redis. Android: Kotlin/Compose/Hilt/Room/WorkManager, HTTP/WS, необязательный FCM.
 - Изучены README, ADR-0009, ADR-0013 (refresh rotation/reuse), ADR-0017 (revocation). AGENTS.md/SECURITY.md в исследованных корне и родителях не найдены.

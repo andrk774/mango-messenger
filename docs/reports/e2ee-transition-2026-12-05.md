@@ -72,7 +72,7 @@ WebSocket, отказ старым access/refresh и продолжение пе
 Эти 19 проверок используют браузерные криптографические устройства, **не Galaxy**.
 Native ↔ WASM также не заменяет проверку JNI и интерфейса на Android.
 
-Журналы и снимки: `C:/dev/messenger-e2ee-transition-20261205/`.
+Журналы и снимки: `messenger-e2ee-transition-20261205` (локальный архив проверки).
 Временные файлы паролей/токенов последнего сценария удаляются в `finally`;
 приватные журналы не публикуются. Предупреждения Gradle об устаревающих API
 остаются. Сборки release с производственной подписью в этой работе не было.
@@ -87,7 +87,7 @@ Native ↔ WASM также не заменяет проверку JNI и инт�
 - Docker: `mango-messenger:e2ee-candidate-20261205`,
   `sha256:c545a78ca6ffadc5e1b25296f834ec3eab75448d0a9089c7244b950050d6ee30`.
 - Зафиксированная копия APK:
-  `C:/dev/messenger-e2ee-transition-20261205/mango-messenger-0.1.5-e2ee-preview.2-debug.apk`.
+  `mango-messenger-0.1.5-e2ee-preview.2-debug.apk` (локальный артефакт проверки).
 
 ## Ранее выполненные проверки Galaxy
 
