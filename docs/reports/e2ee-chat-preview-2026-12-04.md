@@ -61,7 +61,7 @@ SSH-туннель закрыт, временные реквизиты в лок
 - APK: `android/app/build/outputs/apk/release/app-release.apk`.
 - SHA-256 APK: `ed6d39bd220815c4f09886f7049245b708ae5ddf3d87e3eedab4d14fc38ae1b9`.
 - В APK присутствует `lib/arm64-v8a/libmango_e2ee.so`.
-- Локальные журналы: `C:/dev/messenger-e2ee-20261204/`.
+- Локальные журналы: `messenger-e2ee-20261204` (локальный архив проверки).
 - Скриншоты телефона: `galaxy-security.png`, `galaxy-public-key.png`,
   `galaxy-security-bottom.png`, `galaxy-key-before.png`, `galaxy-key-after.png`.
 - Скриншоты веба: `web-ui/desktop-chat.png`,
