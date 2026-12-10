@@ -22,7 +22,7 @@ export function validateMessage(m) {
   if(!m || m.version!==1 || !safeId(m.id) || !['text','media'].includes(m.kind) || typeof m.body!=='string' || m.body.length>16000 ||
     typeof m.createdAt!=='string' || !Number.isFinite(Date.parse(m.createdAt)) || (m.replyToId!=null && (typeof m.replyToId!=='string' || m.replyToId.length>300))) throw Error('Некорректное защищённое сообщение');
   if(m.kind==='media') {
-    if(!Array.isArray(m.attachments) || !m.attachments.length || m.attachments.length>10) throw Error('Некорректный список вложений');
+    if(!Array.isArray(m.attachments) || !m.attachments.length || m.attachments.length>20) throw Error('Некорректный список вложений');
     m.attachments.forEach(validateAttachment);
     if(new Set(m.attachments.map(a=>a.id)).size!==m.attachments.length)throw Error('Повтор идентификатора вложения');
   } else if(!m.body.trim() || m.attachments?.length) throw Error('Некорректный текст');

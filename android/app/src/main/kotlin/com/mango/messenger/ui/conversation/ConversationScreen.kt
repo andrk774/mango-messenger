@@ -104,6 +104,7 @@ fun ConversationScreen(
     onOpenInfo: (String) -> Unit,
     onOpenTask: (String) -> Unit,
     modifier: Modifier = Modifier,
+    startWithStickers: Boolean = false,
     viewModel: ConversationViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -112,6 +113,12 @@ fun ConversationScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val context = LocalContext.current
+    var viewedAttachment by remember { mutableStateOf<Attachment?>(null) }
+    viewedAttachment?.let { attachment ->
+        val owner=state.messages.firstOrNull { m -> m.attachments.any {it.id==attachment.id} }
+        AttachmentViewer(attachment,state.messages.filterNot {it.isDeleted}.reversed().flatMap {it.attachments}.filter {it.mimeType.startsWith("image/")},owner?.text.orEmpty(),
+            load=viewModel::imageFile,select={viewedAttachment=it},openExternal=viewModel::openAttachment,close={viewedAttachment=null})
+    }
     var showEncryption by remember { mutableStateOf(false) }
     if (showEncryption) EncryptionDialog(viewModel, onClose = { showEncryption = false })
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -143,7 +150,7 @@ fun ConversationScreen(
     taskDraft?.let { initial -> ChatTaskDialog(initial,state.title,
         create={title,description,shared->viewModel.createChatTask(title,description,shared,taskSource)},
         onCreated={id->taskDraft=null;taskSource=null;onOpenTask(id)},onDismiss={taskDraft=null;taskSource=null}) }
-    var showStickers by remember { mutableStateOf(false) }
+    var showStickers by remember { mutableStateOf(startWithStickers) }
     var showStudio by remember { mutableStateOf(false) }
     var imageAiReady by remember { mutableStateOf(false) }
     LaunchedEffect(showStickers) {
@@ -161,8 +168,8 @@ fun ConversationScreen(
 
     // Системный выбор файла: приложению не нужно разрешение на чтение
     // всего хранилища — доступ даётся только к выбранному файлу.
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(viewModel::sendAttachment)
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        viewModel.addDraftFiles(uris)
     }
     if (showStickers) PersonalStickerPicker(load=viewModel::personalStickers,image=viewModel::stickerImage,
         save=viewModel::saveSticker,delete=viewModel::deleteSticker,onSend=viewModel::sendUncaptionedAttachment,
@@ -237,7 +244,6 @@ fun ConversationScreen(
                         androidx.compose.material3.DropdownMenu(expanded=menu,onDismissRequest={menu=false},shape=RoundedCornerShape(24.dp)) {
                             androidx.compose.material3.DropdownMenuItem(text={Text("Защита переписки")},onClick={menu=false;showEncryption=true})
                             androidx.compose.material3.DropdownMenuItem(text={Text("Поиск")},leadingIcon={Icon(Icons.Outlined.Search,null)},onClick={menu=false;showSearch=true})
-                            androidx.compose.material3.DropdownMenuItem(text={Text("Стикеры")},leadingIcon={Icon(Icons.Outlined.EmojiEmotions,null)},onClick={menu=false;showStickers=true})
                             if(state.isGroup) androidx.compose.material3.DropdownMenuItem(text={Text("Участники")},leadingIcon={Icon(Icons.Outlined.Info,null)},onClick={menu=false;onOpenInfo(state.conversationId)})
                         }
                     }
@@ -264,7 +270,7 @@ fun ConversationScreen(
                     listState = listState,
                     onRetry = viewModel::retry,
                     onReaction = viewModel::react,
-                    onOpenAttachment = viewModel::openAttachment,
+                    onOpenAttachment = { viewedAttachment=it },
                     loadImage = viewModel::imageFile,
                     autoPhotos = appearance.photoDownload.permits(mediaNetwork,appearance.mediaInRoaming),
                     autoVideos = appearance.videoDownload.permits(mediaNetwork,appearance.mediaInRoaming),
@@ -277,13 +283,15 @@ fun ConversationScreen(
                 )
             }
 
+            DraftAttachmentStrip(state.draftFiles,state.composerBusy,viewModel::removeDraftFile)
             Composer(
                 text = state.composerText,
                 canSend = state.canSend,
                 onTextChange = viewModel::onComposerChange,
                 onSend = viewModel::send,
                 onAttach = { pickFile.launch(ATTACHABLE_TYPES) },
-                onStickers = { showStickers = true },
+                busy = state.composerBusy,
+                hasAttachments = state.draftFiles.isNotEmpty(),
                 onEmoji = { showEmoji = true },
                 onVoiceSend = viewModel::sendUncaptionedAttachment,
                 onTools = { showTools = true },
@@ -603,33 +611,33 @@ private fun UploadState(attachment: Attachment, modifier: Modifier = Modifier) {
 @Composable
 private fun Composer(
     text: String, canSend: Boolean, onTextChange: (String) -> Unit,
-    onSend: () -> Unit, onAttach: () -> Unit, onEmoji: () -> Unit, onStickers: () -> Unit,
+    onSend: () -> Unit, onAttach: () -> Unit, onEmoji: () -> Unit, busy: Boolean, hasAttachments: Boolean,
     onVoiceSend: suspend (android.net.Uri) -> Boolean,
     onTools: () -> Unit,
 ) {
         Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=10.dp,vertical=8.dp)) {
-            VoiceComposer(onSend = onVoiceSend, showRecordButton = text.isBlank()) {
+            VoiceComposer(onSend = onVoiceSend, showRecordButton = text.isBlank() && !hasAttachments && !busy) {
               Surface(modifier=Modifier.weight(1f),shape=RoundedCornerShape(26.dp),color=MaterialTheme.colorScheme.surface.copy(alpha=.86f)) {
                Row(verticalAlignment=Alignment.CenterVertically) {
                 var attachMenu by remember { mutableStateOf(false) }
                 Box {
-                 IconButton(onClick = {attachMenu=true}) { Icon(Icons.Outlined.AttachFile, "Прикрепить") }
+                 IconButton(onClick = {attachMenu=true},enabled=!busy) { Icon(Icons.Outlined.AttachFile, "Прикрепить") }
                  androidx.compose.material3.DropdownMenu(expanded=attachMenu,onDismissRequest={attachMenu=false}) {
                   androidx.compose.material3.DropdownMenuItem(text={Text("Фото или файл")},onClick={attachMenu=false;onAttach()})
                   androidx.compose.material3.DropdownMenuItem(text={Text("Задача и помощь ИИ")},onClick={attachMenu=false;onTools()})
                   androidx.compose.material3.DropdownMenuItem(text={Text("Эмоджи")},onClick={attachMenu=false;onEmoji()})
                  }
                 }
-                androidx.compose.foundation.text.BasicTextField(value = text, onValueChange = onTextChange,
+                androidx.compose.foundation.text.BasicTextField(value = text, onValueChange = onTextChange, enabled=!busy,
                     modifier = Modifier.weight(1f).heightIn(min=48.dp).padding(vertical = 13.dp), maxLines = 5,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                     decorationBox = { inner -> Box { if(text.isEmpty()) Text("Сообщение", color = MaterialTheme.colorScheme.onSurfaceVariant);inner() } })
                 IconButton(onClick = onTools) { Icon(androidx.compose.material.icons.Icons.Outlined.AutoAwesome, "Помощь ИИ и задачи", tint=MaterialTheme.colorScheme.primary) }
-                IconButton(onClick = onStickers) { Icon(Icons.Outlined.EmojiEmotions, "Стикеры") }
+                IconButton(onClick = onEmoji,enabled=!busy) { Icon(Icons.Outlined.EmojiEmotions, "Эмоджи") }
                }
               }
-                if(text.isNotBlank()) androidx.compose.material3.FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(48.dp)) {
+                if(text.isNotBlank() || hasAttachments || busy) androidx.compose.material3.FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.AutoMirrored.Filled.Send, "Отправить")
                 }
             }

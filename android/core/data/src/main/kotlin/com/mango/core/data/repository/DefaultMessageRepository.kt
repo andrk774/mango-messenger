@@ -186,36 +186,44 @@ class DefaultMessageRepository @Inject constructor(
         )
     }
 
-    override suspend fun sendAttachment(
+    override suspend fun sendAttachment(conversationId: ConversationId, uri: android.net.Uri, caption: String?): Outcome<ClientOpId> =
+        sendAttachments(conversationId, listOf(uri), caption)
+
+    override suspend fun sendAttachments(
         conversationId: ConversationId,
-        uri: android.net.Uri,
+        uris: List<android.net.Uri>,
         caption: String?,
     ): Outcome<ClientOpId> = withContext(dispatchers.io) {
+        if (uris.size !in 1..20) return@withContext Outcome.Failure(AppError.Validation(mapOf("files" to "Выберите от 1 до 20 файлов")))
         protectedOperation<ClientOpId>(conversationId.value) {
-            ClientOpId(encrypted.sendAttachment(conversationId.value, uri, caption))
+            ClientOpId(encrypted.sendAttachments(conversationId.value, uris, caption))
         }?.let { return@withContext it }
         val senderId = userDao.currentUserId()
             ?: return@withContext Outcome.Failure(AppError.Unauthorized)
 
-        val attachmentId = idGenerator.newId()
-        val imported = try {
-            files.import(uri, attachmentId)
-        } catch (e: com.mango.core.data.attachment.AttachmentRejected) {
-            return@withContext Outcome.Failure(AppError.Validation(mapOf("file" to (e.message ?: "Файл не подходит"))))
+        val prepared = mutableListOf<Pair<String, com.mango.core.data.attachment.ImportedFile>>()
+        try {
+            for (uri in uris) {
+                val id = idGenerator.newId()
+                prepared.add(id to files.import(uri, id))
+            }
         } catch (e: Exception) {
-            logger.e(TAG, "не удалось подготовить файл: ${Redact.text(e.message)}", e)
-            return@withContext Outcome.Failure(AppError.Storage(e))
+            prepared.forEach { it.second.file.delete() }
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            return@withContext if (e is com.mango.core.data.attachment.AttachmentRejected)
+                Outcome.Failure(AppError.Validation(mapOf("file" to (e.message ?: "Файл не подходит"))))
+            else Outcome.Failure(AppError.Storage(e))
         }
-
-        val type = when {
+        val types = prepared.map { (_, imported) -> when {
             imported.mimeType.startsWith("image/") -> MessageType.IMAGE
             imported.mimeType.startsWith("video/") -> MessageType.VIDEO
             imported.mimeType.startsWith("audio/") -> MessageType.VOICE
             else -> MessageType.FILE
-        }
+        } }
+        val type = types.distinct().singleOrNull() ?: MessageType.FILE
         val text = caption?.trim()?.takeIf { it.isNotEmpty() }
         val clientOpId = idGenerator.newId()
-        val uploadOpId = idGenerator.newId()
+        var previousUpload: String? = null
         val now = time.nowMillis()
 
         runCatching {
@@ -242,6 +250,8 @@ class DefaultMessageRepository @Inject constructor(
                         createdAt = now,
                     ),
                 )
+                for ((attachmentId, imported) in prepared) {
+                val uploadOpId = idGenerator.newId()
                 attachmentDao.upsert(
                     com.mango.core.database.entity.AttachmentEntity(
                         id = attachmentId,
@@ -281,8 +291,11 @@ class DefaultMessageRepository @Inject constructor(
                             ),
                         ),
                         nowMillis = now,
+                        dependsOnOpId = previousUpload,
                     ),
                 )
+                previousUpload = uploadOpId
+                }
                 // Сообщение уходит только после загрузки файла: сервер
                 // не примет ссылку на вложение, которого у него ещё нет.
                 outboxDao.enqueue(
@@ -297,18 +310,18 @@ class DefaultMessageRepository @Inject constructor(
                                 clientMsgId = clientOpId,
                                 text = text,
                                 type = type.name,
-                                attachmentIds = listOf(attachmentId),
+                                attachmentIds = prepared.map { it.first },
                             ),
                         ),
                         nowMillis = now,
-                        dependsOnOpId = uploadOpId,
+                        dependsOnOpId = previousUpload,
                     ),
                 )
             }
         }.fold(
             onSuccess = { Outcome.Success(ClientOpId(clientOpId)) },
             onFailure = { throwable ->
-                imported.file.delete()
+                prepared.forEach { it.second.file.delete() }
                 logger.e(TAG, "не удалось поставить файл в очередь: ${Redact.text(throwable.message)}", throwable)
                 Outcome.Failure(AppError.Storage(throwable))
             },
@@ -360,9 +373,12 @@ class DefaultMessageRepository @Inject constructor(
             val now = time.nowMillis()
             runCatching {
                 database.withTransaction {
-                    val current = outboxDao.findByClientOpId(clientOpId.value)
+                    var current = outboxDao.findByClientOpId(clientOpId.value)
                         ?: return@withTransaction
-                    val dependency = current.dependsOnOpId?.let { outboxDao.findByClientOpId(it) }
+                    var dependency = current.dependsOnOpId?.let { outboxDao.findByClientOpId(it) }
+                    val hasDependency = dependency != null
+                    var remaining = 20
+                    while (dependency != null && remaining-- > 0) {
                     if (current.opType == OpType.SEND_MESSAGE && dependency?.opType == OpType.UPLOAD_ATTACHMENT &&
                         dependency.status == com.mango.core.database.entity.OutboxStatus.FAILED) {
                         val upload = OutboxJson.decodeFromString<com.mango.core.data.outbox.UploadAttachmentPayload>(dependency.payloadJson)
@@ -386,6 +402,11 @@ class DefaultMessageRepository @Inject constructor(
                             attachmentDao.updateStatus(upload.attachmentId, SyncStatus.PENDING, 0f)
                         }
                         outboxDao.scheduleRetry(dependency.id, now, null, now)
+                        if (dependency.dependsOnOpId?.let { outboxDao.findByClientOpId(it) } != null)
+                            outboxDao.updateStatus(dependency.id, com.mango.core.database.entity.OutboxStatus.BLOCKED, now)
+                        current = checkNotNull(outboxDao.findByClientOpId(clientOpId.value))
+                    }
+                    dependency = dependency.dependsOnOpId?.let { outboxDao.findByClientOpId(it) }
                     }
                     // Повтор вручную: сбрасываем расписание, но НЕ счётчик попыток —
                     // он нужен для диагностики «залипших» операций.
@@ -395,7 +416,7 @@ class DefaultMessageRepository @Inject constructor(
                         error = null,
                         nowMillis = now,
                     )
-                    if (dependency != null) outboxDao.updateStatus(current.id,
+                    if (hasDependency) outboxDao.updateStatus(current.id,
                         com.mango.core.database.entity.OutboxStatus.BLOCKED, now)
                     messageDao.updateStatus(
                         id = operation.entityId,

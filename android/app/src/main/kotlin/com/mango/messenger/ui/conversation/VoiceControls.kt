@@ -50,99 +50,28 @@ import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun VoiceComposer(onSend: suspend (android.net.Uri) -> Boolean, showRecordButton: Boolean = true, leading: @Composable RowScope.() -> Unit = {}) {
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val scope = rememberCoroutineScope()
-    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
-    var output by remember { mutableStateOf<File?>(null) }
-    var draft by remember { mutableStateOf<File?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var sending by remember { mutableStateOf(false) }
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val send by rememberUpdatedState(onSend)
+    val recorder=remember { ChatNoteRecorder(context,scope) { uri ->
+        check(send(uri)) { "Не удалось сохранить сообщение в очередь" }
+    } }
     var videoMode by remember { mutableStateOf(false) }
-    var pendingVideo by remember { mutableStateOf<File?>(null) }
-    val videoCapture = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { saved ->
-        if(saved)draft=pendingVideo
-        pendingVideo=null
+    val permissions=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        recorder.notice(if(result.values.all {it}) "Разрешения получены. Удерживайте кнопку для записи." else "Разрешите микрофон и камеру для записи.")
     }
-    fun captureVideo() {
-        try {
-            val directory=File(context.cacheDir,"attachments/video").apply{mkdirs()}
-            val file=File(directory,"video-${java.util.UUID.randomUUID()}.mp4")
-            pendingVideo=file
-            videoCapture.launch(FileProvider.getUriForFile(context,"${context.packageName}.files",file))
-        } catch(_:Exception){error="Не удалось открыть камеру";pendingVideo=null}
-    }
-    val cameraPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-        if(granted)captureVideo() else error="Для видеосообщения разрешите камеру"
-    }
-    fun finish() {
-        val current = recorder ?: return
-        recorder = null
-        try { current.stop(); draft = output } catch (_: RuntimeException) { error = "Запись слишком короткая" }
-        finally { current.release() }
-    }
-    fun start() {
-        if (recorder != null || draft != null) return
-        error = null
-        val directory = File(context.cacheDir, "attachments/voice").apply { mkdirs() }
-        val file = File(directory, "voice-${java.util.UUID.randomUUID()}.m4a")
-        @Suppress("DEPRECATION") val current = MediaRecorder()
-        try {
-            current.setAudioSource(MediaRecorder.AudioSource.MIC)
-            current.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            current.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            current.setAudioEncodingBitRate(96000)
-            current.setAudioSamplingRate(44100)
-            current.setOutputFile(file.absolutePath)
-            current.setMaxDuration(120000)
-            current.setOnInfoListener { _, what, _ -> if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) finish() }
-            current.prepare()
-            current.start()
-            output = file
-            recorder = current
-        } catch (_: Exception) { current.release(); error = "Не удалось включить микрофон" }
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) start() else error = "Для записи нужно разрешение на микрофон"
-    }
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) finish() }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); recorder?.run { runCatching { stop() }; release() }; recorder = null }
+    fun begin() {
+        val required=if(videoMode)arrayOf(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA)else arrayOf(Manifest.permission.RECORD_AUDIO)
+        if(required.all {ContextCompat.checkSelfPermission(context,it)==PackageManager.PERMISSION_GRANTED})recorder.begin(videoMode)
+        else permissions.launch(required)
     }
     Column {
-        error?.let { Text(it) }
-        if (recorder != null) Text("Идёт запись · максимум 2 минуты")
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        ChatNoteStatus(recorder)
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             leading()
-            if (draft == null && (showRecordButton || recorder != null)) androidx.compose.material3.Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),color=if(recorder!=null)MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface.copy(alpha=.86f),
-                modifier=Modifier.size(48.dp).combinedClickable(onDoubleClick={if(recorder==null)videoMode=!videoMode},onClick = {
-                if (recorder != null) finish()
-                else if(videoMode){if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)captureVideo() else cameraPermission.launch(Manifest.permission.CAMERA)}
-                else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
-                else permission.launch(Manifest.permission.RECORD_AUDIO)
-            })) {Box(contentAlignment=androidx.compose.ui.Alignment.Center){androidx.compose.material3.Icon(if (recorder != null) androidx.compose.material.icons.Icons.Default.Stop else if(videoMode)androidx.compose.material.icons.Icons.Default.Videocam else androidx.compose.material.icons.Icons.Default.Mic,
-                if(recorder!=null)"Остановить запись" else if(videoMode)"Записать видеосообщение. Двойное нажатие — микрофон" else "Записать голосовое. Двойное нажатие — камера")}}
-        }
-        Column {
-            draft?.let { file ->
-                if(file.extension=="mp4") {
-                    Text("Предпросмотр видеосообщения")
-                    androidx.compose.ui.viewinterop.AndroidView(factory={ctx->android.widget.VideoView(ctx).apply{
-                        setVideoPath(file.absolutePath)
-                        setMediaController(android.widget.MediaController(ctx).also{it.setAnchorView(this)})
-                        setOnPreparedListener{seekTo(1)}
-                    }},modifier=Modifier.fillMaxWidth().height(200.dp),onRelease={it.stopPlayback()})
-                }else VoicePlayback(file.name, load = { file })
-                TextButton(enabled = !sending, onClick = {
-                    scope.launch {
-                        sending = true
-                        try { if (onSend(FileProvider.getUriForFile(context, "${context.packageName}.files", file))) draft = null }
-                        finally { sending = false }
-                    }
-                }) { Text("Отправить") }
-                TextButton(enabled = !sending, onClick = { draft = null }) { Text("Отмена") }
-            }
+            if(showRecordButton||recorder.active||recorder.sending||recorder.retry) ChatRecordButton(
+                recorder,videoMode,showRecordButton&&!recorder.sending&&!recorder.retry,
+                onMode={if(!recorder.active)videoMode=!videoMode},onStart={begin()})
         }
     }
 }

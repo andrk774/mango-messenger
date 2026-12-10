@@ -318,7 +318,7 @@ class MessageService(
         const val MAX_BODY_LENGTH = 8192
         const val DEFAULT_PAGE_SIZE = 50
         const val MAX_PAGE_SIZE = 100
-        const val MAX_ATTACHMENTS = 10
+        const val MAX_ATTACHMENTS = 20
 
         private val ALLOWED_TYPES = setOf("TEXT", "IMAGE", "VIDEO", "VOICE", "FILE")
     }

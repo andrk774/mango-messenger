@@ -102,6 +102,16 @@ const server=http.createServer(async(req,res)=>{
     const raw=await new Promise((resolve,reject)=>{const q=a.store.db.transaction('history').objectStore('history').getAll();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
     assert(!JSON.stringify(raw).includes('private-caption'),'IndexedDB history not sealed');
     passed.push('IndexedDB history and upload plans use encrypted local storage');
+    const batch=Array.from({length:20},(_,i)=>({id:crypto.randomUUID(),file:new File(['private batch '+i],'batch-'+i+'.txt',{type:'text/plain'})}));
+    await a.sendMedia('media-chat','batch-operation','Twenty encrypted files',batch);
+    await a.sendMedia('media-chat','batch-operation','Twenty encrypted files',batch);
+    const delivered=(await peer.messages('media-chat')).filter(m=>m.clientMsgId==='batch-operation');
+    assert(delivered.length===1&&delivered[0].attachments.length===20,'Batch duplicated or lost files');
+    for(let i=0;i<batch.length;i++)assert(await (await peer.attachment('media-chat',batch[i].id)).text()==='private batch '+i,'Wrong decrypted batch content');
+    const callsBefore=calls.length;
+    await rejects(()=>a.sendMedia('media-chat','overflow','',[...batch,{id:crypto.randomUUID(),file}]));
+    assert(calls.length===callsBefore,'21 files reached network');
+    passed.push('20 real encrypted files arrive in one message; retry is idempotent; 21 rejected before network');
     a.close();peer.close();return {passed:passed.length,checks:passed};
   });
   console.log(JSON.stringify(result,null,2));

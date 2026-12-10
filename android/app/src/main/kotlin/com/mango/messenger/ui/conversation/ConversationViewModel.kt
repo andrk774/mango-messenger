@@ -38,6 +38,8 @@ data class ConversationUiState(
     val conversation: Conversation? = null,
     val currentUserId: UserId? = null,
     val composerText: String = "",
+    internal val draftFiles: List<SelectedAttachment> = emptyList(),
+    val composerBusy: Boolean = false,
     val isLoadingHistory: Boolean = false,
     val pendingOperations: Int = 0,
     /** Имена участников — подписи к чужим сообщениям в группе. */
@@ -46,7 +48,7 @@ data class ConversationUiState(
     val isGroup: Boolean get() = conversation?.type == com.mango.core.model.ConversationType.GROUP
 
     val isEmpty: Boolean get() = messages.isEmpty() && !isLoadingHistory
-    val canSend: Boolean get() = composerText.isNotBlank()
+    val canSend: Boolean get() = !composerBusy && (composerText.isNotBlank() || draftFiles.isNotEmpty())
 
     /** Есть ли неотправленное — показывается в заголовке. */
     val hasUnsent: Boolean get() = pendingOperations > 0
@@ -137,6 +139,8 @@ class ConversationViewModel @Inject constructor(
     }
 
     private val composerText = MutableStateFlow("")
+    private val draftFiles = MutableStateFlow<List<SelectedAttachment>>(emptyList())
+    private val composerBusy = MutableStateFlow(false)
     private val reacting = mutableSetOf<String>()
     fun react(message: Message, emoji: String) {
         val key = "${message.id.value}:$emoji"
@@ -198,7 +202,7 @@ class ConversationViewModel @Inject constructor(
         },
         conversationRepository.observeConversation(conversationId),
         userRepository.observeCurrentUser(),
-        composerText,
+        combine(composerText, draftFiles, composerBusy) { text, files, busy -> DraftComposer(text, files, busy) },
         combine(
             isLoadingHistory,
             syncStatusRepository.observeSnapshot(),
@@ -213,7 +217,9 @@ class ConversationViewModel @Inject constructor(
             messages = messages,
             conversation = conversation,
             currentUserId = currentUser?.id,
-            composerText = text,
+            composerText = text.text,
+            draftFiles = text.files,
+            composerBusy = text.busy,
             isLoadingHistory = loading,
             pendingOperations = pending,
             memberNames = names,
@@ -230,7 +236,7 @@ class ConversationViewModel @Inject constructor(
     }
 
     fun onComposerChange(value: String) {
-        composerText.value = value
+        if (!composerBusy.value) composerText.value = value
     }
 
     /**
@@ -240,22 +246,52 @@ class ConversationViewModel @Inject constructor(
      * сохранено локально и уедет само. Ожидание здесь означало бы, что
      * в офлайне набранный текст «зависает» в поле.
      */
-    fun send() {
-        val text = composerText.value.trim()
-        if (text.isEmpty()) return
-
-        composerText.value = ""
-
+    fun addDraftFiles(uris: List<android.net.Uri>) {
+        if (composerBusy.value || uris.isEmpty()) return
+        val added=uris.distinct().filter { uri -> draftFiles.value.none { it.uri==uri } }
+        if (draftFiles.value.size+added.size>20) {
+            _events.tryEmit(ConversationEvent.Message("Можно прикрепить до 20 файлов"));return
+        }
+        composerBusy.value=true
         viewModelScope.launch {
-            when (val result = messageRepository.sendText(conversationId, text)) {
-                is Outcome.Success -> com.mango.core.sync.SyncWorker.enqueueAfterCurrent(androidx.work.WorkManager.getInstance(applicationContext))
-                is Outcome.Failure -> {
-                    // Текст возвращается в поле: пропажа набранного —
-                    // худшее, что может сделать мессенджер.
-                    composerText.value = text
-                    _events.emit(ConversationEvent.Message(result.error.toUserMessage()))
+            try {
+                val items=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    added.map { uri ->
+                        val resolver=applicationContext.contentResolver
+                        runCatching { resolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                        val name=resolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
+                            if(it.moveToFirst())it.getString(0) else null
+                        } ?: "Файл"
+                        SelectedAttachment(uri,name,resolver.getType(uri) ?: "application/octet-stream")
+                    }
                 }
-            }
+                draftFiles.value=draftFiles.value+items
+            } catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){_events.emit(ConversationEvent.Message("Не удалось прочитать выбранные файлы"))}
+            finally {composerBusy.value=false}
+        }
+    }
+    fun removeDraftFile(uri:android.net.Uri) {
+        if(!composerBusy.value)draftFiles.value=draftFiles.value.filter {it.uri!=uri}
+    }
+    fun send() {
+        if(composerBusy.value)return
+        val text=composerText.value.trim()
+        val files=draftFiles.value
+        if(text.isEmpty()&&files.isEmpty())return
+        composerBusy.value=true
+        viewModelScope.launch {
+            try {
+                val result=if(files.isEmpty())messageRepository.sendText(conversationId,text)
+                    else messageRepository.sendAttachments(conversationId,files.map {it.uri},text.takeIf {it.isNotBlank()})
+                when(result) {
+                    is Outcome.Success -> {
+                        composerText.value="";draftFiles.value=emptyList()
+                        com.mango.core.sync.SyncWorker.enqueueAfterCurrent(androidx.work.WorkManager.getInstance(applicationContext))
+                    }
+                    is Outcome.Failure -> _events.emit(ConversationEvent.Message(result.error.toUserMessage()))
+                }
+            } finally {composerBusy.value=false}
         }
     }
 

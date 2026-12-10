@@ -34,7 +34,7 @@ object EncryptedEnvelope {
         m["replyToId"]?.takeUnless {it is JsonNull}?.let { require(it.jsonPrimitive.isString && it.jsonPrimitive.content.length<=300) }
         val files=attachments(m)
         if(m.string("kind")=="media") {
-            require(files.size in 1..10 && files.map {it.string("id")}.distinct().size==files.size)
+            require(files.size in 1..20 && files.map {it.string("id")}.distinct().size==files.size)
             files.forEach(::attachment)
         } else require(m.string("body").isNotBlank() && files.isEmpty())
         return m

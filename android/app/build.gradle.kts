@@ -149,6 +149,10 @@ dependencies {
     // Показ картинок-вложений из локальных файлов. Сетевой модуль Coil
     // не нужен: файлы скачивает слой данных по подписанной ссылке.
     implementation(libs.coil.compose)
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("androidx.camera:camera-video:1.4.2")
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     implementation(libs.lifecycle.process)

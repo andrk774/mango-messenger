@@ -7,7 +7,7 @@ async function attachmentBlob(a){
  if(url.origin!==location.origin)throw Error('Внешнее хранилище не настроено');
  const r=await fetch(url,{credentials:'omit',cache:'no-store'});if(!r.ok)throw Error('Не удалось загрузить вложение');return r.blob();
 }
-function attachmentView(a){
+function attachmentView(a,message){
  if(mediaCache.has(a.id))return mediaCache.get(a.id).element;
  const wrap=node('div',undefined,'attachment-preview'),entry={element:wrap,url:null};mediaCache.set(a.id,entry);
  const mime=(a.mimeType||'').split(';')[0].toLowerCase(),isImage=['image/jpeg','image/png','image/webp','image/gif'].includes(mime),isAudio=['audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav'].includes(mime);
@@ -18,7 +18,7 @@ function attachmentView(a){
   let busy=false,open=null;
   if(isImage){
    media.alt=a.fileName;media.hidden=true;
-   open=btn('',()=>{const body=modal(a.fileName),img=node('img');img.src=media.src;img.alt=a.fileName;img.className='full-image';body.append(img,btn('Скачать оригинал',()=>download(a)));},'image-open');
+   open=btn('',()=>window.mangoOpenAttachment(a,message),'image-open');
    open.disabled=true;open.setAttribute('aria-label','Открыть изображение: '+a.fileName);open.append(media);wrap.append(open);
   }else{media.preload='metadata';wrap.append(media);}
   const wave=isAudio?voicePlayer(media,a,wrap,{transcript:!a.encrypted}):null;
@@ -39,6 +39,7 @@ function attachmentView(a){
   }
   void load();
  }
+ if(!isImage&&!isAudio){wrap.classList.add('attachment-file');wrap.append(btn(a.fileName||'Открыть файл',()=>window.mangoOpenAttachment(a,message),'file-open'));}
  const save=btn((isAudio?'Скачать аудио':'↓ '+a.fileName)+' · '+(a.sizeBytes/1024).toFixed(0)+' КБ',()=>download(a),'file-link');save.title=a.fileName;if(isImage)save.classList.add('image-download');
  if(isAudio){save.classList.add('voice-download');save.setAttribute('aria-label','Скачать голосовое сообщение');save.title='Скачать аудио · '+(a.sizeBytes/1024).toFixed(0)+' КБ';save.replaceChildren(composeIcon('M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6'));wrap.querySelector('.voice-actions').append(save);}else wrap.append(save);return wrap;
 }
@@ -78,6 +79,7 @@ $('attachment').addEventListener('change',updateComposer);
 function clearVoice(){voiceFile=null;const preview=$('voice-preview');preview.pause();preview.removeAttribute('src');preview.load();if(voiceUrl)URL.revokeObjectURL(voiceUrl);voiceUrl=null;$('voice-controls').querySelector('.voice-draft')?.remove();$('voice-controls').hidden=true;updateComposer();}
 function previewVoice(blob,duration){const previous=$('voice-preview');previous.pause();const audio=node('audio');audio.id='voice-preview';audio.preload='metadata';audio.hidden=true;previous.replaceWith(audio);const draft=node('div',undefined,'voice-draft');draft.append(node('strong','Голосовое сообщение'),node('span','Прослушайте перед отправкой','small muted'));$('voice-controls').insertBefore(draft,$('voice-cancel'));audio.src=voiceUrl;const decode=voicePlayer(audio,null,draft,{transcript:false,duration});$('voice-controls').hidden=false;void decode(blob,mediaGeneration);}
 function resetMedia(){
+ window.mangoCloseAttachmentViewer?.();window.mangoClearDraftFiles?.();
  mediaGeneration++;if(recording){recording.cancelled=true;recording.stream?.getTracks().forEach(t=>t.stop());if(recording.recorder?.state==='recording')recording.recorder.stop();clearInterval(recording.timer);recording=null;}
  clearVoice();updateMic();for(const e of mediaCache.values()){e.element.querySelector('audio')?.pause();if(e.url)URL.revokeObjectURL(e.url);}mediaCache.clear();
 }

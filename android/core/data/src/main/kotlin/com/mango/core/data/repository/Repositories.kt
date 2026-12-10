@@ -109,6 +109,11 @@ interface MessageRepository {
      * Своё вложение уже лежит локально; чужое скачивается по временной
      * ссылке и запоминается, чтобы не качать повторно.
      */
+    suspend fun sendAttachments(conversationId: ConversationId, uris: List<android.net.Uri>, caption: String? = null): Outcome<ClientOpId> {
+        require(uris.size == 1) { "Отправка нескольких файлов не поддерживается" }
+        return sendAttachment(conversationId, uris.single(), caption)
+    }
+
     suspend fun attachmentFile(id: com.mango.core.model.AttachmentId): Outcome<java.io.File>
 
     suspend fun retry(clientOpId: ClientOpId): Outcome<Unit>
