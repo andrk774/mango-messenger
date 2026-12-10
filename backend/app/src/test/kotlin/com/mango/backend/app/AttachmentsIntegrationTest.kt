@@ -46,6 +46,31 @@ class AttachmentsIntegrationTest : IntegrationTestBase() {
 
     private class Person(val tokens: TokenPairResponse, val id: UUID)
 
+    @Test
+    fun `twenty files arrive in one message and repeated client id does not duplicate`() = withApp { client ->
+        val (anna,boris,chat)=client.twoInChat()
+        val ids=List(20){UUID.randomUUID()}
+        for((i,id) in ids.withIndex()) {
+            val ticket=client.ticket(anna,chat.id,id,"text/plain","Файл $i".toByteArray(),"Файл $i.txt")
+            assertEquals(HttpStatusCode.Created,ticket.status)
+            assertEquals(HttpStatusCode.NoContent,client.upload(ticket.body(),"Файл $i".toByteArray()).status)
+        }
+        val request=SendMessageRequest(clientMsgId=UUID.randomUUID().toString(),type="FILE",body="Все файлы",attachmentIds=ids)
+        suspend fun send()=client.post("/v1/conversations/${chat.id}/messages") {
+            bearerAuth(anna.tokens.accessToken);contentType(ContentType.Application.Json);setBody(request)
+        }
+        val first:MessageDto=send().body()
+        val retry:MessageDto=send().body()
+        assertEquals(first.id,retry.id)
+        val received:MessagesResponse=client.get("/v1/conversations/${chat.id}/messages") {bearerAuth(boris.tokens.accessToken)}.body()
+        assertEquals(ids.toSet(),received.items.single().attachments.map {it.id}.toSet())
+        val overflow=client.post("/v1/conversations/${chat.id}/messages") {
+            bearerAuth(anna.tokens.accessToken);contentType(ContentType.Application.Json)
+            setBody(request.copy(clientMsgId=UUID.randomUUID().toString(),attachmentIds=ids+UUID.randomUUID()))
+        }
+        assertTrue(overflow.status.value in 400..499)
+    }
+
     private val png = byteArrayOf(
         0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,

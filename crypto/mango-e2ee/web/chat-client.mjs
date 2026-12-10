@@ -214,7 +214,7 @@ export class EncryptedChatClient {
     await this.relay.sync([group]);
   }
   async sendMedia(group, operationId, body, files, replyToId=null) {
-    if(!id(operationId)||!id(group)||typeof body!=='string'||body.length>16000||!Array.isArray(files)||files.length<1||files.length>10)throw Error('Некорректное сообщение');
+    if(!id(operationId)||!id(group)||typeof body!=='string'||body.length>16000||!Array.isArray(files)||files.length<1||files.length>20)throw Error('Некорректное сообщение');
     if(!await this.localGroup(group))throw Error('Сначала настройте защищённый чат');
     // One lock covers staging and retries across browser tabs. The key/nonce pair
     // and ciphertext are generated once and persisted before any network access.

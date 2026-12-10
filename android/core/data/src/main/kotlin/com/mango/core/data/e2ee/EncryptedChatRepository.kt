@@ -228,10 +228,16 @@ class EncryptedChatRepository @Inject constructor(
         check(json.parseToJsonElement(saved.content).jsonObject["policy_conflict"]?.jsonPrimitive?.boolean!=true) {"Другой управляющий уже изменил права. Обновите список и повторите выбор"}
     }
 
-    override suspend fun sendAttachment(group:String,uri:android.net.Uri,caption:String?):String=gate.withLock {
+    override suspend fun sendAttachment(group:String,uri:android.net.Uri,caption:String?):String = sendAttachments(group,listOf(uri),caption)
+    override suspend fun sendAttachments(group:String,uris:List<android.net.Uri>,caption:String?):String=gate.withLock {
+        require(uris.size in 1..20) { "Выберите от 1 до 20 вложений" }
         val account=owner();check(group in store.groups(account)) {"Сначала настройте защищённый чат"}
         val body=caption?.trim().orEmpty();require(body.length<=16000)
-        val operation=UUID.randomUUID().toString();val blobId=UUID.randomUUID().toString()
+        val operation=UUID.randomUUID().toString()
+        val descriptors=mutableListOf<JsonObject>()
+        val blobs=mutableListOf<JsonObject>()
+        for(uri in uris) {
+        val blobId=UUID.randomUUID().toString()
         val imported=files.import(uri,blobId,EncryptedEnvelope.MAX_ATTACHMENT_BYTES.toLong())
         try {
             val bytes=imported.file.readBytes()
@@ -243,15 +249,18 @@ class EncryptedChatRepository @Inject constructor(
                 put("key",encrypted.getValue("key"));put("nonce",encrypted.getValue("nonce"))
                 imported.width?.let {put("width",it)};imported.height?.let {put("height",it)};imported.durationMs?.let {put("durationMs",it)}
             }
+            descriptors.add(descriptor)
+            blobs.add(args("id" to blobId,"ciphertext" to encrypted.str("ciphertext")))
+        } finally { imported.file.delete() }
+        }
             val message=EncryptedEnvelope.validate(buildJsonObject {
                 put("version",1);put("id",operation);put("kind","media");put("body",body);put("replyToId",JsonNull)
-                put("createdAt",Instant.now().toString());put("attachments",JsonArray(listOf(descriptor)))
+                put("createdAt",Instant.now().toString());put("attachments",JsonArray(descriptors))
             })
-            val plan=buildJsonObject {put("message",message);put("blobs",JsonArray(listOf(args("id" to blobId,"ciphertext" to encrypted.str("ciphertext"))))) }
+            val plan=buildJsonObject {put("message",message);put("blobs",JsonArray(blobs)) }
             // SQLCipher persists file ciphertext and its secret descriptor before HTTP.
             store.stageUpload(E2eeUpload(account,operation,group,plan.toString(),System.currentTimeMillis()))
             project(account,group);operation
-        } finally { imported.file.delete() }
     }
     private suspend fun flushUploads(account:String,group:String) {
         val identity=store.existingIdentity(account)

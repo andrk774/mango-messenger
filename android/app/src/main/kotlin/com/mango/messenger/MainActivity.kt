@@ -284,13 +284,23 @@ private fun MangoApp(
                 )
             }
             composable(Routes.SETTINGS) {
-                SettingsScreen(onSignOut = onSignOut, onContacts={navController.navigate(Routes.CONTACTS)}, onNotifications={navController.navigate(Routes.NOTIFICATIONS)}, onNearby={navController.navigate(Routes.NEARBY)}, openRootRequest=settingsOpenRequest, modifier = Modifier.padding(padding))
+                SettingsScreen(onStickers={navController.navigate("sticker-chats")},onSignOut = onSignOut, onContacts={navController.navigate(Routes.CONTACTS)}, onNotifications={navController.navigate(Routes.NOTIFICATIONS)}, onNearby={navController.navigate(Routes.NEARBY)}, openRootRequest=settingsOpenRequest, modifier = Modifier.padding(padding))
             }
             composable(Routes.NEARBY) {
                 com.mango.messenger.ui.nearby.NearbyScreen(onBack={navController.popBackStack()},
                     onConversation={navController.navigate(Routes.conversation(it))},modifier=Modifier.padding(padding))
             }
 
+            composable("sticker-chats") {
+                ChatsScreen(onConversationClick={navController.navigate("sticker-conversation/"+it.id.value)},
+                    onOpenConversationById={navController.navigate("sticker-conversation/"+it)},
+                    onWelcome={navController.navigate(Routes.TASKS)},modifier=Modifier.padding(padding))
+            }
+            composable("sticker-conversation/{conversationId}") {
+                ConversationScreen(onNavigateBack=navController::popBackStack,
+                    onOpenInfo={navController.navigate(Routes.groupInfo(it))},
+                    onOpenTask={navController.navigate(Routes.taskDetails(it))},startWithStickers=true)
+            }
             composable(Routes.CONVERSATION) {
                 ConversationScreen(
                     onNavigateBack = navController::popBackStack,

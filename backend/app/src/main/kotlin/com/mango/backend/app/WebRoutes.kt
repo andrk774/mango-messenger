@@ -34,6 +34,10 @@ fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimit
         Triple("/web/gifts-ui.js","gifts-ui.js","application/javascript"),
         Triple("/web/gifts-entry.js","gifts-entry.js","application/javascript"),
         Triple("/web/image-studio.js","image-studio.js","application/javascript"),
+        Triple("/web/attachment-viewer.js","attachment-viewer.js","application/javascript"),
+        Triple("/web/attachment-viewer.css","attachment-viewer.css","text/css"),
+        Triple("/web/draft-files.js","draft-files.js","application/javascript"),
+        Triple("/web/draft-files.css","draft-files.css","text/css"),
         Triple("/web/gifts.css","gifts.css","text/css"),
         Triple("/web/workspace.js","workspace.js","application/javascript"),
         Triple("/web/workspace.css","workspace.css","text/css"),
@@ -58,7 +62,7 @@ fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimit
         val mediaHttp=mediaOrigin.replaceFirst("wss://","https://").replaceFirst("ws://","http://")
         val nonce=if(file=="index.html") java.util.Base64.getEncoder().encodeToString(ByteArray(24).also{java.security.SecureRandom().nextBytes(it)}) else ""
         val styleNonce=if(nonce.isNotEmpty()) " 'nonce-$nonce'" else ""
-        call.response.headers.append("Content-Security-Policy","default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'$styleNonce; connect-src 'self' $mediaOrigin $mediaHttp; frame-src 'self'; worker-src 'self' blob:; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors ${if(file=="call.html") "'self'" else "'none'"}; form-action 'self'")
+        call.response.headers.append("Content-Security-Policy","default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'$styleNonce; connect-src 'self' $mediaOrigin $mediaHttp; frame-src 'self' ${if(file=="web.html") "blob:" else ""}; worker-src 'self' blob:; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors ${if(file=="call.html") "'self'" else "'none'"}; form-action 'self'")
         val resource=checkNotNull(AdminService::class.java.classLoader.getResource("web/$file")).readText()
         call.respondText(if(nonce.isNotEmpty()) resource.replace("MANGO_CSP_NONCE",nonce) else resource,ContentType.parse(type))
     }

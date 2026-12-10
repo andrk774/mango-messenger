@@ -89,12 +89,10 @@
    const result=await api('/stickers/'+encodeURIComponent(item.id)+'/image');
    if(!live()||selected?.id!==target)return;
    if(sending||pending||recording||voiceFile)throw Error('Сначала завершите отправку или запись голосового сообщения');
-   const files=[...$('attachment').files];if(files.length>=10)throw Error('В сообщении уже 10 вложений');
+   const files=[...$('attachment').files];if(files.length>=20)throw Error('В сообщении уже 20 вложений');
    if(!['image/png','image/jpeg','image/gif'].includes(result.mimeType))throw Error('Неизвестный формат стикера');
    const data=bytes(result.image),extension=result.mimeType.split('/')[1];
-   const transfer=new DataTransfer();for(const file of files)transfer.items.add(file);
-   transfer.items.add(new File([data],'mango-sticker.'+extension,{type:result.mimeType}));
-   $('attachment').files=transfer.files;$('attachment').dispatchEvent(new Event('change',{bubbles:true}));
+   window.mangoAddDraftFiles([new File([data],'mango-sticker.'+extension,{type:result.mimeType})]);
    dialog.close();$('message-text').focus();toast('Стикер добавлен в черновик. Нажмите «Отправить», когда будете готовы.');
   }
   async function load(){
@@ -166,5 +164,4 @@
  shortcuts.append(btn('Мои стикеры',()=>window.mangoOpenStickers()),aiButton('Создать стикер с ИИ',()=>window.mangoOpenImageStudio()),aiButton('Создать подарок',openGift));$('chat-list').before(shortcuts);
  const menu=document.querySelector('.rail-more-menu');
  if(menu){menu.insertBefore(btn('Стикеры',()=>window.mangoOpenStickers()),$('logout'));menu.insertBefore(aiButton('Генератор стикеров',()=>window.mangoOpenImageStudio()),$('logout'));menu.insertBefore(aiButton('Генератор подарков',openGift),$('logout'));}
- const composer=node('span',undefined,'creation-composer');composer.append(btn('Стикеры',()=>window.mangoOpenStickers()),aiButton('Подарок с ИИ',openGift));document.querySelector('.compose-bottom').append(composer);
 })();

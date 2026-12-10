@@ -87,6 +87,54 @@ class OfflineSendTest {
 
     private val conversationId = ConversationId("conv-1")
 
+    @Test
+    fun `twenty attachments remain one durable message and retry preserves every upload`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = java.io.File(context.cacheDir,"batch.txt").apply { writeText("Проверка вложений") }
+        val uri = android.net.Uri.parse("content://attachment-fixture/batch.txt")
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("attachment-fixture",object:android.content.ContentProvider(){
+            override fun onCreate()=true
+            override fun getType(uri:android.net.Uri)="text/plain"
+            override fun query(uri:android.net.Uri,projection:Array<out String>?,selection:String?,selectionArgs:Array<out String>?,sortOrder:String?):android.database.Cursor =
+                android.database.MatrixCursor(arrayOf(android.provider.OpenableColumns.DISPLAY_NAME,android.provider.OpenableColumns.SIZE)).apply { addRow(arrayOf<Any>("batch.txt",source.length())) }
+            override fun openFile(uri:android.net.Uri,mode:String)=android.os.ParcelFileDescriptor.open(source,android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            override fun insert(uri:android.net.Uri,values:android.content.ContentValues?):android.net.Uri?=null
+            override fun update(uri:android.net.Uri,values:android.content.ContentValues?,selection:String?,selectionArgs:Array<out String>?)=0
+            override fun delete(uri:android.net.Uri,selection:String?,selectionArgs:Array<out String>?)=0
+        }.apply { attachInfo(context, android.content.pm.ProviderInfo().apply { authority = "attachment-fixture" }) })
+        val result=messageRepository.sendAttachments(conversationId,List(20){uri},"Один альбом")
+        assertTrue(result.toString(),result is Outcome.Success)
+        val sent=result as Outcome.Success
+        val operations = database.outboxDao().all()
+        assertEquals(21,operations.size)
+        val send = operations.single { it.opType==OpType.SEND_MESSAGE }
+        val payload = OutboxJson.decodeFromString<SendMessagePayload>(send.payloadJson)
+        assertEquals(20,payload.attachmentIds.distinct().size)
+        assertEquals(20,database.attachmentDao().forMessages(listOf(send.entityId)).size)
+        assertEquals(1,messageRepository.observeRecentMessages(conversationId,30).first().size)
+        assertEquals(OpType.UPLOAD_ATTACHMENT,database.outboxDao().nextBatch(time.nowMillis()).single().opType)
+        for(op in operations) database.outboxDao().markFailed(op.id,"Нет сети",time.nowMillis())
+        assertTrue(messageRepository.retry(sent.value) is Outcome.Success)
+        assertEquals(0,database.outboxDao().observeFailedCount().first())
+        assertEquals(operations.map {it.clientOpId}.toSet(),database.outboxDao().all().map {it.clientOpId}.toSet())
+        // Completing the chain releases exactly one next operation at a time.
+        repeat(20) {
+            database.outboxDao().unblockResolved(time.nowMillis())
+            val next=database.outboxDao().nextBatch(time.nowMillis()).single()
+            assertEquals(OpType.UPLOAD_ATTACHMENT,next.opType)
+            database.outboxDao().delete(next.id)
+        }
+        database.outboxDao().unblockResolved(time.nowMillis())
+        assertEquals(send.clientOpId,database.outboxDao().nextBatch(time.nowMillis()).single().clientOpId)
+    }
+
+    @Test
+    fun `twenty one attachments rejected before importing or queueing`() = runTest {
+        val result=messageRepository.sendAttachments(conversationId,List(21){android.net.Uri.parse("content://missing/file")},null)
+        assertTrue(result is Outcome.Failure)
+        assertTrue(database.outboxDao().all().isEmpty())
+    }
+
     @Before
     fun setUp() = runTest {
         database = Room.inMemoryDatabaseBuilder(

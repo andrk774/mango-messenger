@@ -29,6 +29,7 @@ import com.mango.core.designsystem.component.SectionHeader
 @Composable
 fun SettingsScreen(onSignOut:()->Unit,onContacts:()->Unit,onNotifications:()->Unit,
     onNearby:()->Unit,
+    onStickers:()->Unit = {},
     modifier:Modifier=Modifier,
     openRootRequest:Int=0,
     viewModel:SettingsViewModel=hiltViewModel()) {
@@ -118,6 +119,7 @@ fun SettingsScreen(onSignOut:()->Unit,onContacts:()->Unit,onNotifications:()->Un
                 SectionHeader("Возможности Mango")
                 SettingsGroup {
                 SettingsLink("Mango Premium",Icons.Default.WorkspacePremium) {page="Mango Premium"}
+                SettingsLink("Стикеры",Icons.Default.EmojiEmotions,onClick=onStickers)
                 SettingsLink("Подарки",Icons.Default.CardGiftcard) {
                     context.startActivity(android.content.Intent(context,GiftsActivity::class.java))
                 }

@@ -110,7 +110,7 @@ function renderMessages(scroll){
   const text=m.deletedAt?'Сообщение удалено':m.body||(m.type==='SYSTEM'?'Событие группы':'');if(text)box.append(linkText(text));
   if(!m.deletedAt){
    const images=node('div',undefined,'image-album'),other=node('div',undefined,'message-files');
-   for(const a of m.attachments||[]){if(/^image\/(jpeg|png|webp|gif)$/i.test(a.mimeType||''))images.append(attachmentView(a));else other.append(attachmentView(a));}
+   for(const a of m.attachments||[]){if(/^image\/(jpeg|png|webp|gif)$/i.test(a.mimeType||''))images.append(attachmentView(a,m));else other.append(attachmentView(a,m));}
    if(images.children.length){images.classList.toggle('single',images.children.length===1);box.append(images);}if(other.children.length)box.append(other);
    const menu=node('details',undefined,'message-menu'),summary=node('summary','⋯');summary.setAttribute('aria-label','Действия с сообщением');summary.title='Действия с сообщением';
    const actions=node('div',undefined,'message-actions');
@@ -162,12 +162,11 @@ function renderReply(){let preview=$('reply-preview');if(!preview){preview=node(
 async function react(m,emoji){await api('/messages/'+m.id+'/reactions',{emoji,add:!(m.reactions||[]).some(r=>r.emoji===emoji&&r.userId===me.id)},'PUT');await loadMessages();}
 function emojiPicker(onPick){const body=modal('Выберите эмоджи'),grid=node('div',undefined,'emoji-grid');for(const e of emojis)grid.append(btn(e,async()=>{$('modal').close();await onPick(e);}));body.append(grid);}
 $('emoji').onclick=()=>emojiPicker(e=>{$('message-text').value+=e;updateComposer();});
-$('attachment').onchange=()=>{const files=[...$('attachment').files];$('file-name').textContent=files.map(f=>f.name).join(' · ');if(files.length>10)toast('Выберите не больше 10 файлов');};
-async function download(a){const blob=await attachmentBlob(a),link=node('a');link.href=URL.createObjectURL(blob);link.download=a.fileName;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),10000);}
+async function download(a,cached){const blob=cached||await attachmentBlob(a),link=node('a');link.href=URL.createObjectURL(blob);link.download=a.fileName;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),10000);}
 $('composer').onsubmit=async e=>{e.preventDefault();if(sending||!selected)return;if(recording){toast('Сначала остановите запись');return;}const text=$('message-text').value.trim(),files=voiceFile?[voiceFile]:[...$('attachment').files];if(!text&&!files.length)return;
- if(files.length>10){toast('Не больше 10 файлов в одном сообщении');return;}if(files.some(f=>f.size>100*1024*1024||f.size===0)){toast('Каждый файл должен быть непустым и не больше 100 МБ');return;}
+ if(files.length>20){toast('Не больше 20 файлов в одном сообщении');return;}if(files.some(f=>f.size>100*1024*1024||f.size===0)){toast('Каждый файл должен быть непустым и не больше 100 МБ');return;}
  if(pending&&(pending.body!==text||pending.files.length!==files.length||pending.files.some((f,i)=>f.file!==files[i]))){toast('Сначала повторите предыдущую отправку без изменения текста или заново откройте чат.');return;}
- if(!pending)pending={id:crypto.randomUUID(),chatId:selected.id,body:text,replyToId:replyDraft?.id||null,files:files.map(file=>({file,id:crypto.randomUUID()}))};sending=true;const b=$('composer').querySelector('button[type="submit"]');b.disabled=true;$('message-text').disabled=true;$('attachment').disabled=true;$('pending-hint').textContent='Отправляем…';try{
+ if(!pending)pending={id:crypto.randomUUID(),chatId:selected.id,body:text,replyToId:replyDraft?.id||null,files:files.map(file=>({file,id:crypto.randomUUID()}))};sending=true;window.mangoRefreshDraftFiles?.();const b=$('composer').querySelector('button[type="submit"]');b.disabled=true;$('message-text').disabled=true;$('attachment').disabled=true;$('pending-hint').textContent='Отправляем…';try{
  const p=pending,attachmentIds=[],types=[];let type='TEXT';
  if(await protectedChatRequired(selected)){
   await window.mangoE2ee.send(selected,p);drafts.delete(p.chatId);pending=null;replyDraft=null;renderReply();clearVoice();
