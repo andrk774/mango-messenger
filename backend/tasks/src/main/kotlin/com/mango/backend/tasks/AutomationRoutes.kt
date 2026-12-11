@@ -25,14 +25,19 @@ fun Route.automationTaskRoutes(service: TaskService, database: Database,
     val ownerId = UUID.fromString(owner)
     post("/v1/automation/tasks") {
         val supplied = call.request.headers["Authorization"]?.removePrefix("Bearer ") ?: ""
-        if (!MessageDigest.isEqual(key.toByteArray(), supplied.toByteArray()))
-            throw AppException.Forbidden("Недействительный ключ интеграции")
+        if (!MessageDigest.isEqual(key.toByteArray(), supplied.toByteArray())) {
+            call.respond(HttpStatusCode.Forbidden, FormTaskError("FORBIDDEN", "Недействительный ключ интеграции"))
+            return@post
+        }
         val active = database.readOnly { connection ->
             connection.prepareStatement("SELECT 1 FROM users WHERE id=? AND deleted_at IS NULL").use {
                 it.setObject(1, ownerId); it.executeQuery().use { rows -> rows.next() }
             }
         }
-        if (!active) throw AppException.Forbidden("Получатель недоступен")
+        if (!active) {
+            call.respond(HttpStatusCode.Forbidden, FormTaskError("FORBIDDEN", "Получатель недоступен"))
+            return@post
+        }
         // Bound the stream itself, including requests without Content-Length.
         val channel = call.receiveChannel()
         val bytes = ByteArrayOutputStream()
@@ -63,3 +68,4 @@ fun Route.automationTaskRoutes(service: TaskService, database: Database,
 
 @Serializable data class FormTaskInput(val submissionId: String, val title: String, val description: String)
 @Serializable data class FormTaskReceipt(val taskId: String)
+@Serializable data class FormTaskError(val code: String, val message: String)
