@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,7 +45,7 @@ internal fun AttachmentViewer(
     var busy by remember(attachment.id) { mutableStateOf(true) }
     var error by remember(attachment.id) { mutableStateOf<String?>(null) }
     var retry by remember(attachment.id) { mutableIntStateOf(0) }
-    var text by remember(attachment.id) { mutableStateOf<String?>(null) }
+    var text by remember(attachment.id) { mutableStateOf<TextAttachmentPreview?>(null) }
     var pdfPage by remember(attachment.id) { mutableIntStateOf(0) }
     var pdfCount by remember(attachment.id) { mutableIntStateOf(0) }
     var bitmap by remember(attachment.id,pdfPage) { mutableStateOf<Bitmap?>(null) }
@@ -62,9 +63,10 @@ internal fun AttachmentViewer(
         try {
             val loaded=load(attachment) ?: error("Не удалось открыть файл")
             file=loaded
-            if(attachment.mimeType.startsWith("text/")||attachment.fileName.substringAfterLast('.').lowercase() in listOf("json","md","csv","log","xml","yaml","yml")) {
-                if(loaded.length()>1024*1024)error="Текст больше 1 МБ. Сохраните файл для просмотра."
-                else text=withContext(Dispatchers.IO){loaded.readText()}
+            if(supportsTextPreview(attachment.mimeType,attachment.fileName)) {
+                try { text=withContext(Dispatchers.IO){readTextAttachment(loaded)} }
+                catch(e:kotlinx.coroutines.CancellationException){throw e}
+                catch(_:Exception){error="Не удалось прочитать текст этого файла. Сохраните оригинал и откройте его в текстовом редакторе."}
             }
         } catch(e:kotlinx.coroutines.CancellationException){throw e}
         catch(_:Exception){error="Не удалось загрузить или расшифровать вложение."}
@@ -110,7 +112,10 @@ internal fun AttachmentViewer(
                             VoicePlayback(attachment.id.value,load={file},durationMs=attachment.durationMs)
                         }
                         bitmap!=null -> Image(bitmap!!.asImageBitmap(),"Страница ${pdfPage+1}",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
-                        text!=null -> Text(text!!,Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),color=Color.White)
+                        text!=null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                            if(text!!.truncated)Text("Показано начало файла (до 1 МБ). Сохраните оригинал, чтобы прочитать полностью.",color=Color.LightGray,modifier=Modifier.padding(bottom=12.dp))
+                            SelectionContainer { Text(text!!.text.ifEmpty { "Файл пуст" },color=Color.White) }
+                        }
                         attachment.mimeType=="application/pdf" -> CircularProgressIndicator()
                         else -> Text("Предпросмотр этого формата недоступен",Modifier.padding(24.dp),color=Color.White)
                     }
