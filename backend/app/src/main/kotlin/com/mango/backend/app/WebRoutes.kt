@@ -28,6 +28,7 @@ fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimit
         call.respondBytes(resource.readBytes(),ContentType.parse(if(file.endsWith(".wasm")) "application/wasm" else "application/javascript"))
     }
     for ((path,file,type) in listOf(
+        Triple("/web/error-report.js","error-report.js","application/javascript"),
         Triple("/web/gifts.html","gifts.html","text/html"),
         Triple("/web/e2ee-entry.js","e2ee-entry.js","application/javascript"),
         Triple("/web/gifts-page.js","gifts-page.js","application/javascript"),
