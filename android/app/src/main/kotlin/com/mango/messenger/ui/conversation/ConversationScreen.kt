@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -171,6 +172,13 @@ fun ConversationScreen(
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.addDraftFiles(uris)
     }
+    val remainingAttachments = (20 - state.draftFiles.size).coerceAtLeast(1)
+    val pickMedia = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(remainingAttachments.coerceAtLeast(2)),
+    ) { uris -> viewModel.addDraftFiles(uris) }
+    val pickSingleMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.addDraftFiles(listOf(uri))
+    }
     if (showStickers) PersonalStickerPicker(load=viewModel::personalStickers,image=viewModel::stickerImage,
         save=viewModel::saveSticker,delete=viewModel::deleteSticker,onSend=viewModel::sendUncaptionedAttachment,
         onDismiss={showStickers=false},onCreate=if(imageAiReady){{showStickers=false;showStudio=true}}else null)
@@ -290,8 +298,12 @@ fun ConversationScreen(
                 onTextChange = viewModel::onComposerChange,
                 onSend = viewModel::send,
                 onAttach = { pickFile.launch(ATTACHABLE_TYPES) },
+                onAttachMedia = {
+                    val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    if (remainingAttachments == 1) pickSingleMedia.launch(request) else pickMedia.launch(request)
+                },
                 busy = state.composerBusy,
-                hasAttachments = state.draftFiles.isNotEmpty(),
+                attachmentCount = state.draftFiles.size,
                 onEmoji = { showEmoji = true },
                 onVoiceSend = viewModel::sendUncaptionedAttachment,
                 onTools = { showTools = true },
@@ -557,7 +569,7 @@ private fun PrefetchAttachment(attachment:Attachment,enabled:Boolean,load:suspen
 }
 
 @Composable
-private fun FileAttachment(attachment: Attachment, onClick: () -> Unit) {
+internal fun FileAttachment(attachment: Attachment, onClick: () -> Unit) {
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -611,22 +623,27 @@ private fun UploadState(attachment: Attachment, modifier: Modifier = Modifier) {
 @Composable
 private fun Composer(
     text: String, canSend: Boolean, onTextChange: (String) -> Unit,
-    onSend: () -> Unit, onAttach: () -> Unit, onEmoji: () -> Unit, busy: Boolean, hasAttachments: Boolean,
+    onSend: () -> Unit, onAttach: () -> Unit, onAttachMedia: () -> Unit,
+    onEmoji: () -> Unit, busy: Boolean, attachmentCount: Int,
     onVoiceSend: suspend (android.net.Uri) -> Boolean,
     onTools: () -> Unit,
 ) {
+        var attachMenu by remember { mutableStateOf(false) }
+        val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        val hasAttachments = attachmentCount > 0
+        if (attachMenu) AttachmentPickerSheet(
+            selectedCount = attachmentCount,
+            onMedia = { attachMenu = false; onAttachMedia() },
+            onFile = { attachMenu = false; onAttach() },
+            onTools = { attachMenu = false; onTools() },
+            onDismiss = { attachMenu = false },
+        )
         Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=10.dp,vertical=8.dp)) {
             VoiceComposer(onSend = onVoiceSend, showRecordButton = text.isBlank() && !hasAttachments && !busy) {
               Surface(modifier=Modifier.weight(1f),shape=RoundedCornerShape(26.dp),color=MaterialTheme.colorScheme.surface.copy(alpha=.86f)) {
                Row(verticalAlignment=Alignment.CenterVertically) {
-                var attachMenu by remember { mutableStateOf(false) }
-                Box {
-                 IconButton(onClick = {attachMenu=true},enabled=!busy) { Icon(Icons.Outlined.AttachFile, "Прикрепить") }
-                 androidx.compose.material3.DropdownMenu(expanded=attachMenu,onDismissRequest={attachMenu=false}) {
-                  androidx.compose.material3.DropdownMenuItem(text={Text("Фото или файл")},onClick={attachMenu=false;onAttach()})
-                  androidx.compose.material3.DropdownMenuItem(text={Text("Задача и помощь ИИ")},onClick={attachMenu=false;onTools()})
-                  androidx.compose.material3.DropdownMenuItem(text={Text("Эмоджи")},onClick={attachMenu=false;onEmoji()})
-                 }
+                IconButton(onClick = { keyboard?.hide(); attachMenu = true }, enabled = !busy) {
+                    Icon(Icons.Outlined.AttachFile, "Прикрепить")
                 }
                 androidx.compose.foundation.text.BasicTextField(value = text, onValueChange = onTextChange, enabled=!busy,
                     modifier = Modifier.weight(1f).heightIn(min=48.dp).padding(vertical = 13.dp), maxLines = 5,

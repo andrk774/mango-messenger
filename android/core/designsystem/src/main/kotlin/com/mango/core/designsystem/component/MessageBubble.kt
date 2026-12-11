@@ -106,8 +106,10 @@ fun MessageBubble(
             modifier = Modifier
                 .widthIn(max = 320.dp)
                 .width(IntrinsicSize.Max)
-                .clip(shape)
-                .background(bubbleColor)
+                // A message can exceed the viewport by many screens. A single
+                // clipped graphics layer then loses hit-testing on Android.
+                // The background draws the outline; media clips its own tiles.
+                .background(bubbleColor, shape)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
                 .semantics { contentDescription = accessibilityLabel },
         ) {
