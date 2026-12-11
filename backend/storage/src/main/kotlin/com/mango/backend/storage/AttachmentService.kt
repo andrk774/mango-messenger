@@ -159,6 +159,10 @@ class AttachmentService(
             withContext(Dispatchers.IO) { storage.write(record.storageKey, content, record.sizeBytes) }
         } catch (_: BlobTooLargeException) {
             throw AppException.PayloadTooLarge("Размер больше заявленного")
+        } catch (e: AppException.UnsupportedMediaType) {
+            database.transaction { repository.markRejected(it, attachmentId) }
+            log.warn("attachment {} rejected by antivirus", attachmentId)
+            throw e
         }
 
         // Неполный файл или повреждение в пути — ошибка передачи, а не

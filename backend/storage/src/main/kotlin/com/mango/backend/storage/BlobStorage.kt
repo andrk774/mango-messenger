@@ -1,5 +1,7 @@
 package com.mango.backend.storage
 
+import com.mango.backend.common.Antivirus
+
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -52,7 +54,10 @@ interface BlobStorage {
  * нескольких экземплярах каталог должен быть общим томом, а лучше —
  * заменён на S3-совместимую реализацию.
  */
-class FileSystemBlobStorage(private val root: Path) : BlobStorage {
+class FileSystemBlobStorage @JvmOverloads constructor(
+    private val root: Path,
+    private val scan: (InputStream, Long) -> Unit = Antivirus::scan,
+) : BlobStorage {
 
     init {
         Files.createDirectories(root)
@@ -91,6 +96,9 @@ class FileSystemBlobStorage(private val root: Path) : BlobStorage {
                     out.write(buffer, 0, read)
                 }
             }
+            // Private .part file is quarantined until the scanner explicitly
+            // accepts it. An error never replaces a previously published blob.
+            Files.newInputStream(temp).use { scan(it, total) }
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temp)

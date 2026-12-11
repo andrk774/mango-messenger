@@ -156,6 +156,7 @@ class GiftService(private val db:Database,private val generator:suspend(UUID,Jso
    val response=generator(actor,buildJsonObject {put("id",id.toString());put("prompt",prompt)})
    val raw=Base64.getDecoder().decode(response["image"]!!.jsonPrimitive.content)
    if(raw.size>9_000_000)throw AppException.BadRequest("Изображение слишком большое")
+   com.mango.backend.common.Antivirus.scan(raw)
    val png=ImageIO.createImageInputStream(raw.inputStream()).use {input->
     val readers=ImageIO.getImageReaders(input);if(!readers.hasNext())throw AppException.BadRequest("ИИ вернул неверное изображение")
     val reader=readers.next()
