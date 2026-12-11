@@ -11,7 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -26,7 +25,7 @@ internal fun validateImagePrompt(prompt:String):String = prompt.trim().also {
 class ImageGenerationStore(private val db:Database) {
     private val key = SmtpCipher.readKey(System.getenv("MANGO_CALLS_KEY_FILE")?.takeIf { java.nio.file.Files.isRegularFile(java.nio.file.Path.of(it)) })
     private val cipher = SmtpCipher(key?.let { MessageDigest.getInstance("SHA-256").digest("mango-image-ai-v1".toByteArray()+it) }, "")
-    private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()
+    private val client = imageAiHttpClient(System.getenv("MANGO_OPENAI_PROXY_HOST"), System.getenv("MANGO_OPENAI_PROXY_PORT"))
     suspend fun current():JsonObject = db.readOnly { c -> c.queryOne("SELECT cipher FROM ai_image_settings WHERE id=1") {
         kotlinx.serialization.json.Json.parseToJsonElement(cipher.decrypt(it.getString(1))).jsonObject
     } } ?: buildJsonObject { put("enabled",false);put("model","gpt-image-1.5") }
@@ -84,7 +83,8 @@ class ImageGenerationStore(private val db:Database) {
             try {
                 val response=client.send(request,HttpResponse.BodyHandlers.ofInputStream())
                 val bytes=response.body().use {it.readNBytes(12_000_001)}
-                if(response.statusCode()!=200 || bytes.size>12_000_000)throw AppException.Unavailable("ИИ не создал изображение. Проверьте лимит и настройки сервиса")
+                if(response.statusCode()!=200)throw imageProviderFailure(response.statusCode(),bytes)
+                if(bytes.size>12_000_000)throw AppException.Unavailable("ИИ не создал изображение. Проверьте лимит и настройки сервиса")
                 val image=kotlinx.serialization.json.Json.parseToJsonElement(String(bytes,Charsets.UTF_8)).jsonObject["data"]!!.jsonArray.first().jsonObject["b64_json"]!!.jsonPrimitive.content
                 buildJsonObject {put("image",image)}
             } catch(e:AppException){throw e} catch(_:Exception){throw AppException.Unavailable("Не удалось получить изображение от ИИ")}

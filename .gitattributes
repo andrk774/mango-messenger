@@ -1,0 +1,3 @@
+# Crypto provenance hashes must be identical on Windows and Linux.
+crypto/mango-e2ee/** text eol=lf
+crypto/mango-e2ee/build/** -text
