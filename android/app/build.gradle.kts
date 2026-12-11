@@ -88,8 +88,8 @@ android {
 
     defaultConfig {
         applicationId = "com.mango.messenger"
-        versionCode = 12
-        versionName = "0.1.5-e2ee-preview.7"
+        versionCode = 13
+        versionName = "0.1.5-e2ee-preview.8"
 
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         buildConfigField("String", "SERVER_FALLBACK_IP", "\"$serverFallbackIp\"")

@@ -65,14 +65,14 @@
   const add=node('button','Добавить в мои стикеры','sticker-primary');add.type='submit';
   form.append(upload,titleLabel,add,node('p','В чат ничего не отправится до нажатия «Отправить».','muted'));root.append(form);
   const ai=node('section',undefined,'sticker-ai');ai.hidden=!ready;
-  ai.append(node('h3','Создать с ИИ'),node('p','Опишите персонажа, эмоцию и стиль. Готовую картинку можно добавить в ваш набор.','muted'));
+  ai.append(node('h3','Стикер с ИИ'),node('p','Опишите персонажа, эмоцию и стиль. Готовую картинку можно добавить в ваш набор.','muted'));
   const aiForm=node('form'),promptLabel=node('label','Описание стикера'),prompt=node('textarea');prompt.rows=3;prompt.minLength=3;prompt.maxLength=1500;prompt.required=true;prompt.value=s.prompt;promptLabel.append(prompt);
   const generate=node('button','Сгенерировать стикер','sticker-primary');generate.type='submit';
   aiForm.append(promptLabel,generate,node('p','Провайдер ИИ получит только описание, без переписки. До 5 запросов за 24 часа вместе с подарками; неудачные запросы тоже учитываются.','small muted'));ai.append(aiForm);root.append(ai);
   let shown=null;
   function draw(){
    if(!live())return;
-   const busy=s.busy||s.generating;fileInput.disabled=busy;title.disabled=busy;prompt.disabled=busy;
+   const busy=s.busy||s.generating;fileInput.disabled=busy;title.disabled=busy;prompt.disabled=busy;aiForm.setAttribute('aria-busy',String(s.generating));
    title.value=s.title;add.disabled=busy||!s.file||!s.title.trim();add.textContent=s.busy?'Добавляем…':'Добавить в мои стикеры';
    generate.disabled=busy||!ready||s.prompt.trim().length<3;generate.textContent=s.generating?'Создаём стикер…':'Сгенерировать стикер';
    ai.hidden=!ready;error.textContent=s.error;error.hidden=!s.error;
@@ -147,14 +147,15 @@
     s.notice='Стикер готов. Нажмите «Добавить в мои стикеры», чтобы сохранить его в наборе.';
     if(live())form.scrollIntoView({block:'nearest'});
    }catch(e){if(state===s&&epoch===version){s.error=e.message+' Новый запуск расходует ещё один запрос из лимита.';if(e.status===503)void window.mangoCheckImageAI(true);}}
-   finally{if(state===s&&epoch===version){s.generating=false;redraw?.();}}
+   finally{if(state===s&&epoch===version){s.generating=false;redraw?.();if(live()&&s.error)error.scrollIntoView({block:'nearest'});}}
   };
   function dispose(){
    disposed=true;listRun++;for(const url of urls)URL.revokeObjectURL(url);urls.clear();
-   if(redraw===draw)redraw=null;if(refreshLibrary===load)refreshLibrary=null;dialog.classList.remove('image-studio-modal');root.classList.remove('sticker-studio');dialog.removeEventListener('close',dispose);
+   if(redraw===draw)redraw=null;if(refreshLibrary===load)refreshLibrary=null;dialog.classList.remove('image-studio-modal');root.classList.remove('sticker-studio');dialog.removeEventListener('close',onClose);
    if(window.mangoDisposeImageStudio===dispose)window.mangoDisposeImageStudio=null;
   }
-  window.mangoDisposeImageStudio=dispose;dialog.addEventListener('close',dispose);refreshLibrary=load;draw();void load();
+  const onClose=()=>{if(!dialog.open)dispose();};
+  window.mangoDisposeImageStudio=dispose;dialog.addEventListener('close',onClose);refreshLibrary=load;draw();void load();
   void window.mangoCheckImageAI().then(enabled=>{if(live()&&focusAI&&enabled){ai.scrollIntoView({block:'nearest'});prompt.focus();}});
  };
  window.mangoOpenImageStudio=()=>window.mangoOpenStickers(true);
