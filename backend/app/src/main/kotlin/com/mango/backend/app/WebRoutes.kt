@@ -77,6 +77,7 @@ fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimit
             val encoded=call.receive<JsonObject>()["image"]?.jsonPrimitive?.content.orEmpty()
             if(encoded.length !in 1..350_000) throw AppException.BadRequest("Выберите изображение до 250 КБ")
             val bytes=try { java.util.Base64.getDecoder().decode(encoded) } catch(e:IllegalArgumentException) {throw AppException.BadRequest("Некорректное изображение")}
+            com.mango.backend.common.Antivirus.scan(bytes)
             val canonical=try {
                 javax.imageio.ImageIO.createImageInputStream(bytes.inputStream()).use { input ->
                     val readers=javax.imageio.ImageIO.getImageReaders(input)

@@ -40,6 +40,7 @@ internal fun canonicalSticker(encoded:String):CanonicalSticker {
     try {
         val bytes=Base64.getDecoder().decode(encoded)
         if(bytes.size>STICKER_SIZE)throw AppException.PayloadTooLarge("Размер стикера превышает 10 МБ")
+        com.mango.backend.common.Antivirus.scan(bytes)
         return ImageIO.createImageInputStream(bytes.inputStream()).use {input ->
             val readers=ImageIO.getImageReaders(input)
             require(readers.hasNext())

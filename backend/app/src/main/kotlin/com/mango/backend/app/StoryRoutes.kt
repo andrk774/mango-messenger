@@ -38,6 +38,7 @@ internal fun canonicalStoryImage(encoded:String):ByteArray {
     if(encoded.length !in 1..2_000_000) throw AppException.BadRequest("Изображение слишком большое")
     try {
         val bytes=Base64.getDecoder().decode(encoded)
+        Antivirus.scan(bytes)
         return ImageIO.createImageInputStream(bytes.inputStream()).use { input ->
             val readers=ImageIO.getImageReaders(input)
             require(readers.hasNext())
@@ -54,7 +55,8 @@ internal fun canonicalStoryImage(encoded:String):ByteArray {
                 }
             } finally {reader.dispose()}
         }
-    } catch(e:Exception) {throw AppException.BadRequest("Нужно фото до 1440 × 1920 и 1,5 МБ")}
+    } catch(e:AppException) {throw e}
+    catch(e:Exception) {throw AppException.BadRequest("Нужно фото до 1440 × 1920 и 1,5 МБ")}
 }
 
 fun Route.storyRoutes(db:Database) {
