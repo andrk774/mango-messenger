@@ -95,6 +95,37 @@ async function loadMessages(scroll=false,before){
  }
 }
 function linkText(text){const n=node('div',undefined,'body'),re=/https?:\/\/[^\s<>]+/gi;let last=0;for(const match of (text||'').matchAll(re)){n.append(document.createTextNode(text.slice(last,match.index)));const url=match[0].replace(/[.,;!?]+$/,'');const a=node('a',url);a.href=url;a.target='_blank';a.rel='noopener noreferrer';n.append(a,document.createTextNode(match[0].slice(url.length)));last=match.index+match[0].length;}n.append(document.createTextNode((text||'').slice(last)));return n;}
+// Local extractive notes. No text leaves the browser.
+function meetingNotes(items){
+ const decisions=[],tasks=[],other=[];
+ for(const m of items){
+  if(m.encrypted||m.historyOrigin||m.deletedAt||m.type==='SYSTEM'||!m.body?.trim())continue;
+  const text=m.body.toLowerCase();
+  let marked=false;
+  if(/решили|договорились|утвердили|согласовали|итог:|\b(decided|agreed|approved)\b/.test(text)){decisions.push(m);marked=true;}
+  if(/задача|надо |нужно |поручаю|сделаю|подготовить|ответственн|\b(todo|action item|deadline|will)\b/.test(text)){tasks.push(m);marked=true;}
+  if(!marked)other.push(m);
+ }
+ return {decisions,tasks,other:other.slice(-3)};
+}
+function showMeetingNotes(end){
+ const id=selected?.id,version=epoch;
+ const input=[...messages.values()].filter(m=>m.seq<=end.seq).sort((a,b)=>a.seq-b.seq).slice(-100);
+ const notes=meetingNotes(input),body=modal('Итоги обсуждения');
+ body.append(node('p','До 100 загруженных сообщений по выбранное включительно. Подборка по словам на устройстве, без отправки ИИ. Проверьте решения и сроки.','muted'));
+ for(const [label,rows] of [['Решения',notes.decisions],['Задачи',notes.tasks],['Последние реплики',notes.other]]){
+  body.append(node('h3',label));if(!rows.length)body.append(node('p','Нет подходящих сообщений'));
+  for(const m of rows){
+   const current=()=>epoch===version&&id===selected?.id&&messages.get(m.id)?.body===m.body&&!messages.get(m.id)?.deletedAt;
+   const item=node('article');item.append(node('strong',m.senderName||'Участник'),node('p',m.body),btn('К сообщению',()=>{
+    if(!current())return toast('Сообщение недоступно');
+    $('modal').close();document.querySelector('[data-message-id="'+CSS.escape(String(m.id))+'"]')?.scrollIntoView({block:'center'});
+   }));
+   if(rows===notes.tasks)item.append(btn('Создать задачу',()=>current()?newTask(m):toast('Сообщение недоступно')));
+   body.append(item);
+  }
+ }
+}
 function renderMessages(scroll){
  const list=$('messages'),nearBottom=list.scrollHeight-list.scrollTop-list.clientHeight<100,previousHeight=list.scrollHeight,previousTop=list.scrollTop;
  const openMenus=new Set([...list.querySelectorAll('.message-menu[open]')].map(menu=>menu.closest('.message').dataset.messageId));
@@ -115,6 +146,7 @@ function renderMessages(scroll){
    const menu=node('details',undefined,'message-menu'),summary=node('summary','⋯');summary.setAttribute('aria-label','Действия с сообщением');summary.title='Действия с сообщением';
    const actions=node('div',undefined,'message-actions');
    const action=(title,fn)=>btn(title,async()=>{menu.open=false;await fn();});
+   if(window.meetingNotesEnabled&&!m.encrypted&&!m.historyOrigin&&m.body)actions.append(action('Итоги обсуждения',()=>showMeetingNotes(m)));
    if(!m.historyOrigin)actions.append(action('Ответить',()=>setReply(m)));
    actions.append(action('Копировать',async()=>{await navigator.clipboard.writeText(m.body||'');toast('Текст скопирован');}));if(!m.encrypted)actions.append(action('＋ Реакция',()=>emojiPicker(e=>react(m,e))),action('В задачу',()=>newTask(m)));
    if(m.type!=='SYSTEM'&&!m.encrypted){

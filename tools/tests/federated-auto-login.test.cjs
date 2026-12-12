@@ -3,7 +3,7 @@ const {test}=require('node:test');const assert=require('node:assert/strict');con
 const source=fs.readFileSync('backend/app/src/main/resources/web/federated-auth.js','utf8');
 async function run(state,{attempted=false,manual=false,auto=true}={}) {
  const redirects=[];const storage=new Map(attempted?[['mango-auto-login-attempted','1']]:[]);
- const element=()=>({style:{},before(){},append(){}});
+ const element=()=>({style:{},after(){},append(){}});
  const context={document:{createElement:element,getElementById:element,querySelectorAll:()=>[]},fetch:async()=>({ok:true,json:async()=>({autoLogin:auto,mango:true,localLogin:true})}),window:{mangoInitialSession:Promise.resolve(state)},location:{search:manual?'?manual':'',assign:u=>redirects.push(u)},URLSearchParams,sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}};
  await vm.runInNewContext(source,context);return redirects;
 }

@@ -71,7 +71,7 @@ class TextAiStore internal constructor(private val db:Database,
   textAiEndpoint(mode,provider,gateway)
   val old=current();val secret=if(b["clear_key"]?.jsonPrimitive?.booleanOrNull==true)"" else b.str("key").ifBlank{old.str("key")}
   if(secret.length>4096||secret.contains('\r')||secret.contains('\n')||(mode!="off"&&(secret.isBlank()||model.isBlank())))throw AppException.BadRequest("Укажите ключ и модель")
-  val d=buildJsonObject{put("mode",mode);put("provider",provider);put("model",model);put("key",secret);put("allow_users",b["allow_users"]?.jsonPrimitive?.booleanOrNull==true);put("monthly_microusd",monthly);put("request_microusd",reserve)}
+  val d=buildJsonObject{put("meeting_notes",b["meeting_notes"]?.jsonPrimitive?.booleanOrNull!=false);put("mode",mode);put("provider",provider);put("model",model);put("key",secret);put("allow_users",b["allow_users"]?.jsonPrimitive?.booleanOrNull==true);put("monthly_microusd",monthly);put("request_microusd",reserve)}
   db.transaction{c->admin.requireAdmin(c,actor,"manage");c.update("INSERT INTO ai_text_settings(id,cipher) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET cipher=excluded.cipher",cipher.encrypt(d.toString()));c.update("INSERT INTO admin_audit(actor_id,action,target,detail) VALUES(?,?,?,?)",actor,"AI_TEXT_SETTINGS","server","mode=$mode")}
  }
  suspend fun allowed(actor:UUID,admin:AdminService,d:JsonObject):Boolean {
@@ -120,7 +120,7 @@ fun Route.textAiRoutes(db:Database,admin:AdminService){
   get("/v1/admin/text-ai"){admin.authorize(callerIdentity().userId,"manage");call.response.headers.append("Cache-Control","no-store");call.respond(store.settings())}
   post("/v1/admin/text-ai"){val actor=callerIdentity().userId;admin.authorize(actor,"manage");store.save(actor,admin,call.receive());call.respond(store.settings())}
   post("/v1/admin/text-ai/test"){val actor=callerIdentity().userId;admin.authorize(actor,"manage");call.respond(store.generate(actor,admin,buildJsonObject{},true))}
-  get("/v1/ai/text/status"){call.response.headers.append("Cache-Control","no-store");call.respond(buildJsonObject{put("text",store.allowed(callerIdentity().userId,admin,store.current()))})}
+  get("/v1/ai/text/status"){call.response.headers.append("Cache-Control","no-store");val d=store.current();call.respond(buildJsonObject{put("meeting_notes",d["meeting_notes"]?.jsonPrimitive?.booleanOrNull!=false);put("text",store.allowed(callerIdentity().userId,admin,d))})}
   post("/v1/ai/text"){call.response.headers.append("Cache-Control","no-store");call.respond(store.generate(callerIdentity().userId,admin,call.receive()))}
  }
 }
