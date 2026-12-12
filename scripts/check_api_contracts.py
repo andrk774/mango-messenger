@@ -57,12 +57,14 @@ for (method,path),op in operations.items():
 
 base=root/'backend/app/src/main/kotlin/com/mango/backend/app'
 expected=set()
-for name in ['AdminRoutes.kt','CallRoutes.kt','CallSettings.kt']:
+for name in ['AdminRoutes.kt','CallRoutes.kt','CallSettings.kt','BackupRoutes.kt']:
     source=(base/name).read_text(encoding='utf-8')
     for method,path in re.findall(r'\b(get|post|put|patch|delete)\("(/[^"\n]+)"\)',source):
         if name=='AdminRoutes.kt' and not path.startswith('/v1/'):
             path='/v1/admin'+path
         expected.add((method,path))
+automation=root/'backend/tasks/src/main/kotlin/com/mango/backend/tasks/AutomationRoutes.kt'
+expected.update(re.findall(r'\b(get|post|put|patch|delete)\("(/[^"\n]+)"\)', automation.read_text(encoding='utf-8')))
 for prefix in ['/v1/support','/v1/admin/support']:
     expected|={('get',prefix),('get',prefix+'/{id}'),('post',prefix+'/{id}/reply')}
 expected|={('post','/v1/support'),('post','/v1/admin/support/{id}/status')}
