@@ -2,14 +2,16 @@ openapi: 3.1.0
 
 info:
   title: Mango Messenger API
-  version: 0.1.0-draft
+  version: 0.1.0-reviewed-20261212
   description: |
     API мессенджера Mango с интегрированным управлением задачами.
 
-    **Статус: черновик контракта (Этап 1).** Реализация — Этап 3–6.
-    Документ описывает согласованный контракт, по которому строится клиент;
-    расхождения между этим файлом и реализацией будут проверяться
-    контрактным тестом.
+    Документ описывает часть работающего API. `x-implemented: true` отмечает
+    операции, сверенные с исходниками; отсутствие отметки не означает отсутствие
+    обработчика. Полный список административных и дополнительных маршрутов
+    ещё не включён. Генераторы, стикеры и диагностика сверены 12 декабря 2026.
+    Примеры содержат только вымышленные данные. Состояние проверки:
+    `docs/api/REVIEW_2026-12-12.md`.
 
     ## Идемпотентность
 
@@ -43,6 +45,7 @@ tags:
   - name: tasks
   - name: stickers
   - name: image-ai
+  - name: gifts
   - name: attachments
   - name: sync
   - name: notifications
@@ -136,6 +139,7 @@ paths:
                 password: { type: string, minLength: 10, maxLength: 128 }
                 displayName: { type: string, minLength: 1, maxLength: 64 }
                 username: { type: string, pattern: '^[A-Za-z0-9_]{3,32}$' }
+            example: {"email": "user@example.org", "password": "Example-only-Change-This-2026!", "displayName": "Алексей", "username": "alex_demo"}
       responses:
         '202':
           description: |
@@ -168,6 +172,7 @@ paths:
               properties:
                 email: { type: string, format: email }
                 token: { type: string }
+            example: {"email": "user@example.org", "token": "REPLACE_WITH_EMAIL_TOKEN"}
       responses:
         '200': { description: Email подтверждён }
         '400': { description: Токен недействителен или истёк }
@@ -189,6 +194,7 @@ paths:
                 email: { type: string, format: email }
                 password: { type: string }
                 device: { $ref: '#/components/schemas/DeviceInfo' }
+            example: {"email": "user@example.org", "password": "Example-only-Change-This-2026!", "device": {"platform": "WEB", "model": "Browser", "appVersion": "0.1.4"}}
       responses:
         '200':
           description: Выдана пара токенов
@@ -229,6 +235,7 @@ paths:
               required: [refreshToken]
               properties:
                 refreshToken: { type: string }
+            example: {"refreshToken": "REPLACE_WITH_REFRESH_TOKEN"}
       responses:
         '200':
           content:
@@ -260,6 +267,7 @@ paths:
               required: [email]
               properties:
                 email: { type: string, format: email }
+            example: {"email": "user@example.org"}
       responses:
         '202':
           description: |
@@ -283,8 +291,9 @@ paths:
                 email: { type: string, format: email }
                 token: { type: string }
                 newPassword: { type: string, minLength: 10 }
+            example: {"email": "user@example.org", "token": "REPLACE_WITH_RESET_TOKEN", "newPassword": "Example-only-New-Password-2026!"}
       responses:
-        '200': { description: Пароль изменён, все сессии отозваны }
+        '200': { description: "Пароль изменён, все сессии отозваны" }
         '400': { description: Токен недействителен или истёк }
 
   /v1/auth/sessions:
@@ -338,6 +347,7 @@ paths:
                 username: { type: string, pattern: '^[a-zA-Z0-9_]{3,32}$' }
                 bio: { type: string, maxLength: 280 }
                 privacy: { $ref: '#/components/schemas/PrivacySettings' }
+            example: {"displayName": "Алексей", "bio": "Моя страница"}
       responses:
         '200':
           content:
@@ -385,6 +395,7 @@ paths:
               properties:
                 provider: { type: string, enum: [FCM] }
                 token: { type: string, maxLength: 4096 }
+            example: {"provider": "FCM", "token": "REPLACE_WITH_DEVICE_FCM_TOKEN"}
       responses:
         '204': { description: Токен сохранён }
         '409': { description: Сессия не связана с устройством — нужен вход со сведениями об устройстве }
@@ -437,6 +448,7 @@ paths:
                   type: array
                   items: { type: string, format: uuid }
                 title: { type: string, maxLength: 128 }
+            example: {"type": "GROUP", "memberIds": ["019a1234-0000-7000-8000-000000000002"], "title": "Команда проекта"}
       responses:
         '200':
           content:
@@ -468,6 +480,7 @@ paths:
               required: [title]
               properties:
                 title: { type: string, minLength: 1, maxLength: 128 }
+            example: {"title": "План работ"}
       responses:
         '200':
           content:
@@ -520,6 +533,7 @@ paths:
                   type: array
                   items: { type: string, format: uuid }
                   maxItems: 200
+            example: {"userIds": ["019a1234-0000-7000-8000-000000000002"]}
       responses:
         '200':
           content:
@@ -577,6 +591,7 @@ paths:
               required: [role]
               properties:
                 role: { type: string, enum: [OWNER, ADMIN, MEMBER] }
+            example: {"role": "ADMIN"}
       responses:
         '200':
           content:
@@ -602,6 +617,7 @@ paths:
               required: [seq]
               properties:
                 seq: { type: integer, format: int64 }
+            example: {"seq": 42}
       responses:
         '204':
           description: |
@@ -658,13 +674,14 @@ paths:
                 replyToId: { type: string, format: uuid, nullable: true }
                 attachmentIds:
                   type: array
-                  maxItems: 10
+                  maxItems: 20
                   items: { type: string, format: uuid }
                   description: |
                     Загруженные вызывающим для этого чата и прошедшие проверку
                     вложения. Обязательны для IMAGE/VIDEO/VOICE/FILE, запрещены
                     для TEXT. Привязываются в той же транзакции; не привязалось
                     хоть одно — 422, сообщение не создаётся.
+            example: {"clientMsgId": "019a1234-0000-7000-8000-000000000001", "type": "TEXT", "body": "Привет!"}
       responses:
         '201':
           content:
@@ -697,6 +714,7 @@ paths:
               required: [body]
               properties:
                 body: { type: string, maxLength: 8192 }
+            example: {"body": "Уточнённый текст сообщения"}
       responses:
         '200':
           content:
@@ -735,6 +753,7 @@ paths:
               properties:
                 emoji: { type: string, enum: ['👍', '👎', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎉', '👏', '😍', '🥰', '😊', '😁', '😎', '🤔', '😅', '😭', '😡', '🤯', '💯', '✅', '💪', '🤝', '👀', '🚀', '⭐', '💔', '🤗', '🫡'] }
                 add: { type: boolean }
+            example: {"emoji": "👍", "add": true}
       responses:
         '200':
           description: Сообщение с актуальным списком реакций
@@ -797,6 +816,7 @@ paths:
                   type: array
                   items: { type: string, format: uuid }
                   description: Только участники чата
+            example: {"taskId": "019a1234-0000-7000-8000-000000000001", "title": "Подготовить документ", "priority": "MEDIUM", "assigneeIds": ["019a1234-0000-7000-8000-000000000002"]}
       responses:
         '201':
           content:
@@ -861,6 +881,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CreateTaskRequest' }
+            example: {"taskId": "019a1234-0000-7000-8000-000000000001", "title": "Подготовить документ", "description": "Проверить структуру и источники", "priority": "MEDIUM"}
       responses:
         '201':
           content:
@@ -929,6 +950,7 @@ paths:
                   type: object
                   additionalProperties: { type: integer, format: int64 }
                   description: Метки времени локального изменения по полям, epoch millis
+            example: {"baseVersion": 3, "changedFields": {"status": "DONE", "priority": "HIGH"}, "fieldTimestamps": {"status": 1797062400000, "priority": 1797062400000}}
       responses:
         '200':
           content:
@@ -979,6 +1001,7 @@ paths:
               properties:
                 add: { type: array, items: { type: string, format: uuid } }
                 remove: { type: array, items: { type: string, format: uuid } }
+            example: {"add": ["019a1234-0000-7000-8000-000000000002"], "remove": []}
       responses:
         '200':
           content:
@@ -1023,6 +1046,7 @@ paths:
               properties:
                 clientOpId: { type: string, maxLength: 64 }
                 body: { type: string, maxLength: 4096 }
+            example: {"clientOpId": "019a1234-0000-7000-8000-000000000001", "body": "Документ готов к проверке"}
       responses:
         '201':
           content:
@@ -1098,6 +1122,7 @@ paths:
                 width: { type: integer, nullable: true }
                 height: { type: integer, nullable: true }
                 durationMs: { type: integer, nullable: true }
+            example: {"attachmentId": "019a1234-0000-7000-8000-000000000001", "conversationId": "019a1234-0000-7000-8000-000000000002", "mimeType": "text/plain", "fileName": "hello.txt", "sizeBytes": 12, "checksumSha256": "4d70e57d9ddf4eab754c4e775d5bd8a0ccae18fc3e94db345f7ad5e73d8c5102"}
       responses:
         '201':
           content:
@@ -1110,7 +1135,7 @@ paths:
               schema: { $ref: '#/components/schemas/UploadTicket' }
           description: Повтор — разрешение для уже заявленного файла
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { description: Идентификатор уже использован для другого файла, или файл отклонён }
+        '409': { description: "Идентификатор уже использован для другого файла, или файл отклонён" }
         '413': { description: Превышен допустимый размер }
         '415': { description: Недопустимый тип файла }
         '429': { description: Слишком много непривязанных разрешений }
@@ -1139,6 +1164,7 @@ paths:
         content:
           application/octet-stream:
             schema: { type: string, format: binary }
+            example: "Hello Mango\n"
       responses:
         '204': { description: Файл принят }
         '400': { description: Размер или контрольная сумма не совпали }
@@ -1165,7 +1191,7 @@ paths:
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
-        '403': { description: Ссылка недействительна, истекла или файл недоступен }
+        '403': { description: "Ссылка недействительна, истекла или файл недоступен" }
 
   /v1/attachments/{attachmentId}/url:
     get:
@@ -1340,6 +1366,100 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /v1/ai/images:
+    post:
+      x-implemented: true
+      tags: [image-ai]
+      summary: Создать изображение для стикера
+      description: |
+        Нужен активный аккаунт с подтверждённой почтой и включённый генератор.
+        Описание отправляется настроенному провайдеру изображений. До 5 попыток
+        за скользящие 24 часа на аккаунт, совместно с генерацией подарков.
+        Ошибка провайдера тоже расходует попытку. Ответ 429 приложения означает,
+        что провайдер не вызывался; его собственные ограничения возвращаются как 503.
+        Поле id резервируется до обращения к провайдеру. Повтор занятого UUID
+        даёт 409 (при исчерпанной квоте сначала 429), без повторного вызова ИИ.
+        Idempotency-Key не используется. Автоматически повторять генерацию нельзя.
+        Результат — base64 PNG, без data URI. Он не сохраняется в каталог сам:
+        для сохранения клиент отдельно вызывает POST /v1/stickers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImageGenerationRequest' }
+            example: { id: '00000000-0000-4000-8000-000000000081', prompt: 'Маленький оранжевый фрукт на прозрачном фоне' }
+      responses:
+        '200':
+          description: Изображение создано; это ещё не сохранённый стикер
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [image]
+                properties:
+                  image: { type: string, contentEncoding: base64, description: "PNG, без префикса data URI" }
+        '400': { $ref: '#/components/responses/ImageBadRequest' }
+        '401': { $ref: '#/components/responses/StickerUnauthorized' }
+        '403': { $ref: '#/components/responses/ImageForbidden' }
+        '409': { $ref: '#/components/responses/ImageConflict' }
+        '429': { $ref: '#/components/responses/ImageQuota' }
+        '503': { $ref: '#/components/responses/ImageUnavailable' }
+
+  /v1/gifts/generate:
+    post:
+      x-implemented: true
+      tags: [gifts, image-ai]
+      summary: Создать дизайн коллекционного подарка
+      description: |
+        Активный аккаунт с подтверждённой почтой. Использует общий лимит генерации
+        изображений: 5 попыток за 24 часа. Имя и описание обрезаются по краям.
+        Ответ провайдера проходит антивирусную проверку и декодирование; сервер
+        сохраняет PNG 512×512. Создаётся дизайн ценой 100 баллов и тиражом 1,
+        но подарок не покупается, не отправляется и баланс не списывается.
+        Повтор с тем же UUID, автором, именем и описанием готового дизайна
+        возвращает его designId без повторной генерации. Другие данные,
+        выполняющийся или неудачный предыдущий запрос дают 409.
+        Idempotency-Key не применяется. После неизвестного исхода сначала
+        проверьте каталог; новый UUID может запустить новую платную генерацию.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ImageGenerationRequest'
+                - type: object
+                  required: [name]
+                  properties:
+                    name: { type: string, minLength: 1, maxLength: 80 }
+            example: { id: '00000000-0000-4000-8000-000000000082', name: 'Хрустальный фрукт', prompt: 'Оригинальная маленькая скульптура фрукта из стекла' }
+      responses:
+        '200':
+          description: Дизайн готов либо возвращён результат точного повтора
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [designId]
+                properties:
+                  designId: { type: string, format: uuid }
+              example: { designId: '00000000-0000-4000-8000-000000000082' }
+        '400': { $ref: '#/components/responses/ImageBadRequest' }
+        '401': { $ref: '#/components/responses/StickerUnauthorized' }
+        '403': { $ref: '#/components/responses/ImageForbidden' }
+        '409': { $ref: '#/components/responses/ImageConflict' }
+        '415':
+          description: Изображение отклонено антивирусом; дизайн не опубликован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: UNSUPPORTED_MEDIA_TYPE, message: Файл не прошёл антивирусную проверку }
+        '429': { $ref: '#/components/responses/ImageQuota' }
+        '503': { $ref: '#/components/responses/ImageUnavailable' }
+
   /v1/stickers:
     get:
       x-implemented: true
@@ -1379,12 +1499,13 @@ paths:
               type: object
               required: [id, title, image]
               properties:
-                id: { type: string, format: uuid, description: UUID запроса, сохраняется клиентом до подтверждения результата }
+                id: { type: string, format: uuid, description: "UUID запроса, сохраняется клиентом до подтверждения результата" }
                 title: { type: string, minLength: 1, maxLength: 64, description: Название после удаления пробелов по краям }
                 image: { type: string, contentEncoding: base64, maxLength: 13981016, description: Только base64 без префикса data URI }
+            example: {"id": "019a1234-0000-7000-8000-000000000001", "title": "Пример", "image": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="}
       responses:
         '204': { description: Стикер сохранён либо точный повтор уже сохранённого стикера }
-        '400': { description: Неверный UUID, название, формат или размеры изображения; превышено число/общий размер стикеров, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: "Неверный UUID, название, формат или размеры изображения; превышено число/общий размер стикеров", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { $ref: '#/components/responses/StickerUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: UUID принадлежит другому пользователю, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -1448,6 +1569,43 @@ components:
         Повтор с тем же ключом возвращает ранее сохранённый результат.
 
   responses:
+    ImageBadRequest:
+      description: Неверный UUID, описание, имя подарка или изображение провайдера
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: BAD_REQUEST, message: 'Описание: от 3 до 1500 символов' }
+    ImageForbidden:
+      description: Почта не подтверждена или аккаунту запрещена операция; блокировка также может быть отклонена общей аутентификацией с 401
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: FORBIDDEN, message: Недостаточно прав }
+    ImageConflict:
+      description: UUID занят; повторная генерация с этим номером не запускается
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: CONFLICT, message: Этот запрос уже выполнялся. Повтор автоматически не запускается }
+    ImageQuota:
+      description: Исчерпаны 5 попыток генерации за последние 24 часа; провайдер не вызывался
+      headers:
+        Retry-After:
+          description: Текущая реализация возвращает фиксированные 86400 секунд, а не время до ближайшего освобождения попытки
+          schema: { type: integer, const: 86400 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: RATE_LIMITED, message: Слишком много запросов }
+    ImageUnavailable:
+      description: Генератор не настроен, ошибка/лимит провайдера либо недоступность проверки файла. Текст провайдера и секреты не возвращаются
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            disabled: { value: { code: UNAVAILABLE, message: Генератор ИИ пока не настроен администратором } }
+            quota: { value: { code: UNAVAILABLE, message: 'У провайдера ИИ закончился доступный лимит генерации. Администратору нужно проверить оплату и лимиты сервиса.' } }
+            temporary: { value: { code: UNAVAILABLE, message: 'Провайдер ИИ временно ограничил запросы. Попробуйте создать изображение позже.' } }
     StickerUnauthorized:
       description: Нет действительного токена; заблокированный аккаунт также отклоняется общей аутентификацией с 401.
       content:
@@ -1485,6 +1643,13 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+
+    ImageGenerationRequest:
+      type: object
+      required: [id, prompt]
+      properties:
+        id: { type: string, format: uuid, description: UUID попытки; создать и сохранить на клиенте до отправки }
+        prompt: { type: string, minLength: 3, maxLength: 1500, description: Описание после удаления пробелов по краям; сервер считает единицы UTF-16 }
 
     DiagnosticEnvelope:
       type: object
