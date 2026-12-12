@@ -113,6 +113,10 @@ tasks.named<Test>("test") {
     // The test application never calls this reserved domain. Keep integration
     // tests independent of workstation/production connection settings.
     environment("CLOUDBOX_REDIRECT_URI", "https://cloudbox.example.test/api/connections/messenger/callback")
+    // Register the optional Forms route for OpenAPI presence checks. These
+    // synthetic values belong only to the test JVM, never the packaged server.
+    environment("MANGO_FORMS_KEY", "synthetic-forms-key-for-contract-tests-only")
+    environment("MANGO_FORMS_OWNER_ID", "00000000-0000-7000-8000-000000000001")
     // Контрактный тест читает спецификацию API из общей документации.
     // Без явного входа правка спецификации не перезапускала бы тесты:
     // Gradle считал бы результат актуальным. В образе Docker каталога

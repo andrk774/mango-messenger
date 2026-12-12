@@ -57,11 +57,459 @@ tags:
   - name: calls
   - name: backups
   - name: automation
+  - name: kanban
 
 security:
   - bearerAuth: []
 
 paths:
+  /v1/boards:
+    get:
+      x-implemented: true
+      x-source: backend/tasks/src/main/kotlin/com/mango/backend/tasks/KanbanRoutes.kt
+      tags:
+      - kanban
+      summary: Список доступных Kanban-досок
+      description: Все доступные неудалённые доски, created_at DESC, без пагинации. unread считает события
+        других участников после курсора чтения.
+      responses:
+        '200':
+          description: Доски и число непрочитанных событий.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/KanbanListItem'
+              examples:
+                boards:
+                  value:
+                    items:
+                    - id: 019ba113-0000-7000-8000-000000000001
+                      ownerId: 019ba113-0000-7000-8000-000000000002
+                      title: План выпуска
+                      version: 1
+                      columns:
+                      - id: todo
+                        title: Запланировано
+                      - id: doing
+                        title: В работе
+                        wipLimit: 3
+                      - id: review
+                        title: На проверке
+                      - id: done
+                        title: Готово
+                      unread: 0
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    post:
+      x-implemented: true
+      x-source: backend/tasks/src/main/kotlin/com/mango/backend/tasks/KanbanRoutes.kt
+      tags:
+      - kanban
+      summary: Создать Kanban-доску
+      description: id задаёт клиент. conversationId связывает доску с чатом и требует текущего участия.
+        Без него доска личная. Повтор доступного id возвращает существующую доску с HTTP 200 без сравнения/изменения
+        её содержимого. Проверка нового conversationId выполняется и при повторе. Idempotency-Key не используется.
+      responses:
+        '200':
+          description: Новая или существующая доска.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KanbanBoard'
+              examples:
+                created:
+                  value:
+                    id: 019ba113-0000-7000-8000-000000000001
+                    ownerId: 019ba113-0000-7000-8000-000000000002
+                    title: План выпуска
+                    version: 1
+                    columns:
+                    - id: todo
+                      title: Запланировано
+                    - id: doing
+                      title: В работе
+                      wipLimit: 3
+                    - id: review
+                      title: На проверке
+                    - id: done
+                      title: Готово
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '400':
+          description: Неверный UUID, тело запроса или параметры команды.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                example:
+                  value:
+                    code: BAD_REQUEST
+                    message: Некорректный идентификатор
+        '403':
+          description: Доска отсутствует, удалена или недоступна. Личная доска доступна владельцу, общая
+            текущим участникам чата. Settings и delete требуют владельца.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                example:
+                  value:
+                    code: FORBIDDEN
+                    message: Доска недоступна
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KanbanCreate'
+            examples:
+              personal:
+                value:
+                  id: 019ba113-0000-7000-8000-000000000001
+                  title: План выпуска
+              shared:
+                value:
+                  id: 019ba113-0000-7000-8000-000000000001
+                  title: План выпуска
+                  conversationId: 019ba113-0000-7000-8000-000000000005
+  /v1/boards/{id}:
+    parameters:
+    - in: path
+      name: id
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      x-implemented: true
+      x-source: backend/tasks/src/main/kotlin/com/mango/backend/tasks/KanbanRoutes.kt
+      tags:
+      - kanban
+      summary: Снимок Kanban-доски
+      description: cards отсортированы по position, taskId и исключают удалённые задачи. tasks содержат
+        DTO этих задач. assets содержат ссылки живых карточек по created_at. events — последние 100 событий,
+        id DESC. Старые события не странируются.
+      responses:
+        '200':
+          description: Доска, карточки, задачи, вложения и события.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KanbanSnapshot'
+              examples:
+                snapshot:
+                  value:
+                    id: 019ba113-0000-7000-8000-000000000001
+                    ownerId: 019ba113-0000-7000-8000-000000000002
+                    title: План выпуска
+                    version: 2
+                    columns:
+                    - id: todo
+                      title: Запланировано
+                    - id: doing
+                      title: В работе
+                      wipLimit: 3
+                    - id: review
+                      title: На проверке
+                    - id: done
+                      title: Готово
+                    cards:
+                    - taskId: 019ba113-0000-7000-8000-000000000003
+                      columnId: todo
+                      position: 0
+                      tags:
+                      - Выпуск
+                    tasks:
+                    - id: 019ba113-0000-7000-8000-000000000003
+                      title: Подготовить выпуск
+                      description: null
+                      status: TODO
+                      priority: MEDIUM
+                      createdBy: 019ba113-0000-7000-8000-000000000002
+                      assignees: []
+                      conversationId: null
+                      conversationTitle: null
+                      source: null
+                      parentTaskId: null
+                      subtaskCount: 0
+                      completedSubtaskCount: 0
+                      commentCount: 0
+                      dueAt: null
+                      remindAt: null
+                      version: 1
+                      fieldVersions: {}
+                      completedAt: null
+                      createdAt: '2026-12-12T12:00:00Z'
+                      updatedAt: '2026-12-12T12:00:00Z'
+                    assets: []
+                    events:
+                    - id: 12
+                      actor: Пример участника
+                      detail:
+                        op: place
+                        version: 1
+                        taskId: 019ba113-0000-7000-8000-000000000003
+                        columnId: todo
+                        position: 0
+                        tags:
+                        - Выпуск
+                        previous: null
+                      createdAt: '2026-12-12T12:01:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '400':
+          description: Неверный UUID, тело запроса или параметры команды.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                example:
+                  value:
+                    code: BAD_REQUEST
+                    message: Некорректный идентификатор
+        '403':
+          description: Доска отсутствует, удалена или недоступна. Личная доска доступна владельцу, общая
+            текущим участникам чата. Settings и delete требуют владельца.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                example:
+                  value:
+                    code: FORBIDDEN
+                    message: Доска недоступна
+    post:
+      x-implemented: true
+      x-source: backend/tasks/src/main/kotlin/com/mango/backend/tasks/KanbanRoutes.kt
+      tags:
+      - kanban
+      summary: Применить команду Kanban
+      description: Команды требуют текущую version и выполняются транзакционно под блокировкой доски. Предел
+        нормализованного JSON — 16000 единиц UTF-16, не байты исходного тела. place/remove требуют задачу
+        с тем же кругом участников, для личной доски — её автора. place ограничен 500 карточками, включая
+        записи удалённых задач. WIP считает только живые задачи и проверяется при входе в другую колонку.
+        Перестановка внутри колонки разрешена при превышении WIP. attach/detach требуют живую карточку,
+        максимум 20 ссылок. Повтор assetId не изменяет запись, лимит проверяется до вставки. Нет проверки
+        доступности опубликованного файла по ссылке. detach/remove без совпавшей записи всё равно увеличивают
+        version и создают событие. settings/delete доступны владельцу. После успешной команды version увеличивается,
+        даже если данные не изменились. Повтор с прежней version даёт 409. Idempotency-Key не применяется.
+        Дополнительные поля принимаются и сохраняются в журнале.
+      responses:
+        '200':
+          description: Обновлённая доска либо подтверждение мягкого удаления.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/KanbanBoard'
+                - type: object
+                  required:
+                  - deleted
+                  properties:
+                    deleted:
+                      const: true
+              examples:
+                updated:
+                  value:
+                    id: 019ba113-0000-7000-8000-000000000001
+                    ownerId: 019ba113-0000-7000-8000-000000000002
+                    title: План выпуска
+                    version: 2
+                    columns:
+                    - id: todo
+                      title: Запланировано
+                    - id: doing
+                      title: В работе
+                      wipLimit: 3
+                    - id: review
+                      title: На проверке
+                    - id: done
+                      title: Готово
+                deleted:
+                  value:
+                    deleted: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '400':
+          description: Неверный UUID, тело запроса или параметры команды.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                example:
+                  value:
+                    code: BAD_REQUEST
+                    message: Некорректный идентификатор
+        '403':
+          description: Доска отсутствует, удалена или недоступна. Личная доска доступна владельцу, общая
+            текущим участникам чата. Settings и delete требуют владельца.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                example:
+                  value:
+                    code: FORBIDDEN
+                    message: Доска недоступна
+        '409':
+          description: Версия отсутствует, неверна или устарела. Также лимиты карточек/WIP/ссылок либо удаление
+            занятой колонки.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                example:
+                  value:
+                    code: CONFLICT
+                    message: Доска изменена другим участником. Обновите её и повторите действие.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KanbanCommand'
+            examples:
+              place:
+                value:
+                  op: place
+                  version: 1
+                  taskId: 019ba113-0000-7000-8000-000000000003
+                  columnId: todo
+                  position: 0
+                  tags:
+                  - Выпуск
+              remove:
+                value:
+                  op: remove
+                  version: 2
+                  taskId: 019ba113-0000-7000-8000-000000000003
+              settings:
+                value:
+                  op: settings
+                  version: 2
+                  title: План
+                  columns:
+                  - id: todo
+                    title: Запланировано
+                  - id: doing
+                    title: В работе
+                    wipLimit: 3
+                  - id: review
+                    title: На проверке
+                  - id: done
+                    title: Готово
+              delete:
+                value:
+                  op: delete
+                  version: 2
+              attach:
+                value:
+                  op: attach
+                  version: 2
+                  taskId: 019ba113-0000-7000-8000-000000000003
+                  assetId: 019ba113-0000-7000-8000-000000000004
+                  title: Материалы
+                  url: https://cloud.mangoecosystem.ru/s/demo_12345678
+              detach:
+                value:
+                  op: detach
+                  version: 3
+                  taskId: 019ba113-0000-7000-8000-000000000003
+                  assetId: 019ba113-0000-7000-8000-000000000004
+  /v1/boards/{id}/read:
+    parameters:
+    - in: path
+      name: id
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      x-implemented: true
+      x-source: backend/tasks/src/main/kotlin/com/mango/backend/tasks/KanbanRoutes.kt
+      tags:
+      - kanban
+      summary: Отметить события прочитанными
+      description: eventId ограничивается диапазоном 0..последнее событие доски. Курсор только увеличивается.
+        version не требуется и не изменяется. Отсутствующий, null или неверный скаляр eventId означает 0.
+        Объект/массив вместо скаляра не поддерживается и может дать 500 в текущем обработчике.
+      responses:
+        '200':
+          description: Курсор сохранён.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
+              examples:
+                read:
+                  value:
+                    ok: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '400':
+          description: Неверный UUID, тело запроса или параметры команды.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                example:
+                  value:
+                    code: BAD_REQUEST
+                    message: Некорректный идентификатор
+        '403':
+          description: Доска отсутствует, удалена или недоступна. Личная доска доступна владельцу, общая
+            текущим участникам чата. Settings и delete требуют владельца.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                example:
+                  value:
+                    code: FORBIDDEN
+                    message: Доска недоступна
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: []
+              properties:
+                eventId:
+                  type:
+                  - integer
+                  - string
+                  - number
+                  - boolean
+                  - 'null'
+                  description: Рекомендуется int64 из events. Также принимается целочисленная строка int64.
+            examples:
+              read:
+                value:
+                  eventId: 12
+              unchanged:
+                value: {}
 
   /v1/admin/backups:
     get:
@@ -121,9 +569,9 @@ paths:
               schema:
                 type: string
                 const: no-store
-        '401': &cloud_paths_001
+        '401':
           $ref: '#/components/responses/Unauthenticated'
-        '403': &cloud_paths_002
+        '403':
           $ref: '#/components/responses/Forbidden'
     post:
       x-implemented: true
@@ -137,7 +585,7 @@ paths:
         места, каждый процесс ограничен 20 минутами. Эти отказы появляются в job.state=failed после HTTP
         200. Повтор POST после окончания создаёт новую копию. Idempotency-Key не используется.
       responses:
-        '200': &cloud_paths_003
+        '200':
           description: Операция запущена асинхронно. Следите за job через GET.
           content:
             application/json:
@@ -145,9 +593,11 @@ paths:
                 $ref: '#/components/schemas/BackupStarted'
               example:
                 started: true
-        '401': *cloud_paths_001
-        '403': *cloud_paths_002
-        '409': &cloud_paths_004
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
           description: Другая операция уже выполняется в этом экземпляре сервиса.
           content:
             application/json:
@@ -156,7 +606,7 @@ paths:
               example:
                 code: CONFLICT
                 message: Дождитесь текущей операции
-        '503': &cloud_paths_005
+        '503':
           description: Нет исполняемых pg_dump, pg_restore или createdb.
           content:
             application/json:
@@ -179,11 +629,36 @@ paths:
         в job.state=failed, без синхронного 404. Повтор после завершения создаёт другую проверочную БД.
         Общего Idempotency-Key нет.
       responses:
-        '200': *cloud_paths_003
-        '401': *cloud_paths_001
-        '403': *cloud_paths_002
-        '409': *cloud_paths_004
-        '503': *cloud_paths_005
+        '200':
+          description: Операция запущена асинхронно. Следите за job через GET.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupStarted'
+              example:
+                started: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Другая операция уже выполняется в этом экземпляре сервиса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: CONFLICT
+                message: Дождитесь текущей операции
+        '503':
+          description: Нет исполняемых pg_dump, pg_restore или createdb.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UNAVAILABLE
+                message: На сервере не установлены утилиты PostgreSQL
         '400':
           $ref: '#/components/responses/BadRequest'
         '500':
@@ -1887,7 +2362,7 @@ paths:
             application/json:
               schema:
                 type: array
-                items: &id003
+                items:
                   type: object
                   required:
                   - id
@@ -1897,15 +2372,17 @@ paths:
                   - createdAt
                   - updatedAt
                   properties:
-                    id: &id001
+                    id:
                       type: string
                       format: uuid
-                    userId: *id001
+                    userId:
+                      type: string
+                      format: uuid
                     subject:
                       type: string
                       minLength: 1
                       maxLength: 160
-                    status: &id007
+                    status:
                       type: string
                       enum:
                       - OPEN
@@ -1936,7 +2413,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
-      - &id004
+      -
         name: offset
         in: query
         required: false
@@ -1965,7 +2442,9 @@ paths:
                 required:
                 - id
                 properties:
-                  id: *id001
+                  id:
+                    type: string
+                    format: uuid
               example:
                 id: 00000000-0000-4000-8000-000000000001
         '400':
@@ -1996,7 +2475,9 @@ paths:
               - subject
               - body
               properties:
-                id: *id001
+                id:
+                  type: string
+                  format: uuid
                 subject:
                   type: string
                   minLength: 1
@@ -2027,7 +2508,7 @@ paths:
             application/json:
               schema:
                 type: array
-                items: &id005
+                items:
                   type: object
                   required:
                   - seq
@@ -2036,11 +2517,13 @@ paths:
                   - body
                   - createdAt
                   properties:
-                    seq: &id002
+                    seq:
                       type: integer
                       format: int64
-                    id: *id001
-                    staff: &id008
+                    id:
+                      type: string
+                      format: uuid
+                    staff:
                       type: boolean
                     body:
                       type: string
@@ -2075,11 +2558,15 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       - name: before
         in: query
         required: false
-        schema: *id002
+        schema:
+          type: integer
+          format: int64
   /v1/support/{id}/reply:
     post:
       tags:
@@ -2097,7 +2584,7 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: &id006
+              schema:
                 type: object
                 required:
                 - ok
@@ -2132,7 +2619,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -2143,7 +2632,9 @@ paths:
               - id
               - body
               properties:
-                id: *id001
+                id:
+                  type: string
+                  format: uuid
                 body:
                   type: string
                   minLength: 1
@@ -2169,7 +2660,41 @@ paths:
             application/json:
               schema:
                 type: array
-                items: *id003
+                items:
+                  type: object
+                  required:
+                  - id
+                  - userId
+                  - subject
+                  - status
+                  - createdAt
+                  - updatedAt
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    userId:
+                      type: string
+                      format: uuid
+                    subject:
+                      type: string
+                      minLength: 1
+                      maxLength: 160
+                    status:
+                      type: string
+                      enum:
+                      - OPEN
+                      - IN_PROGRESS
+                      - WAITING_USER
+                      - CLOSED
+                    createdAt:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    updatedAt:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
               example: []
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -2186,7 +2711,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
-      - *id004
+      -
+        name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
   /v1/admin/support/{id}:
     get:
       tags:
@@ -2205,7 +2738,31 @@ paths:
             application/json:
               schema:
                 type: array
-                items: *id005
+                items:
+                  type: object
+                  required:
+                  - seq
+                  - id
+                  - staff
+                  - body
+                  - createdAt
+                  properties:
+                    seq:
+                      type: integer
+                      format: int64
+                    id:
+                      type: string
+                      format: uuid
+                    staff:
+                      type: boolean
+                    body:
+                      type: string
+                      minLength: 1
+                      maxLength: 5000
+                    createdAt:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
               example: []
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -2231,11 +2788,15 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       - name: before
         in: query
         required: false
-        schema: *id002
+        schema:
+          type: integer
+          format: int64
   /v1/admin/support/{id}/reply:
     post:
       tags:
@@ -2253,7 +2814,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -2282,7 +2849,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -2293,7 +2862,9 @@ paths:
               - id
               - body
               properties:
-                id: *id001
+                id:
+                  type: string
+                  format: uuid
                 body:
                   type: string
                   minLength: 1
@@ -2317,7 +2888,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -2344,7 +2921,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -2354,7 +2933,13 @@ paths:
               required:
               - status
               properties:
-                status: *id007
+                status:
+                  type: string
+                  enum:
+                  - OPEN
+                  - IN_PROGRESS
+                  - WAITING_USER
+                  - CLOSED
             example:
               status: IN_PROGRESS
   /v1/conversations/{id}/call/join:
@@ -2417,7 +3002,8 @@ paths:
                           type: string
                           minLength: 1
                           maxLength: 1000
-                  relayOnly: *id008
+                  relayOnly:
+                    type: boolean
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2444,7 +3030,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
   /v1/calls/active:
     get:
       tags:
@@ -2475,12 +3063,16 @@ paths:
                       - title
                       - participants
                       properties:
-                        conversationId: *id001
+                        conversationId:
+                          type: string
+                          format: uuid
                         title:
                           type: string
                           minLength: 1
                           maxLength: 1000
-                        participants: *id002
+                        participants:
+                          type: integer
+                          format: int64
               example:
                 items: []
         '400':
@@ -2586,15 +3178,33 @@ paths:
                 - redisConfigured
                 - firebaseConfigured
                 properties:
-                  users: *id002
-                  conversations: *id002
-                  messages: *id002
-                  tasks: *id002
-                  user_blocks: *id002
-                  user_reports: *id002
-                  uptimeSeconds: *id002
-                  maxUploadMb: *id002
-                  freeStorageBytes: *id002
+                  users:
+                    type: integer
+                    format: int64
+                  conversations:
+                    type: integer
+                    format: int64
+                  messages:
+                    type: integer
+                    format: int64
+                  tasks:
+                    type: integer
+                    format: int64
+                  user_blocks:
+                    type: integer
+                    format: int64
+                  user_reports:
+                    type: integer
+                    format: int64
+                  uptimeSeconds:
+                    type: integer
+                    format: int64
+                  maxUploadMb:
+                    type: integer
+                    format: int64
+                  freeStorageBytes:
+                    type: integer
+                    format: int64
                   database:
                     type: string
                     minLength: 1
@@ -2603,8 +3213,10 @@ paths:
                     type: string
                     minLength: 1
                     maxLength: 1000
-                  redisConfigured: *id008
-                  firebaseConfigured: *id008
+                  redisConfigured:
+                    type: boolean
+                  firebaseConfigured:
+                    type: boolean
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2639,7 +3251,7 @@ paths:
             application/json:
               schema:
                 type: array
-                items: &id010
+                items:
                   type: object
                   required:
                   - id
@@ -2654,7 +3266,9 @@ paths:
                   - subscriptionUntil
                   - createdAt
                   properties:
-                    id: *id001
+                    id:
+                      type: string
+                      format: uuid
                     email:
                       type: string
                       minLength: 1
@@ -2667,8 +3281,10 @@ paths:
                       type: string
                       minLength: 1
                       maxLength: 1000
-                    verified: *id008
-                    admin: *id008
+                    verified:
+                      type: boolean
+                    admin:
+                      type: boolean
                     role:
                       type: string
                       enum:
@@ -2679,12 +3295,17 @@ paths:
                       - ANALYST
                       - BOARD
                       - MANAGER
-                    blockReason: &id009
+                    blockReason:
                       type:
                       - string
                       - 'null'
-                    points: *id002
-                    subscriptionUntil: *id009
+                    points:
+                      type: integer
+                      format: int64
+                    subscriptionUntil:
+                      type:
+                      - string
+                      - 'null'
                     createdAt:
                       type: string
                       minLength: 1
@@ -2705,7 +3326,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
-      - *id004
+      -
+        name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
       - name: q
         in: query
         required: false
@@ -2728,7 +3357,65 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id010
+              schema:
+                type: object
+                required:
+                - id
+                - email
+                - username
+                - name
+                - verified
+                - admin
+                - role
+                - blockReason
+                - points
+                - subscriptionUntil
+                - createdAt
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  email:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+                  username:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+                  name:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+                  verified:
+                    type: boolean
+                  admin:
+                    type: boolean
+                  role:
+                    type: string
+                    enum:
+                    - USER
+                    - OWNER
+                    - ADMIN
+                    - MODERATOR
+                    - ANALYST
+                    - BOARD
+                    - MANAGER
+                  blockReason:
+                    type:
+                    - string
+                    - 'null'
+                  points:
+                    type: integer
+                    format: int64
+                  subscriptionUntil:
+                    type:
+                    - string
+                    - 'null'
+                  createdAt:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2753,7 +3440,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
   /v1/admin/users/{id}/block:
     post:
       tags:
@@ -2772,7 +3461,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -2799,7 +3494,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -2810,8 +3507,9 @@ paths:
               - blocked
               - reason
               properties:
-                blocked: *id008
-                reason: &id011
+                blocked:
+                  type: boolean
+                reason:
                   type: string
                   minLength: 1
                   maxLength: 1000
@@ -2836,7 +3534,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -2869,7 +3573,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -2888,7 +3594,10 @@ paths:
                 username:
                   type: string
                   pattern: ^[A-Za-z0-9_]{3,32}$
-                reason: *id011
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
             example:
               name: Тестовый пользователь
               username: example_user
@@ -2911,7 +3620,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -2938,7 +3653,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -2959,7 +3676,10 @@ paths:
                   - ANALYST
                   - BOARD
                   - MANAGER
-                reason: *id011
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
             example:
               role: MODERATOR
               reason: Назначение сотрудника
@@ -2981,7 +3701,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -3008,7 +3734,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -3024,7 +3752,10 @@ paths:
                   minLength: 12
                   maxLength: 128
                   writeOnly: true
-                reason: *id011
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
             example:
               password: Example-password-123
               reason: Запрос владельца аккаунта
@@ -3052,9 +3783,15 @@ paths:
                 required:
                 - replayed
                 properties:
-                  replayed: *id008
-                  points: *id002
-                  subscriptionUntil: *id009
+                  replayed:
+                    type: boolean
+                  points:
+                    type: integer
+                    format: int64
+                  subscriptionUntil:
+                    type:
+                    - string
+                    - 'null'
               example:
                 replayed: true
         '400':
@@ -3087,7 +3824,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -3101,7 +3840,9 @@ paths:
               - months
               - reason
               properties:
-                requestId: *id001
+                requestId:
+                  type: string
+                  format: uuid
                 points:
                   type: integer
                   minimum: -10000000
@@ -3114,7 +3855,10 @@ paths:
                   type: integer
                   minimum: -120
                   maximum: 120
-                reason: *id011
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
             example:
               requestId: 00000000-0000-4000-8000-000000000001
               points: 100
@@ -3151,20 +3895,34 @@ paths:
                   - oldSubscription
                   - newSubscription
                   properties:
-                    id: *id001
-                    actor: *id001
+                    id:
+                      type: string
+                      format: uuid
+                    actor:
+                      type: string
+                      format: uuid
                     at:
                       type: string
                       minLength: 1
                       maxLength: 1000
-                    oldPoints: *id002
-                    newPoints: *id002
+                    oldPoints:
+                      type: integer
+                      format: int64
+                    newPoints:
+                      type: integer
+                      format: int64
                     reason:
                       type: string
                       minLength: 1
                       maxLength: 1000
-                    oldSubscription: *id009
-                    newSubscription: *id009
+                    oldSubscription:
+                      type:
+                      - string
+                      - 'null'
+                    newSubscription:
+                      type:
+                      - string
+                      - 'null'
               example: []
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -3184,7 +3942,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
   /v1/reports:
     post:
       tags:
@@ -3207,7 +3967,9 @@ paths:
                 required:
                 - id
                 properties:
-                  id: *id001
+                  id:
+                    type: string
+                    format: uuid
               example:
                 id: 00000000-0000-4000-8000-000000000001
         '400':
@@ -3243,7 +4005,9 @@ paths:
               - targetId
               - reason
               properties:
-                targetId: *id001
+                targetId:
+                  type: string
+                  format: uuid
                 reason:
                   type: string
                   minLength: 3
@@ -3324,7 +4088,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
-      - *id004
+      -
+        name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
   /v1/admin/reports/{id}:
     post:
       tags:
@@ -3341,7 +4113,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -3368,7 +4146,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -3416,12 +4196,16 @@ paths:
                 - registrationOpen
                 - smtpProfileId
                 properties:
-                  serverName: &id012
+                  serverName:
                     type: string
                     minLength: 1
                     maxLength: 100
-                  registrationOpen: *id008
-                  smtpProfileId: *id009
+                  registrationOpen:
+                    type: boolean
+                  smtpProfileId:
+                    type:
+                    - string
+                    - 'null'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3452,7 +4236,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -3480,8 +4270,12 @@ paths:
               - serverName
               - registrationOpen
               properties:
-                serverName: *id012
-                registrationOpen: *id008
+                serverName:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                registrationOpen:
+                  type: boolean
             example:
               serverName: Mango
               registrationOpen: true
@@ -3501,7 +4295,7 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: &id014
+              schema:
                 type: object
                 required:
                 - context
@@ -3509,16 +4303,22 @@ paths:
                 - deployment
                 - service
                 properties:
-                  context: &id015
+                  context:
                     type: string
                     maxLength: 63
                     pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$
-                  namespace: &id013
+                  namespace:
                     type: string
                     maxLength: 63
                     pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
-                  deployment: *id013
-                  service: *id013
+                  deployment:
+                    type: string
+                    maxLength: 63
+                    pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+                  service:
+                    type: string
+                    maxLength: 63
+                    pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
                 additionalProperties: false
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -3551,7 +4351,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -3573,7 +4379,31 @@ paths:
         required: true
         content:
           application/json:
-            schema: *id014
+            schema:
+              type: object
+              required:
+              - context
+              - namespace
+              - deployment
+              - service
+              properties:
+                context:
+                  type: string
+                  maxLength: 63
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$
+                namespace:
+                  type: string
+                  maxLength: 63
+                  pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+                deployment:
+                  type: string
+                  maxLength: 63
+                  pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+                service:
+                  type: string
+                  maxLength: 63
+                  pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+              additionalProperties: false
             example:
               context: mango
               namespace: mango
@@ -3597,7 +4427,7 @@ paths:
             application/json:
               schema:
                 type: array
-                items: &id016
+                items:
                   type: object
                   required:
                   - name
@@ -3607,11 +4437,26 @@ paths:
                   - service
                   - publicHost
                   properties:
-                    name: *id015
-                    context: *id015
-                    namespace: *id013
-                    deployment: *id013
-                    service: *id013
+                    name:
+                      type: string
+                      maxLength: 63
+                      pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$
+                    context:
+                      type: string
+                      maxLength: 63
+                      pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$
+                    namespace:
+                      type: string
+                      maxLength: 63
+                      pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+                    deployment:
+                      type: string
+                      maxLength: 63
+                      pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+                    service:
+                      type: string
+                      maxLength: 63
+                      pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
                     publicHost:
                       type: string
                       maxLength: 253
@@ -3648,7 +4493,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -3678,7 +4529,40 @@ paths:
                 profiles:
                   type: array
                   maxItems: 5
-                  items: *id016
+                  items:
+                    type: object
+                    required:
+                    - name
+                    - context
+                    - namespace
+                    - deployment
+                    - service
+                    - publicHost
+                    properties:
+                      name:
+                        type: string
+                        maxLength: 63
+                        pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$
+                      context:
+                        type: string
+                        maxLength: 63
+                        pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$
+                      namespace:
+                        type: string
+                        maxLength: 63
+                        pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+                      deployment:
+                        type: string
+                        maxLength: 63
+                        pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+                      service:
+                        type: string
+                        maxLength: 63
+                        pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+                      publicHost:
+                        type: string
+                        maxLength: 253
+                    additionalProperties: false
               additionalProperties: false
             example:
               profiles:
@@ -3719,7 +4603,9 @@ paths:
                   - actor
                   - targetUser
                   properties:
-                    id: *id002
+                    id:
+                      type: integer
+                      format: int64
                     actor_id:
                       type: string
                       minLength: 1
@@ -3740,7 +4626,7 @@ paths:
                       type: string
                       minLength: 1
                       maxLength: 1000
-                    actor: &id017
+                    actor:
                       anyOf:
                       - type: object
                         required:
@@ -3748,7 +4634,9 @@ paths:
                         - name
                         - username
                         properties:
-                          id: *id001
+                          id:
+                            type: string
+                            format: uuid
                           name:
                             type: string
                             minLength: 1
@@ -3758,7 +4646,26 @@ paths:
                             minLength: 1
                             maxLength: 1000
                       - type: 'null'
-                    targetUser: *id017
+                    targetUser:
+                      anyOf:
+                      - type: object
+                        required:
+                        - id
+                        - name
+                        - username
+                        properties:
+                          id:
+                            type: string
+                            format: uuid
+                          name:
+                            type: string
+                            minLength: 1
+                            maxLength: 1000
+                          username:
+                            type: string
+                            minLength: 1
+                            maxLength: 1000
+                      - type: 'null'
               example: []
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -3775,11 +4682,20 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
-      - *id004
+      -
+        name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
       - name: archived
         in: query
         required: false
-        schema: *id008
+        schema:
+          type: boolean
   /v1/admin/audit/archive:
     post:
       tags:
@@ -3797,7 +4713,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -3858,35 +4780,38 @@ paths:
                   - username
                   - hasPassword
                   properties:
-                    id: *id001
-                    name: &id018
+                    id:
+                      type: string
+                      format: uuid
+                    name:
                       type: string
                       minLength: 1
                       maxLength: 100
-                    host: &id019
+                    host:
                       type: string
                       minLength: 1
                       maxLength: 253
-                    port: &id020
+                    port:
                       type: integer
                       minimum: 1
                       maximum: 65535
-                    security: &id021
+                    security:
                       type: string
                       enum:
                       - NONE
                       - STARTTLS
                       - TLS
-                    sender: &id022
+                    sender:
                       type: string
                       minLength: 1
                       maxLength: 254
-                    username: &id023
+                    username:
                       type:
                       - string
                       - 'null'
                       maxLength: 254
-                    hasPassword: *id008
+                    hasPassword:
+                      type: boolean
               example: []
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -3925,7 +4850,9 @@ paths:
                 required:
                 - id
                 properties:
-                  id: *id001
+                  id:
+                    type: string
+                    format: uuid
               example:
                 id: 00000000-0000-4000-8000-000000000001
         '400':
@@ -3957,13 +4884,36 @@ paths:
               - security
               - sender
               properties:
-                id: *id001
-                name: *id018
-                host: *id019
-                port: *id020
-                security: *id021
-                sender: *id022
-                username: *id023
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                host:
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                port:
+                  type: integer
+                  minimum: 1
+                  maximum: 65535
+                security:
+                  type: string
+                  enum:
+                  - NONE
+                  - STARTTLS
+                  - TLS
+                sender:
+                  type: string
+                  minLength: 1
+                  maxLength: 254
+                username:
+                  type:
+                  - string
+                  - 'null'
+                  maxLength: 254
                 password:
                   type:
                   - string
@@ -3994,7 +4944,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -4021,7 +4977,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
   /v1/admin/smtp-select:
     post:
       tags:
@@ -4038,7 +4996,13 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: *id006
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
               example:
                 ok: true
         '400':
@@ -4109,30 +5073,34 @@ paths:
                 - hasSecret
                 - hasTurnSecret
                 properties:
-                  enabled: &callid001
+                  enabled:
                     type: boolean
-                  relayOnly: *callid001
-                  url: &callid002
+                  relayOnly:
+                    type: boolean
+                  url:
                     type: string
                     maxLength: 2048
-                  key: &callid003
+                  key:
                     type: string
                     maxLength: 2048
-                  internalUrl: &callid004
+                  internalUrl:
                     type: string
                     maxLength: 2048
-                  turnUrls: &callid005
+                  turnUrls:
                     type: array
                     maxItems: 4
                     items:
                       type: string
                       pattern: ^turns?:[A-Za-z0-9.-]+:[0-9]{1,5}(\?transport=(udp|tcp))?$
-                  revision: &callid006
+                  revision:
                     type: integer
                     format: int64
-                  canSave: *callid001
-                  hasSecret: *callid001
-                  hasTurnSecret: *callid001
+                  canSave:
+                    type: boolean
+                  hasSecret:
+                    type: boolean
+                  hasTurnSecret:
+                    type: boolean
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4208,21 +5176,36 @@ paths:
               - relayOnly
               - revision
               properties:
-                enabled: *callid001
-                relayOnly: *callid001
-                url: *callid002
-                key: *callid003
-                internalUrl: *callid004
-                secret: &callid007
+                enabled:
+                  type: boolean
+                relayOnly:
+                  type: boolean
+                url:
+                  type: string
+                  maxLength: 2048
+                key:
+                  type: string
+                  maxLength: 2048
+                internalUrl:
+                  type: string
+                  maxLength: 2048
+                secret:
                   type: string
                   maxLength: 2048
                   writeOnly: true
-                turnSecret: &callid008
+                turnSecret:
                   type: string
                   maxLength: 2048
                   writeOnly: true
-                turnUrls: *callid005
-                revision: *callid006
+                turnUrls:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: string
+                    pattern: ^turns?:[A-Za-z0-9.-]+:[0-9]{1,5}(\?transport=(udp|tcp))?$
+                revision:
+                  type: integer
+                  format: int64
             example:
               enabled: true
               relayOnly: false
@@ -4230,7 +5213,7 @@ paths:
               key: example-key
               secret: example-secret-replace-before-use-12345
               internalUrl: ''
-              turnUrls: &callid009 []
+              turnUrls:  []
               revision: 0
   /v1/admin/calls/test:
     post:
@@ -4291,14 +5274,33 @@ paths:
               - enabled
               - relayOnly
               properties:
-                enabled: *callid001
-                relayOnly: *callid001
-                url: *callid002
-                key: *callid003
-                internalUrl: *callid004
-                secret: *callid007
-                turnSecret: *callid008
-                turnUrls: *callid005
+                enabled:
+                  type: boolean
+                relayOnly:
+                  type: boolean
+                url:
+                  type: string
+                  maxLength: 2048
+                key:
+                  type: string
+                  maxLength: 2048
+                internalUrl:
+                  type: string
+                  maxLength: 2048
+                secret:
+                  type: string
+                  maxLength: 2048
+                  writeOnly: true
+                turnSecret:
+                  type: string
+                  maxLength: 2048
+                  writeOnly: true
+                turnUrls:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: string
+                    pattern: ^turns?:[A-Za-z0-9.-]+:[0-9]{1,5}(\?transport=(udp|tcp))?$
             example:
               enabled: true
               relayOnly: false
@@ -4306,7 +5308,8 @@ paths:
               key: example-key
               secret: example-secret-replace-before-use-12345
               internalUrl: ''
-              turnUrls: *callid009
+              turnUrls:
+                []
 
 components:
 
@@ -4414,6 +5417,444 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    KanbanColumn:
+      type: object
+      required:
+      - id
+      - title
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        title:
+          type:
+          - string
+          - number
+          - boolean
+          description: После trim 1..80 единиц UTF-16. В columns сохраняется исходное значение, включая пробелы.
+        wipLimit:
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 500
+          - type: string
+            pattern: ^\+?0*(?:[1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$
+          - type: 'null'
+          description: Необязательный лимит. Целочисленная строка также принимается сервером, значение сохраняется
+            без преобразования.
+    KanbanBoard:
+      type: object
+      required:
+      - id
+      - ownerId
+      - title
+      - version
+      - columns
+      properties:
+        id:
+          type: string
+          format: uuid
+        ownerId:
+          type: string
+          format: uuid
+        conversationId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        version:
+          type: integer
+          format: int64
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/KanbanColumn'
+          minItems: 1
+          maxItems: 20
+      description: conversationId отсутствует у личной доски. Начальные колонки todo, doing (wipLimit 3),
+        review, done. version увеличивается при каждой успешной команде.
+    KanbanListItem:
+      allOf:
+      - $ref: '#/components/schemas/KanbanBoard'
+      - type: object
+        required:
+        - unread
+        properties:
+          unread:
+            type: integer
+            format: int64
+            minimum: 0
+    KanbanCard:
+      type: object
+      required:
+      - taskId
+      - columnId
+      - position
+      - tags
+      properties:
+        taskId:
+          type: string
+          format: uuid
+        columnId:
+          type: string
+        position:
+          type: integer
+        tags:
+          type: array
+          items:
+            type:
+            - string
+            - number
+            - boolean
+            description: Проверяется текстовое представление, после trim длина в единицах UTF-16. Исходное
+              JSON-значение сохраняется.
+          maxItems: 10
+    KanbanAsset:
+      type: object
+      required:
+      - id
+      - taskId
+      - title
+      - url
+      properties:
+        id:
+          type: string
+          format: uuid
+        taskId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        url:
+          type: string
+          format: uri
+    KanbanEventDetail:
+      type: object
+      required:
+      - op
+      - version
+      - previous
+      properties:
+        op:
+          type: string
+          enum:
+          - place
+          - remove
+          - settings
+          - delete
+          - attach
+          - detach
+        version:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: string
+        taskId:
+          type: string
+          format: uuid
+        columnId:
+          type: string
+        position: {}
+        tags:
+          type: array
+          items:
+            type:
+            - string
+            - number
+            - boolean
+            description: Проверяется текстовое представление, после trim длина в единицах UTF-16. Исходное
+              JSON-значение сохраняется.
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/KanbanColumn'
+        title:
+          type:
+          - string
+          - number
+          - boolean
+          description: Проверяется текстовое представление, после trim длина в единицах UTF-16. Исходное JSON-значение
+            сохраняется.
+        assetId:
+          type: string
+          format: uuid
+        url:
+          type:
+          - string
+          - number
+          - boolean
+          description: Проверяется текстовое представление, после trim длина в единицах UTF-16. Исходное JSON-значение
+            сохраняется.
+        previous:
+          oneOf:
+          - $ref: '#/components/schemas/KanbanBoard'
+          - type: object
+            required:
+            - columnId
+            - position
+            - tags
+            properties:
+              columnId:
+                type: string
+              position:
+                type: integer
+              tags:
+                type: array
+                items:
+                  type:
+                  - string
+                  - number
+                  - boolean
+                  description: Проверяется текстовое представление, после trim длина в единицах UTF-16. Исходное
+                    JSON-значение сохраняется.
+          - type: 'null'
+      description: Сохранённая команда со всеми дополнительными полями клиента. previous заменяется сервером
+        на прежнюю доску для settings, прежнюю карточку для команды с taskId или null. Произвольное position
+        сохраняется в журнале до нормализации.
+    KanbanEvent:
+      type: object
+      required:
+      - id
+      - actor
+      - detail
+      - createdAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        actor:
+          type: string
+        detail:
+          $ref: '#/components/schemas/KanbanEventDetail'
+        createdAt:
+          type: string
+          format: date-time
+    KanbanSnapshot:
+      allOf:
+      - $ref: '#/components/schemas/KanbanBoard'
+      - type: object
+        required:
+        - cards
+        - tasks
+        - assets
+        - events
+        properties:
+          cards:
+            type: array
+            items:
+              $ref: '#/components/schemas/KanbanCard'
+          tasks:
+            type: array
+            items:
+              $ref: '#/components/schemas/Task'
+          assets:
+            type: array
+            items:
+              $ref: '#/components/schemas/KanbanAsset'
+          events:
+            type: array
+            items:
+              $ref: '#/components/schemas/KanbanEvent'
+            maxItems: 100
+    KanbanCreate:
+      type: object
+      required:
+      - id
+      - title
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type:
+          - string
+          - number
+          - boolean
+          description: Текстовое представление trim, затем 1..120 единиц UTF-16. Сохраняется строка без крайних
+            пробелов.
+        conversationId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+    KanbanPlace:
+      type: object
+      required:
+      - op
+      - version
+      - taskId
+      - columnId
+      properties:
+        op:
+          const: place
+        version:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: string
+            pattern: ^[+-]?[0-9]+$
+          description: Текущая version из GET. Строка должна помещаться в int64. Отсутствующее, неверное или
+            устаревшее значение даёт 409.
+        taskId:
+          type: string
+          format: uuid
+        columnId:
+          type: string
+        position:
+          description: Необязательный индекс. int32 или целочисленная строка ограничивается диапазоном 0..число
+            остальных карточек колонки. Иначе используется конец списка.
+        tags:
+          type: array
+          items:
+            type:
+            - string
+            - number
+            - boolean
+            description: Проверяется текстовое представление, после trim длина в единицах UTF-16. Исходное
+              JSON-значение сохраняется.
+          maxItems: 10
+          description: При отсутствии []. Каждый элемент после trim имеет 1..32 единицы UTF-16, сохраняется
+            исходный массив.
+    KanbanRemove:
+      type: object
+      required:
+      - op
+      - version
+      - taskId
+      properties:
+        op:
+          const: remove
+        version:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: string
+            pattern: ^[+-]?[0-9]+$
+          description: Текущая version из GET. Строка должна помещаться в int64. Отсутствующее, неверное или
+            устаревшее значение даёт 409.
+        taskId:
+          type: string
+          format: uuid
+    KanbanSettings:
+      type: object
+      required:
+      - op
+      - version
+      - title
+      - columns
+      properties:
+        op:
+          const: settings
+        version:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: string
+            pattern: ^[+-]?[0-9]+$
+          description: Текущая version из GET. Строка должна помещаться в int64. Отсутствующее, неверное или
+            устаревшее значение даёт 409.
+        title:
+          type:
+          - string
+          - number
+          - boolean
+          description: После trim 1..120 единиц UTF-16, сохраняется нормализованная строка.
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/KanbanColumn'
+          minItems: 1
+          maxItems: 20
+          description: ID уникальны. Нельзя удалить колонку, на которую ссылается карточка, включая карточки
+            удалённых задач.
+    KanbanDelete:
+      type: object
+      required:
+      - op
+      - version
+      properties:
+        op:
+          const: delete
+        version:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: string
+            pattern: ^[+-]?[0-9]+$
+          description: Текущая version из GET. Строка должна помещаться в int64. Отсутствующее, неверное или
+            устаревшее значение даёт 409.
+    KanbanAttach:
+      type: object
+      required:
+      - op
+      - version
+      - taskId
+      - assetId
+      - title
+      - url
+      properties:
+        op:
+          const: attach
+        version:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: string
+            pattern: ^[+-]?[0-9]+$
+          description: Текущая version из GET. Строка должна помещаться в int64. Отсутствующее, неверное или
+            устаревшее значение даёт 409.
+        taskId:
+          type: string
+          format: uuid
+        assetId:
+          type: string
+          format: uuid
+        title:
+          type:
+          - string
+          - number
+          - boolean
+          description: После trim 1..160 единиц UTF-16.
+        url:
+          type:
+          - string
+          - number
+          - boolean
+          description: После trim не более 2048 единиц UTF-16. HTTPS, хост ровно cloud.mangoecosystem.ru,
+            без порта, userinfo, query и fragment, путь /s/[A-Za-z0-9_-]{8,256}/?. Сохраняется строка, сервер
+            не загружает ссылку.
+    KanbanDetach:
+      type: object
+      required:
+      - op
+      - version
+      - taskId
+      - assetId
+      properties:
+        op:
+          const: detach
+        version:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: string
+            pattern: ^[+-]?[0-9]+$
+          description: Текущая version из GET. Строка должна помещаться в int64. Отсутствующее, неверное или
+            устаревшее значение даёт 409.
+        taskId:
+          type: string
+          format: uuid
+        assetId:
+          type: string
+          format: uuid
+    KanbanCommand:
+      oneOf:
+      - $ref: '#/components/schemas/KanbanPlace'
+      - $ref: '#/components/schemas/KanbanRemove'
+      - $ref: '#/components/schemas/KanbanSettings'
+      - $ref: '#/components/schemas/KanbanDelete'
+      - $ref: '#/components/schemas/KanbanAttach'
+      - $ref: '#/components/schemas/KanbanDetach'
 
     BackupId:
       type: string
@@ -4470,7 +5911,7 @@ components:
         properties:
           state:
             const: failed
-          message: &cloud_schemas_001
+          message:
             type: string
     BackupCopy:
       type: object
@@ -4493,7 +5934,8 @@ components:
         sha256:
           type: string
           pattern: ^[0-9a-f]{64}$
-        database: *cloud_schemas_001
+        database:
+          type: string
         restoredDatabase:
           type: string
           pattern: ^mango_restore_[0-9a-f]{32}$
@@ -4551,7 +5993,8 @@ components:
         code:
           type: string
           const: FORBIDDEN
-        message: *cloud_schemas_001
+        message:
+          type: string
 
     ImageGenerationRequest:
       type: object
@@ -4807,25 +6250,25 @@ components:
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
-        description: { type: string, nullable: true }
+        description: { type: [string, 'null'] }
         status: { type: string, enum: [TODO, IN_PROGRESS, REVIEW, DONE, CANCELLED] }
         priority: { type: string, enum: [LOW, MEDIUM, HIGH, URGENT] }
         createdBy: { type: string, format: uuid }
         assignees:
           type: array
           items: { $ref: '#/components/schemas/TaskAssignee' }
-        conversationId: { type: string, format: uuid, nullable: true }
-        conversationTitle: { type: string, nullable: true }
+        conversationId: { type: [string, 'null'], format: uuid }
+        conversationTitle: { type: [string, 'null'] }
         source:
           oneOf:
             - $ref: '#/components/schemas/TaskSource'
             - type: 'null'
-        parentTaskId: { type: string, format: uuid, nullable: true }
+        parentTaskId: { type: [string, 'null'], format: uuid }
         subtaskCount: { type: integer }
         completedSubtaskCount: { type: integer }
         commentCount: { type: integer }
-        dueAt: { type: string, format: date-time, nullable: true }
-        remindAt: { type: string, format: date-time, nullable: true }
+        dueAt: { type: [string, 'null'], format: date-time }
+        remindAt: { type: [string, 'null'], format: date-time }
         version:
           type: integer
           format: int64
@@ -4834,7 +6277,7 @@ components:
           type: object
           additionalProperties: { type: integer, format: int64 }
           description: Метка последнего принятого изменения по каждому полю, epoch millis
-        completedAt: { type: string, format: date-time, nullable: true }
+        completedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
@@ -4844,11 +6287,11 @@ components:
         Связь с исходным сообщением. Снапшот текста сохраняется навсегда:
         удаление сообщения выставляет isSourceUnavailable, но не стирает текст.
       properties:
-        messageId: { type: string, format: uuid }
-        conversationId: { type: string, format: uuid }
+        messageId: { type: [string, 'null'], format: uuid }
+        conversationId: { type: [string, 'null'], format: uuid }
         senderName: { type: string }
-        textSnapshot: { type: string, nullable: true }
-        sourceCreatedAt: { type: string, format: date-time, nullable: true }
+        textSnapshot: { type: [string, 'null'] }
+        sourceCreatedAt: { type: [string, 'null'], format: date-time }
         isSourceUnavailable: { type: boolean }
 
     TaskAssignee:
@@ -4858,7 +6301,7 @@ components:
         userId: { type: string, format: uuid }
         username: { type: string }
         displayName: { type: string }
-        avatarUrl: { type: string, nullable: true }
+        avatarUrl: { type: [string, 'null'] }
 
     TaskComment:
       type: object
