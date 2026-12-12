@@ -1,5 +1,6 @@
 package com.mango.backend.auth
 import com.mango.backend.common.FederatedAuthConfig
+import com.mango.backend.common.hasE2eeSchema
 import com.mango.backend.common.e2eeRevocationGate
 import com.mango.backend.common.revokeE2eeDevice
 import com.mango.backend.common.sessionFamily
@@ -415,7 +416,7 @@ class AuthService(
             // считать секретом, он виден в списке устройств.
             if (session.userId != userId) throw AppException.Forbidden()
 
-            val device=connection.queryOne("SELECT e2ee_device_id FROM sessions WHERE id=?",sessionId){it.getObject(1,UUID::class.java)}
+            val device=if (connection.hasE2eeSchema()) connection.queryOne("SELECT e2ee_device_id FROM sessions WHERE id=?",sessionId){it.getObject(1,UUID::class.java)} else null
             if(device!=null) connection.revokeE2eeDevice(userId,device,now)
             else connection.sessionFamily(sessionId).onEach { id ->
                 connection.update("UPDATE sessions SET revoked_at=?,revoked_reason=? WHERE id=? AND (revoked_at IS NULL OR revoked_reason='ROTATED')",now,REASON_REVOKED,id)
@@ -609,7 +610,10 @@ class AuthService(
             connection.queryOne("SELECT auth_provider FROM sessions WHERE id=?", previous) { it.getString(1) }
         } ?: authProvider
         connection.update("UPDATE sessions SET auth_provider=? WHERE id=?", origin, sessionId)
-        if (previousSessionId != null) connection.update("UPDATE sessions n SET e2ee_device_id=p.e2ee_device_id,oidc_issuer=p.oidc_issuer,oidc_subject=p.oidc_subject,oidc_sid=p.oidc_sid,oidc_issued_at=p.oidc_issued_at FROM sessions p WHERE n.id=? AND p.id=?",sessionId,previousSessionId)
+        if (previousSessionId != null) {
+            val binding = if (connection.hasE2eeSchema()) "e2ee_device_id=p.e2ee_device_id," else ""
+            connection.update("UPDATE sessions n SET ${binding}oidc_issuer=p.oidc_issuer,oidc_subject=p.oidc_subject,oidc_sid=p.oidc_sid,oidc_issued_at=p.oidc_issued_at FROM sessions p WHERE n.id=? AND p.id=?",sessionId,previousSessionId)
+        }
         val access = tokens.issueAccessToken(userId, sessionId)
 
         return TokenPairResult(

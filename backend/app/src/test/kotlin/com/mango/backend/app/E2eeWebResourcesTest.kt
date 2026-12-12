@@ -9,6 +9,15 @@ import kotlin.test.assertTrue
 
 /** Traverse actual browser imports: a compiled resource is useless if its route is missing. */
 class E2eeWebResourcesTest : IntegrationTestBase() {
+    @Test fun `ordinary deployment does not activate the E2EE user interface`() = withApp { client ->
+        val response = client.get("/web/e2ee-entry.js")
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertTrue(!response.bodyAsText().contains("window.mangoE2ee="))
+    }
+
+    @Test fun `staging deployment activates the E2EE user interface`() = withApp(e2eeStaging = true) { client ->
+        assertTrue(client.get("/web/e2ee-entry.js").bodyAsText().contains("window.mangoE2ee="))
+    }
     @Test fun `all relative E2EE module dependencies are served`() = withApp { client ->
         val pending = ArrayDeque(listOf("chat-client.mjs"))
         val visited = mutableSetOf<String>()

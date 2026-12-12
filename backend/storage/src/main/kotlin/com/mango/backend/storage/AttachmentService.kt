@@ -1,4 +1,5 @@
 package com.mango.backend.storage
+import com.mango.backend.common.hasE2eeSchema
 
 import com.mango.backend.common.AppException
 import com.mango.backend.common.Database
@@ -51,6 +52,7 @@ class AttachmentService(
     private val log = LoggerFactory.getLogger(AttachmentService::class.java)
 
     private fun requireLegacyUploadAllowed(connection: java.sql.Connection, conversationId: UUID) {
+        if (!connection.hasE2eeSchema()) return
         if (connection.queryOne("SELECT conversation_id FROM e2ee_groups WHERE conversation_id=?", conversationId) { it.getObject("conversation_id") } != null)
             throw AppException.Conflict("Для вложений этого чата требуется сквозное шифрование; обновите приложение")
     }

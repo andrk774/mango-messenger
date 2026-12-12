@@ -1,6 +1,7 @@
 package com.mango.backend.messaging
 
 import com.mango.backend.common.ApiJson
+import com.mango.backend.common.hasE2eeSchema
 import com.mango.backend.common.instant
 import com.mango.backend.common.intOrNull
 import com.mango.backend.common.instantOrNull
@@ -32,7 +33,12 @@ data class MembershipRecord(
  */
 class MessagingRepository {
 
+    private fun conversationSelect(connection: Connection): String =
+        if (connection.hasE2eeSchema()) CONVERSATION_SELECT else CONVERSATION_SELECT.replace(
+            "EXISTS(SELECT 1 FROM e2ee_groups eg WHERE eg.conversation_id=c.id)", "FALSE")
+
     fun requireLegacyWritesAllowed(connection: Connection, conversationId: UUID) {
+        if (!connection.hasE2eeSchema()) return
         if (connection.queryOne("SELECT conversation_id FROM e2ee_groups WHERE conversation_id=?", conversationId) { it.uuid("conversation_id") } != null)
             throw com.mango.backend.common.AppException.Conflict("Для этого чата требуется сквозное шифрование; обновите приложение")
     }
@@ -167,7 +173,7 @@ class MessagingRepository {
 
     fun conversationsFor(connection: Connection, userId: UUID, limit: Int): List<ConversationDto> =
         connection.query(
-            CONVERSATION_SELECT +
+            conversationSelect(connection) +
                 " WHERE cm.user_id = ? AND cm.left_at IS NULL" +
                 " ORDER BY COALESCE(m.created_at, c.updated_at) DESC LIMIT ?",
             userId, limit,
@@ -175,7 +181,7 @@ class MessagingRepository {
 
     fun conversationFor(connection: Connection, userId: UUID, id: UUID): ConversationDto? =
         connection.queryOne(
-            CONVERSATION_SELECT +
+            conversationSelect(connection) +
                 " WHERE cm.user_id = ? AND cm.left_at IS NULL AND c.id = ?",
             userId, id,
         ) { mapConversation(it) }

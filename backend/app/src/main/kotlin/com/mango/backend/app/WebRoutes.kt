@@ -14,7 +14,7 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.serialization.json.*
 
-fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimiter=com.mango.backend.common.InMemoryRateLimiter(com.mango.backend.common.SystemTime),calls:CallSettingsStore?=null) {
+fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimiter=com.mango.backend.common.InMemoryRateLimiter(com.mango.backend.common.SystemTime),calls:CallSettingsStore?=null,e2eeEnabled:Boolean=false) {
     referralRoutes(database)
     promoContactRoutes(database)
     stickerRoutes(database)
@@ -64,7 +64,7 @@ fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimit
         val nonce=if(file=="index.html") java.util.Base64.getEncoder().encodeToString(ByteArray(24).also{java.security.SecureRandom().nextBytes(it)}) else ""
         val styleNonce=if(nonce.isNotEmpty()) " 'nonce-$nonce'" else ""
         call.response.headers.append("Content-Security-Policy","default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'$styleNonce; connect-src 'self' $mediaOrigin $mediaHttp; frame-src 'self' ${if(file=="web.html") "blob:" else ""}; worker-src 'self' blob:; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors ${if(file=="call.html") "'self'" else "'none'"}; form-action 'self'")
-        val resource=checkNotNull(AdminService::class.java.classLoader.getResource("web/$file")).readText()
+        val resource=if(file=="e2ee-entry.js" && !e2eeEnabled) "/* E2EE preview is not enabled on this deployment. */" else checkNotNull(AdminService::class.java.classLoader.getResource("web/$file")).readText()
         call.respondText(if(nonce.isNotEmpty()) resource.replace("MANGO_CSP_NONCE",nonce) else resource,ContentType.parse(type))
     }
     get("/v1/site") {

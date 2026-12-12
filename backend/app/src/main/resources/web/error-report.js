@@ -10,7 +10,7 @@
       const match=line.match(/(https?:\/\/[^\s)]+):(\d+):(\d+)\)?$/);if(!match)continue;
       try{const url=new URL(match[1]);if(url.origin===location.origin&&/^\/web\/[a-zA-Z0-9_-]{1,80}\.js$/.test(url.pathname))frames.push(url.pathname+':'+match[2]+':'+match[3])}catch{}
     }
-    void api('/v1/diagnostics/events',{source:'web',event:{type,component:'web',frames:frames.slice(0,12)}},'POST').catch(()=>{});
+    void api('/diagnostics/events',{source:'web',event:{type,component:'web',frames:frames.slice(0,12)}},'POST').catch(()=>{});
   };
   window.addEventListener('error',e=>{if(e.error)send(e.error)});
   window.addEventListener('unhandledrejection',e=>send(e.reason,'UnhandledRejection'));

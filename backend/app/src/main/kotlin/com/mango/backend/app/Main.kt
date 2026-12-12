@@ -381,7 +381,7 @@ fun Application.mangoModule(
         backupRoutes(config.database,database,adminService)
         analyticsRoutes(database,adminService,callSettings)
         callSettingsRoutes(adminService,callSettings)
-        webRoutes(database,rateLimiter,callSettings)
+        webRoutes(database,rateLimiter,callSettings,e2eeEnabled=e2eeStaging)
         tasksRoutes(taskService)
         automationTaskRoutes(taskService, database)
         kanbanRoutes(KanbanService(database))
