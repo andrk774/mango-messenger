@@ -28,11 +28,13 @@ fun Route.supportRoutes(db:Database,admin:AdminService,limiter:RateLimiter) {
             if(!staff)post {
                 val actor=callerIdentity().userId;val quota=limiter.acquire("support-create:$actor",5,Duration.ofMinutes(10));if(!quota.allowed)throw AppException.RateLimited(quota.retryAfterSeconds)
                 val body=call.receive<JsonObject>();val id=body.id("id");val subject=body.text("subject",160);val text=body.text("body",5000)
-                db.transaction { c ->
+                val created=db.transaction { c ->
                     val inserted=c.update("INSERT INTO support_tickets(id,user_id,subject) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",id,actor,subject)
                     if(c.queryOne("SELECT user_id FROM support_tickets WHERE id=?",id){it.getObject(1,UUID::class.java)}!=actor)throw AppException.Forbidden()
                     if(inserted>0)c.update("INSERT INTO support_messages(id,ticket_id,author_id,staff,body) VALUES(?,?,?,false,?)",UUID.randomUUID(),id,actor,text)
+                    inserted>0
                 }
+                if(created&&subject=="Автодиагностика Android")ErrorReporter.androidDiagnostic(text)?.let{ErrorReporter.send("android",it)}
                 call.respond(buildJsonObject{put("id",id.toString())})
             }
             get("/{id}") {

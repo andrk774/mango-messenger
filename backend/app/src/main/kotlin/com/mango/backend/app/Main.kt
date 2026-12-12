@@ -90,6 +90,7 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(runOwnerCommand(args))
     }
     val config = AppConfig.load()
+    com.mango.backend.common.ErrorReporter.installLogging()
     log.info("запуск Mango backend, окружение {}", config.environment)
 
     if (config.database.runMigrations) {
@@ -374,12 +375,13 @@ fun Application.mangoModule(
         adminRoutes(adminService)
         kubernetesApiRoutes(adminService)
         supportRoutes(database,adminService,rateLimiter)
+        errorReportRoutes(rateLimiter)
         imageGenerationRoutes(database,adminService)
         textAiRoutes(database,adminService)
         backupRoutes(config.database,database,adminService)
         analyticsRoutes(database,adminService,callSettings)
         callSettingsRoutes(adminService,callSettings)
-        webRoutes(database,rateLimiter,callSettings)
+        webRoutes(database,rateLimiter,callSettings,e2eeEnabled=e2eeStaging)
         tasksRoutes(taskService)
         automationTaskRoutes(taskService, database)
         kanbanRoutes(KanbanService(database))

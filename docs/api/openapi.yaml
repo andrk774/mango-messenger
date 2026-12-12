@@ -13,12 +13,13 @@ info:
 
     ## Идемпотентность
 
-    Все модифицирующие запросы принимают заголовок `Idempotency-Key`
+    Операции сообщений и задач, для которых ниже указан параметр
+    `Idempotency-Key`, принимают этот заголовок
     со значением `clientOpId` (UUIDv7), сгенерированным на устройстве
     до отправки. Повторный запрос с тем же ключом возвращает **ранее
     сохранённый результат**, а не применяет операцию заново.
 
-    Это не опция: клиент повторяет операции при неизвестном исходе
+    Для таких операций это не опция: клиент повторяет запросы при неизвестном исходе
     (таймаут, обрыв, убийство процесса), и без ключа идемпотентности
     это порождало бы дубликаты сообщений.
 
@@ -31,8 +32,8 @@ info:
 servers:
   - url: http://localhost:8080
     description: Локальная разработка
-  - url: https://api.mango.example
-    description: Промышленная среда (ещё не развёрнута)
+  - url: https://messenger.mangoecosystem.ru
+    description: Рабочий сервер; новые операции могут требовать обновления сборки
 
 tags:
   - name: auth
@@ -45,11 +46,63 @@ tags:
   - name: attachments
   - name: sync
   - name: notifications
+  - name: diagnostics
 
 security:
   - bearerAuth: []
 
 paths:
+
+  /v1/diagnostics/events:
+    post:
+      x-implemented: true
+      tags: [diagnostics]
+      summary: Передать метаданные ошибки веба или Android
+      description: |
+        Требуется действительный JWT. Не более 10 запросов в минуту на аккаунт,
+        тело до 8192 байт. Неизвестные поля запрещены. Не передавайте текст
+        исключения, содержимое файлов, данные переписки и полные URL.
+        Ключ центрального коллектора используется только сервером.
+        204 означает приём обработчиком, а не подтверждение сохранения у коллектора:
+        очередь и частота отправки ограничены, гарантии доставки и повторов нет.
+        Idempotency-Key для диагностических отчётов не поддерживается.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DiagnosticEnvelope' }
+            example:
+              source: web
+              event:
+                type: TypeError
+                component: web
+                frames: ['/web/app.js:123:45']
+      responses:
+        '204': { description: Событие принято обработчиком; доставка без гарантии }
+        '400':
+          description: Неверный JSON, неизвестные поля или недопустимые метаданные
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: BAD_REQUEST, message: Некорректные метаданные ошибки }
+        '401':
+          description: Нет действительного JWT либо аккаунт заблокирован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: Тело превышает 8192 байта
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: PAYLOAD_TOO_LARGE, message: Отчёт слишком большой }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: Серверный отправитель диагностики не настроен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: UNAVAILABLE, message: Сбор ошибок не настроен }
 
   # ─────────────────────────── auth ───────────────────────────
 
@@ -1432,6 +1485,26 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+
+    DiagnosticEnvelope:
+      type: object
+      additionalProperties: false
+      required: [source, event]
+      properties:
+        source: { type: string, enum: [web, android] }
+        event:
+          type: object
+          additionalProperties: false
+          required: [type, component, frames]
+          properties:
+            type: { type: string, pattern: '^[A-Za-z0-9_.$]{1,120}$' }
+            component: { type: string, enum: [web, android] }
+            frames:
+              type: array
+              maxItems: 12
+              items:
+                type: string
+                pattern: '^(?:com\.mango\.[A-Za-z0-9_.$<>/-]{1,200}:[0-9]{1,8}|/web/[A-Za-z0-9_./-]{1,120}\.js:[0-9]{1,8}:[0-9]{1,8})$'
 
     PersonalSticker:
       type: object
