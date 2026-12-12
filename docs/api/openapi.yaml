@@ -141,6 +141,8 @@ paths:
                 username: { type: string, pattern: '^[A-Za-z0-9_]{3,32}$' }
             example: {"email": "user@example.org", "password": "Example-only-Change-This-2026!", "displayName": "Алексей", "username": "alex_demo"}
       responses:
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/LocalLoginForbidden' }
         '202':
           description: |
             Запрос принят. Если адрес был свободен, на него отправлено
@@ -174,6 +176,8 @@ paths:
                 token: { type: string }
             example: {"email": "user@example.org", "token": "REPLACE_WITH_EMAIL_TOKEN"}
       responses:
+        '403': { $ref: '#/components/responses/LocalLoginForbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '200': { description: Email подтверждён }
         '400': { description: Токен недействителен или истёк }
 
@@ -183,19 +187,28 @@ paths:
       tags: [auth]
       security: []
       summary: Вход
+      description: |
+        `device` необязателен; у переданного устройства обязателен только `platform`.
+        Без `X-Mango-Browser: 1` возвращается обычный refresh token для приложения.
+        В браузерном режиме сервер проверяет same-origin, устанавливает HttpOnly
+        cookie и возвращает строку `browser-cookie` вместо refresh token.
+        Эту строку нельзя использовать как настоящий токен.
+      parameters:
+        - { name: X-Mango-Browser, in: header, required: false, schema: { type: string, enum: ['1'] }, description: Включить браузерную сессию для запросов с того же origin }
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [email, password, device]
+              required: [email, password]
               properties:
                 email: { type: string, format: email }
                 password: { type: string }
                 device: { $ref: '#/components/schemas/DeviceInfo' }
             example: {"email": "user@example.org", "password": "Example-only-Change-This-2026!", "device": {"platform": "WEB", "model": "Browser", "appVersion": "0.1.4"}}
       responses:
+        '400': { $ref: '#/components/responses/BadRequest' }
         '200':
           description: Выдана пара токенов
           content:
@@ -204,16 +217,14 @@ paths:
         '401':
           description: |
             Неверные учётные данные. Ответ идентичен для несуществующего
-            email и неверного пароля — в том числе по времени выполнения:
-            для неизвестного адреса пароль всё равно проверяется против
-            эталонного хеша.
+            email и неверного пароля. Для неизвестного адреса пароль также
+            проверяется против эталонного хеша; равенство времени ответа
+            при любых нагрузках не гарантируется.
         '403':
           description: |
-            Адрес электронной почты не подтверждён.
-
-            Проверка выполняется ПОСЛЕ проверки пароля, поэтому этот ответ
-            не сообщает о существовании учётной записи тому, кто пароля
-            не знает.
+            Локальный вход отключён, аккаунт ограничен, адрес электронной почты
+            не подтверждён либо нарушена проверка same-origin браузерной сессии.
+            Проверка подтверждения почты выполняется после проверки пароля.
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /v1/auth/refresh:
@@ -226,8 +237,13 @@ paths:
         Refresh token **ротируется**: старый становится недействительным.
         Повторное использование уже использованного refresh token
         трактуется как компрометация — все сессии пользователя отзываются.
+        При `X-Mango-Browser: 1` токен берётся только из HttpOnly cookie,
+        тело запроса не используется. Cookie обновляется, в ответе refreshToken
+        равен `browser-cookie`. Без этого заголовка JSON с refreshToken обязателен.
+      parameters:
+        - { name: X-Mango-Browser, in: header, required: false, schema: { type: string, enum: ['1'] } }
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
@@ -237,6 +253,8 @@ paths:
                 refreshToken: { type: string }
             example: {"refreshToken": "REPLACE_WITH_REFRESH_TOKEN"}
       responses:
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/LocalLoginForbidden' }
         '200':
           content:
             application/json:
@@ -250,6 +268,7 @@ paths:
       tags: [auth]
       summary: Выход из текущей сессии
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '204': { description: Сессия отозвана }
 
   /v1/auth/password/forgot:
@@ -269,6 +288,9 @@ paths:
                 email: { type: string, format: email }
             example: {"email": "user@example.org"}
       responses:
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/LocalLoginForbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '202':
           description: |
             Если адрес зарегистрирован, письмо отправлено. Ответ
@@ -290,9 +312,12 @@ paths:
               properties:
                 email: { type: string, format: email }
                 token: { type: string }
-                newPassword: { type: string, minLength: 10 }
+                newPassword: { type: string, minLength: 10, maxLength: 128 }
             example: {"email": "user@example.org", "token": "REPLACE_WITH_RESET_TOKEN", "newPassword": "Example-only-New-Password-2026!"}
       responses:
+        '403': { $ref: '#/components/responses/LocalLoginForbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '422': { $ref: '#/components/responses/ValidationError' }
         '200': { description: "Пароль изменён, все сессии отозваны" }
         '400': { description: Токен недействителен или истёк }
 
@@ -302,6 +327,7 @@ paths:
       tags: [auth]
       summary: Активные сессии и устройства
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -318,6 +344,13 @@ paths:
       parameters:
         - { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404':
+          description: Сессия не найдена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '204': { description: Сессия отозвана }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -329,6 +362,7 @@ paths:
       tags: [users]
       summary: Профиль текущего пользователя
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -349,6 +383,8 @@ paths:
                 privacy: { $ref: '#/components/schemas/PrivacySettings' }
             example: {"displayName": "Алексей", "bio": "Моя страница"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '200':
           content:
             application/json:
@@ -365,6 +401,7 @@ paths:
         - { name: q, in: query, required: true, schema: { type: string, minLength: 2 } }
         - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 50 } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -397,6 +434,8 @@ paths:
                 token: { type: string, maxLength: 4096 }
             example: {"provider": "FCM", "token": "REPLACE_WITH_DEVICE_FCM_TOKEN"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '204': { description: Токен сохранён }
         '409': { description: Сессия не связана с устройством — нужен вход со сведениями об устройстве }
     delete:
@@ -405,6 +444,7 @@ paths:
       summary: Отказ от push на этом устройстве
       description: Вызывается при выходе, до завершения сессии.
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '204': { description: Токен снят }
 
   # ───────────────────── conversations ─────────────────────
@@ -418,6 +458,7 @@ paths:
         - { name: cursor, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 100 } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -450,6 +491,8 @@ paths:
                 title: { type: string, maxLength: 128 }
             example: {"type": "GROUP", "memberIds": ["019a1234-0000-7000-8000-000000000002"], "title": "Команда проекта"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '200':
           content:
             application/json:
@@ -482,6 +525,7 @@ paths:
                 title: { type: string, minLength: 1, maxLength: 128 }
             example: {"title": "План работ"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -498,6 +542,7 @@ paths:
       parameters:
         - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -535,6 +580,7 @@ paths:
                   maxItems: 200
             example: {"userIds": ["019a1234-0000-7000-8000-000000000002"]}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -567,6 +613,7 @@ paths:
         - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '204': { description: Участник удалён (или уже не состоял) }
         '400': { description: Чат не групповой }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -593,6 +640,7 @@ paths:
                 role: { type: string, enum: [OWNER, ADMIN, MEMBER] }
             example: {"role": "ADMIN"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -619,6 +667,8 @@ paths:
                 seq: { type: integer, format: int64 }
             example: {"seq": 42}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '204':
           description: |
             Отметка применена. Значение только возрастает: запоздавший
@@ -640,6 +690,7 @@ paths:
         - { name: afterSeq, in: query, schema: { type: integer, format: int64 } }
         - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 100 } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -683,6 +734,8 @@ paths:
                     хоть одно — 422, сообщение не создаётся.
             example: {"clientMsgId": "019a1234-0000-7000-8000-000000000001", "type": "TEXT", "body": "Привет!"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '201':
           content:
             application/json:
@@ -716,6 +769,8 @@ paths:
                 body: { type: string, maxLength: 8192 }
             example: {"body": "Уточнённый текст сообщения"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '200':
           content:
             application/json:
@@ -730,6 +785,7 @@ paths:
         - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: forEveryone, in: query, schema: { type: boolean, default: false } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '204':
           description: |
             Сообщение помечено удалённым. Строка сохраняется: на неё могут
@@ -755,6 +811,8 @@ paths:
                 add: { type: boolean }
             example: {"emoji": "👍", "add": true}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '200':
           description: Сообщение с актуальным списком реакций
           content:
@@ -772,6 +830,7 @@ paths:
         - { name: beforeSeq, in: query, schema: { type: integer, format: int64 } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           description: Совпадения по убыванию seq, поиск буквального текста без шаблонов
           content:
@@ -818,6 +877,8 @@ paths:
                   description: Только участники чата
             example: {"taskId": "019a1234-0000-7000-8000-000000000001", "title": "Подготовить документ", "priority": "MEDIUM", "assigneeIds": ["019a1234-0000-7000-8000-000000000002"]}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '201':
           content:
             application/json:
@@ -857,6 +918,7 @@ paths:
         - { name: includeCompleted, in: query, schema: { type: boolean, default: false } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -883,6 +945,8 @@ paths:
             schema: { $ref: '#/components/schemas/CreateTaskRequest' }
             example: {"taskId": "019a1234-0000-7000-8000-000000000001", "title": "Подготовить документ", "description": "Проверить структуру и источники", "priority": "MEDIUM"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '201':
           content:
             application/json:
@@ -903,6 +967,7 @@ paths:
       parameters:
         - { name: taskId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -952,6 +1017,8 @@ paths:
                   description: Метки времени локального изменения по полям, epoch millis
             example: {"baseVersion": 3, "changedFields": {"status": "DONE", "priority": "HIGH"}, "fieldTimestamps": {"status": 1797062400000, "priority": 1797062400000}}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '200':
           content:
             application/json:
@@ -975,6 +1042,7 @@ paths:
       parameters:
         - { name: taskId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '204': { description: Удалена; повтор автором тоже даёт 204 без нового события }
         '403':
           description: Вызывающий не автор, или задача не найдена / не видна
@@ -1003,6 +1071,8 @@ paths:
                 remove: { type: array, items: { type: string, format: uuid } }
             example: {"add": ["019a1234-0000-7000-8000-000000000002"], "remove": []}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '200':
           content:
             application/json:
@@ -1018,6 +1088,7 @@ paths:
       parameters:
         - { name: taskId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -1048,6 +1119,8 @@ paths:
                 body: { type: string, maxLength: 4096 }
             example: {"clientOpId": "019a1234-0000-7000-8000-000000000001", "body": "Документ готов к проверке"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '201':
           content:
             application/json:
@@ -1067,6 +1140,7 @@ paths:
       parameters:
         - { name: taskId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -1124,6 +1198,8 @@ paths:
                 durationMs: { type: integer, nullable: true }
             example: {"attachmentId": "019a1234-0000-7000-8000-000000000001", "conversationId": "019a1234-0000-7000-8000-000000000002", "mimeType": "text/plain", "fileName": "hello.txt", "sizeBytes": 12, "checksumSha256": "4d70e57d9ddf4eab754c4e775d5bd8a0ccae18fc3e94db345f7ad5e73d8c5102"}
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '201':
           content:
             application/json:
@@ -1206,6 +1282,7 @@ paths:
       parameters:
         - { name: attachmentId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -1241,6 +1318,7 @@ paths:
           description: Последний применённый eventId
         - { name: limit, in: query, schema: { type: integer, default: 500, maximum: 1000 } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -1272,6 +1350,7 @@ paths:
       tags: [sync]
       summary: Первичная загрузка после входа
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           description: Чаты, участники и последние сообщения каждого чата
           content:
@@ -1293,6 +1372,7 @@ paths:
       parameters:
         - { name: cursor, in: query, schema: { type: string } }
       responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           content:
             application/json:
@@ -1607,16 +1687,25 @@ components:
             quota: { value: { code: UNAVAILABLE, message: 'У провайдера ИИ закончился доступный лимит генерации. Администратору нужно проверить оплату и лимиты сервиса.' } }
             temporary: { value: { code: UNAVAILABLE, message: 'Провайдер ИИ временно ограничил запросы. Попробуйте создать изображение позже.' } }
     StickerUnauthorized:
-      description: Нет действительного токена; заблокированный аккаунт также отклоняется общей аутентификацией с 401.
+      description: Нет действительного токена либо аккаунт заблокирован. Отказ JWT-проверки может иметь пустое тело; клиент должен обрабатывать сам HTTP 401.
+    Unauthenticated:
+      description: Нет действующего access token или сессия недоступна. JWT middleware может вернуть пустое тело; наличие JSON ошибки не гарантируется.
+    BadRequest:
+      description: Неверный формат JSON, отсутствующее обязательное поле или некорректное значение параметра
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: BAD_REQUEST, message: Тело запроса не соответствует ожидаемому формату }
+    LocalLoginForbidden:
+      description: Локальный вход отключён; требуется Mango ID. Отдельные действия также отклоняются политикой аккаунта или проверкой same-origin браузерной сессии.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Forbidden:
       description: |
-        Нет прав на операцию. Возвращается в том числе когда объект
-        существует, но пользователь не является участником чата —
-        ответ не отличается от «не найдено», чтобы не раскрывать
-        существование чужих объектов.
+        Нет прав на операцию. Может возвращаться при отсутствии участия в чате.
+        Отдельные маршруты используют 404 для недоступного объекта; равенство
+        кодов и ответов 403/404 этой схемой не гарантируется.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1697,7 +1786,7 @@ components:
 
     DeviceInfo:
       type: object
-      required: [platform, model, appVersion]
+      required: [platform]
       properties:
         platform: { type: string, enum: [ANDROID, IOS, WEB] }
         model: { type: string }
