@@ -8,8 +8,9 @@ info:
 
     Документ описывает часть работающего API. `x-implemented: true` отмечает
     операции, сверенные с исходниками; отсутствие отметки не означает отсутствие
-    обработчика. Полный список административных и дополнительных маршрутов
-    ещё не включён. Генераторы, стикеры и диагностика сверены 12 декабря 2026.
+    обработчика. Основные маршруты администрирования, поддержки и звонков,
+    генераторы, стикеры и диагностика сверены 12 декабря 2026. Дополнительные
+    модули (например, резервные копии и автоматизация) ещё не полностью описаны.
     Примеры содержат только вымышленные данные. Состояние проверки:
     `docs/api/REVIEW_2026-12-12.md`.
 
@@ -50,6 +51,9 @@ tags:
   - name: sync
   - name: notifications
   - name: diagnostics
+  - name: admin
+  - name: support
+  - name: calls
 
 security:
   - bearerAuth: []
@@ -1629,6 +1633,2445 @@ paths:
         '401': { $ref: '#/components/responses/StickerUnauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Синтаксически некорректный UUID, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /v1/support:
+    get:
+      tags:
+      - support
+      summary: Список обращений
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/SupportRoutes.kt
+      security:
+      - bearerAuth: []
+      description: Только собственные обращения. До 50 записей, updated_at DESC, id. Даты — строки PostgreSQL, не
+        гарантирован RFC 3339.
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items: &id003
+                  type: object
+                  required:
+                  - id
+                  - userId
+                  - subject
+                  - status
+                  - createdAt
+                  - updatedAt
+                  properties:
+                    id: &id001
+                      type: string
+                      format: uuid
+                    userId: *id001
+                    subject:
+                      type: string
+                      minLength: 1
+                      maxLength: 160
+                    status: &id007
+                      type: string
+                      enum:
+                      - OPEN
+                      - IN_PROGRESS
+                      - WAITING_USER
+                      - CLOSED
+                    createdAt:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    updatedAt:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - &id004
+        name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          default: 0
+    post:
+      tags:
+      - support
+      summary: Создать обращение
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/SupportRoutes.kt
+      security:
+      - bearerAuth: []
+      description: Авторизованный пользователь. 5 попыток за 10 минут. UUID хранится клиентом для повтора. Повтор
+        своего id возвращает id без изменения исходной темы и текста; чужого — 403.
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id: *id001
+              example:
+                id: 00000000-0000-4000-8000-000000000001
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - subject
+              - body
+              properties:
+                id: *id001
+                subject:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 5000
+            example:
+              id: 00000000-0000-4000-8000-000000000001
+              subject: Вопрос по вложению
+              body: Файл не отображается в предпросмотре
+  /v1/support/{id}:
+    get:
+      tags:
+      - support
+      summary: Сообщения обращения
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/SupportRoutes.kt
+      security:
+      - bearerAuth: []
+      description: Только собственные обращения. До 100 сообщений с seq < before, результат в возрастающем порядке.
+        При чужом обращении пользователь получает 403.
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items: &id005
+                  type: object
+                  required:
+                  - seq
+                  - id
+                  - staff
+                  - body
+                  - createdAt
+                  properties:
+                    seq: &id002
+                      type: integer
+                      format: int64
+                    id: *id001
+                    staff: &id008
+                      type: boolean
+                    body:
+                      type: string
+                      minLength: 1
+                      maxLength: 5000
+                    createdAt:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: before
+        in: query
+        required: false
+        schema: *id002
+  /v1/support/{id}/reply:
+    post:
+      tags:
+      - support
+      summary: Ответить в обращении
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/SupportRoutes.kt
+      security:
+      - bearerAuth: []
+      description: Только собственные обращения. 30 попыток в минуту на пользователя (общий лимит пользовательского
+        и административного маршрутов). CLOSED отклоняется с 422. Повтор того же id, автора и обращения не добавляет
+        сообщение; текст повтора не заменяет исходный. Чужой id — 403.
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: &id006
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - body
+              properties:
+                id: *id001
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 5000
+            example:
+              id: 00000000-0000-4000-8000-000000000001
+              body: Дополнительные сведения
+  /v1/admin/support:
+    get:
+      tags:
+      - support
+      summary: Список обращений
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/SupportRoutes.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: moderate. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. До 50 записей, updated_at
+        DESC, id. Даты — строки PostgreSQL, не гарантирован RFC 3339.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items: *id003
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id004
+  /v1/admin/support/{id}:
+    get:
+      tags:
+      - support
+      summary: Сообщения обращения
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/SupportRoutes.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: moderate. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. До 100 сообщений
+        с seq < before, результат в возрастающем порядке. При чужом обращении пользователь получает 403.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items: *id005
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: before
+        in: query
+        required: false
+        schema: *id002
+  /v1/admin/support/{id}/reply:
+    post:
+      tags:
+      - support
+      summary: Ответить в обращении
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/SupportRoutes.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: moderate. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. 30 попыток в минуту
+        на пользователя (общий лимит пользовательского и административного маршрутов). CLOSED отклоняется с 422. Повтор
+        того же id, автора и обращения не добавляет сообщение; текст повтора не заменяет исходный. Чужой id — 403.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - body
+              properties:
+                id: *id001
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 5000
+            example:
+              id: 00000000-0000-4000-8000-000000000001
+              body: Дополнительные сведения
+  /v1/admin/support/{id}/status:
+    post:
+      tags:
+      - support
+      summary: Изменить статус обращения
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/SupportRoutes.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: moderate. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. Изменение и служебные
+        ответы записываются в аудит.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - status
+              properties:
+                status: *id007
+            example:
+              status: IN_PROGRESS
+  /v1/conversations/{id}/call/join:
+    post:
+      tags:
+      - calls
+      summary: Получить подключение к звонку
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/CallRoutes.kt
+      security:
+      - bearerAuth: []
+      description: 'Действующая сессия, подтверждённый email, активное участие в беседе, аккаунт не заблокирован.
+        10 попыток в минуту. Тела запроса нет. Токен LiveKit действует 60 секунд, разрешены камера/микрофон и получение
+        потоков, без публикации данных. Комната mango-{id}, лимит 12; Cache-Control: no-store. Не сохраняйте token
+        и TURN credential в логах. Фоновая проверка удаляет отозванные сессии и вышедших участников.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - url
+                - token
+                - room
+                - iceServers
+                - relayOnly
+                properties:
+                  url:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+                  token:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+                  room:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+                  iceServers:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - urls
+                      properties:
+                        urls:
+                          type: array
+                          items:
+                            type: string
+                            minLength: 1
+                            maxLength: 1000
+                        username:
+                          type: string
+                          minLength: 1
+                          maxLength: 1000
+                        credential:
+                          type: string
+                          minLength: 1
+                          maxLength: 1000
+                  relayOnly: *id008
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          description: Медиасервер не настроен или недоступен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /v1/calls/active:
+    get:
+      tags:
+      - calls
+      summary: Активные звонки своих бесед
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/CallRoutes.kt
+      security:
+      - bearerAuth: []
+      description: Авторизованный активный участник беседы. 20 запросов в минуту. Без настроенного медиасервера возвращает
+        пустой items; скрывает чужие комнаты и комнаты без участников.
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - conversationId
+                      - title
+                      - participants
+                      properties:
+                        conversationId: *id001
+                        title:
+                          type: string
+                          minLength: 1
+                          maxLength: 1000
+                        participants: *id002
+              example:
+                items: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          description: Медиасервер не настроен или недоступен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+  /v1/admin/me:
+    get:
+      tags:
+      - admin
+      summary: Проверить доступ к панели
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: panel. Допустимые роли: OWNER, ADMIN, MODERATOR, ANALYST, BOARD, MANAGER. '
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - role
+                properties:
+                  role:
+                    type: string
+                    enum:
+                    - OWNER
+                    - ADMIN
+                    - MODERATOR
+                    - ANALYST
+                    - BOARD
+                    - MANAGER
+              example:
+                role: MODERATOR
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+  /v1/admin/overview:
+    get:
+      tags:
+      - admin
+      summary: Сводка сервера
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: overview. Допустимые роли: OWNER, ADMIN, MODERATOR, ANALYST, BOARD, MANAGER. '
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - users
+                - conversations
+                - messages
+                - tasks
+                - user_blocks
+                - user_reports
+                - uptimeSeconds
+                - maxUploadMb
+                - freeStorageBytes
+                - database
+                - environment
+                - redisConfigured
+                - firebaseConfigured
+                properties:
+                  users: *id002
+                  conversations: *id002
+                  messages: *id002
+                  tasks: *id002
+                  user_blocks: *id002
+                  user_reports: *id002
+                  uptimeSeconds: *id002
+                  maxUploadMb: *id002
+                  freeStorageBytes: *id002
+                  database:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+                  environment:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+                  redisConfigured: *id008
+                  firebaseConfigured: *id008
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+  /v1/admin/users:
+    get:
+      tags:
+      - admin
+      summary: Поиск пользователей
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: moderate. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. До 50, поиск email/username
+        без учёта регистра; сервер обрезает q до 120 символов. Удалённые аккаунты исключены.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items: &id010
+                  type: object
+                  required:
+                  - id
+                  - email
+                  - username
+                  - name
+                  - verified
+                  - admin
+                  - role
+                  - blockReason
+                  - points
+                  - subscriptionUntil
+                  - createdAt
+                  properties:
+                    id: *id001
+                    email:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    username:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    name:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    verified: *id008
+                    admin: *id008
+                    role:
+                      type: string
+                      enum:
+                      - USER
+                      - OWNER
+                      - ADMIN
+                      - MODERATOR
+                      - ANALYST
+                      - BOARD
+                      - MANAGER
+                    blockReason: &id009
+                      type:
+                      - string
+                      - 'null'
+                    points: *id002
+                    subscriptionUntil: *id009
+                    createdAt:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id004
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 120
+  /v1/admin/users/{id}:
+    get:
+      tags:
+      - admin
+      summary: Карточка пользователя
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: moderate. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. '
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id010
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /v1/admin/users/{id}/block:
+    post:
+      tags:
+      - admin
+      summary: Изменить block
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: moderate. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. Нельзя блокировать
+        себя или администратора. При блокировке отзываются сессии и push-токены. Причина обязательна, изменение записывается
+        в аудит.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - blocked
+              - reason
+              properties:
+                blocked: *id008
+                reason: &id011
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+            example:
+              blocked: true
+              reason: Подтверждённая жалоба
+  /v1/admin/users/{id}/identity:
+    post:
+      tags:
+      - admin
+      summary: Изменить identity
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Не меняет email. Нельзя изменить себя
+        или OWNER; другой привилегированный аккаунт доступен только OWNER. Причина обязательна, изменение записывается
+        в аудит.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Значение занято или requestId уже использован для другой операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - username
+              - reason
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                username:
+                  type: string
+                  pattern: ^[A-Za-z0-9_]{3,32}$
+                reason: *id011
+            example:
+              name: Тестовый пользователь
+              username: example_user
+              reason: Исправление по запросу
+  /v1/admin/users/{id}/role:
+    post:
+      tags:
+      - admin
+      summary: Изменить role
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: owner. Допустимые роли: OWNER. Нужны подтверждённый email и незаблокированный
+        аккаунт. Нельзя снять последнего владельца или менять аккаунт под управлением Mango ID. Причина обязательна,
+        изменение записывается в аудит.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - role
+              - reason
+              properties:
+                role:
+                  type: string
+                  enum:
+                  - USER
+                  - OWNER
+                  - ADMIN
+                  - MODERATOR
+                  - ANALYST
+                  - BOARD
+                  - MANAGER
+                reason: *id011
+            example:
+              role: MODERATOR
+              reason: Назначение сотрудника
+  /v1/admin/users/{id}/password:
+    post:
+      tags:
+      - admin
+      summary: Изменить password
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Нельзя изменить себя или OWNER; другой
+        администратор доступен только OWNER. Отзывает сессии, push и неиспользованные токены сброса. Причина обязательна,
+        изменение записывается в аудит.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - password
+              - reason
+              properties:
+                password:
+                  type: string
+                  minLength: 12
+                  maxLength: 128
+                  writeOnly: true
+                reason: *id011
+            example:
+              password: Example-password-123
+              reason: Запрос владельца аккаунта
+  /v1/admin/users/{id}/balance:
+    post:
+      tags:
+      - admin
+      summary: Корректировка баллов и срока
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Ненулевая сумма хотя бы одного изменения.
+        Итог баланса 0..1000000000000. Транзакционная блокировка, requestId уникален: точный повтор того же JSON тем
+        же актором и для той же цели возвращает только replayed=true; несовпадение — 409. Срок рассчитывается в UTC,
+        не обещает минимальную дату подписки.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - replayed
+                properties:
+                  replayed: *id008
+                  points: *id002
+                  subscriptionUntil: *id009
+              example:
+                replayed: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Значение занято или requestId уже использован для другой операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - requestId
+              - points
+              - days
+              - months
+              - reason
+              properties:
+                requestId: *id001
+                points:
+                  type: integer
+                  minimum: -10000000
+                  maximum: 10000000
+                days:
+                  type: integer
+                  minimum: -3650
+                  maximum: 3650
+                months:
+                  type: integer
+                  minimum: -120
+                  maximum: 120
+                reason: *id011
+            example:
+              requestId: 00000000-0000-4000-8000-000000000001
+              points: 100
+              days: 0
+              months: 0
+              reason: Исправление начисления
+  /v1/admin/users/{id}/ledger:
+    get:
+      tags:
+      - admin
+      summary: История баланса
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. До 100 записей в порядке created_at DESC.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - id
+                  - actor
+                  - at
+                  - oldPoints
+                  - newPoints
+                  - reason
+                  - oldSubscription
+                  - newSubscription
+                  properties:
+                    id: *id001
+                    actor: *id001
+                    at:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    oldPoints: *id002
+                    newPoints: *id002
+                    reason:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    oldSubscription: *id009
+                    newSubscription: *id009
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /v1/reports:
+    post:
+      tags:
+      - admin
+      summary: Пожаловаться на пользователя
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: Авторизованный пользователь. До 10 жалоб в час. UUID создаёт сервер, автоматический повтор может
+        создать ещё одну жалобу.
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id: *id001
+              example:
+                id: 00000000-0000-4000-8000-000000000001
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - targetId
+              - reason
+              properties:
+                targetId: *id001
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 2000
+            example:
+              targetId: 00000000-0000-4000-8000-000000000001
+              reason: Описание нарушения
+  /v1/admin/reports:
+    get:
+      tags:
+      - admin
+      summary: Список жалоб
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: moderate. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. До 50 записей, created_at
+        DESC, id.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - id
+                  - reporter_id
+                  - target_id
+                  - reason
+                  - status
+                  - resolution
+                  - created_at
+                  properties:
+                    id:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    reporter_id:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    target_id:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    reason:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    status:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    resolution:
+                      type: string
+                      maxLength: 2000
+                    created_at:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id004
+  /v1/admin/reports/{id}:
+    post:
+      tags:
+      - admin
+      summary: Решение по жалобе
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: moderate. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. '
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - status
+              - resolution
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - OPEN
+                  - REVIEWING
+                  - RESOLVED
+                  - REJECTED
+                resolution:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+            example:
+              status: REVIEWING
+              resolution: Назначена проверка
+  /v1/admin/settings:
+    get:
+      tags:
+      - admin
+      summary: Настройки сервера
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. '
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - serverName
+                - registrationOpen
+                - smtpProfileId
+                properties:
+                  serverName: &id012
+                    type: string
+                    minLength: 1
+                    maxLength: 100
+                  registrationOpen: *id008
+                  smtpProfileId: *id009
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+    post:
+      tags:
+      - admin
+      summary: Сохранить настройки сервера
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. '
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - serverName
+              - registrationOpen
+              properties:
+                serverName: *id012
+                registrationOpen: *id008
+            example:
+              serverName: Mango
+              registrationOpen: true
+  /v1/admin/kubernetes:
+    get:
+      tags:
+      - admin
+      summary: Профиль Kubernetes
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. '
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: &id014
+                type: object
+                required:
+                - context
+                - namespace
+                - deployment
+                - service
+                properties:
+                  context: &id015
+                    type: string
+                    maxLength: 63
+                    pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$
+                  namespace: &id013
+                    type: string
+                    maxLength: 63
+                    pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+                  deployment: *id013
+                  service: *id013
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+    post:
+      tags:
+      - admin
+      summary: Сохранить профиль Kubernetes
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Только четыре поля, без секретов. Сохраняет
+        описание; не запускает kubectl и не развёртывает кластер.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: *id014
+            example:
+              context: mango
+              namespace: mango
+              deployment: messenger-api
+              service: messenger-api
+  /v1/admin/kubernetes/external:
+    get:
+      tags:
+      - admin
+      summary: Внешние профили Kubernetes
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. '
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items: &id016
+                  type: object
+                  required:
+                  - name
+                  - context
+                  - namespace
+                  - deployment
+                  - service
+                  - publicHost
+                  properties:
+                    name: *id015
+                    context: *id015
+                    namespace: *id013
+                    deployment: *id013
+                    service: *id013
+                    publicHost:
+                      type: string
+                      maxLength: 253
+                  additionalProperties: false
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+    post:
+      tags:
+      - admin
+      summary: Сохранить внешние профили
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Имена уникальны без учёта регистра. publicHost
+        пустой либо домен с точкой, без схемы/порта/пути/пароля. Секреты не принимаются; настройки не выполняют команды.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - profiles
+              properties:
+                profiles:
+                  type: array
+                  maxItems: 5
+                  items: *id016
+              additionalProperties: false
+            example:
+              profiles:
+              - name: example
+                context: mango
+                namespace: mango
+                deployment: messenger-api
+                service: messenger-api
+                publicHost: cluster.example.org
+  /v1/admin/audit:
+    get:
+      tags:
+      - admin
+      summary: Журнал аудита
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: auditRead. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER, BOARD. 50 записей.
+        Только точная строка archived=true выбирает архив; по умолчанию активные записи.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - id
+                  - actor_id
+                  - action
+                  - target
+                  - detail
+                  - created_at
+                  - actor
+                  - targetUser
+                  properties:
+                    id: *id002
+                    actor_id:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    action:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    target:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    detail:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    created_at:
+                      type: string
+                      minLength: 1
+                      maxLength: 1000
+                    actor: &id017
+                      anyOf:
+                      - type: object
+                        required:
+                        - id
+                        - name
+                        - username
+                        properties:
+                          id: *id001
+                          name:
+                            type: string
+                            minLength: 1
+                            maxLength: 1000
+                          username:
+                            type: string
+                            minLength: 1
+                            maxLength: 1000
+                      - type: 'null'
+                    targetUser: *id017
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - *id004
+      - name: archived
+        in: query
+        required: false
+        schema: *id008
+  /v1/admin/audit/archive:
+    post:
+      tags:
+      - admin
+      summary: Архивировать журнал
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: auditArchive. Допустимые роли: OWNER, ADMIN, MODERATOR, MANAGER. Записи сохраняются
+        с archived_at. Отдельная новая запись фиксирует архивирование; физического удаления нет.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - confirmation
+              properties:
+                confirmation:
+                  const: ARCHIVE_AUDIT
+            example:
+              confirmation: ARCHIVE_AUDIT
+  /v1/admin/smtp-profiles:
+    get:
+      tags:
+      - admin
+      summary: Почтовые профили
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Пароль не возвращается, только hasPassword.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - id
+                  - name
+                  - host
+                  - port
+                  - security
+                  - sender
+                  - username
+                  - hasPassword
+                  properties:
+                    id: *id001
+                    name: &id018
+                      type: string
+                      minLength: 1
+                      maxLength: 100
+                    host: &id019
+                      type: string
+                      minLength: 1
+                      maxLength: 253
+                    port: &id020
+                      type: integer
+                      minimum: 1
+                      maximum: 65535
+                    security: &id021
+                      type: string
+                      enum:
+                      - NONE
+                      - STARTTLS
+                      - TLS
+                    sender: &id022
+                      type: string
+                      minLength: 1
+                      maxLength: 254
+                    username: &id023
+                      type:
+                      - string
+                      - 'null'
+                      maxLength: 254
+                    hasPassword: *id008
+              example: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+    post:
+      tags:
+      - admin
+      summary: Создать или обновить SMTP
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. NONE разрешён только LOCAL/TEST и без
+        авторизации. Пустой username удаляет учётные данные. При том же username пустой/отсутствующий password сохраняет
+        прежний; при новом username пароль обязателен. Пароль хранится шифрованно, не входит в аудит.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id: *id001
+              example:
+                id: 00000000-0000-4000-8000-000000000001
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - name
+              - host
+              - port
+              - security
+              - sender
+              properties:
+                id: *id001
+                name: *id018
+                host: *id019
+                port: *id020
+                security: *id021
+                sender: *id022
+                username: *id023
+                password:
+                  type:
+                  - string
+                  - 'null'
+                  maxLength: 4096
+                  writeOnly: true
+            example:
+              id: 00000000-0000-4000-8000-000000000001
+              name: Рабочая почта
+              host: smtp.example.org
+              port: 587
+              security: STARTTLS
+              sender: noreply@example.org
+  /v1/admin/smtp-profiles/{id}/test:
+    post:
+      tags:
+      - admin
+      summary: Проверить SMTP-соединение
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Проверяет подключение, TLS и авторизацию;
+        письмо не отправляет. Ошибка проверки — 422 с обезличенным сообщением.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /v1/admin/smtp-select:
+    post:
+      tags:
+      - admin
+      summary: Выбрать SMTP-профиль
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt;
+        backend/app/src/main/kotlin/com/mango/backend/app/ServiceRoles.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. id=null возвращает настройки окружения.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: *id006
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Объект не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              properties:
+                id:
+                  type:
+                  - string
+                  - 'null'
+                  format: uuid
+            example:
+              id: null
+
+  /v1/admin/calls:
+    get:
+      tags:
+      - calls
+      summary: Настройки LiveKit и TURN
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/CallSettings.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Cache-Control: no-store. canSave=false
+        означает отсутствие ключа шифрования настроек.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - enabled
+                - relayOnly
+                - url
+                - key
+                - internalUrl
+                - turnUrls
+                - revision
+                - canSave
+                - hasSecret
+                - hasTurnSecret
+                properties:
+                  enabled: &callid001
+                    type: boolean
+                  relayOnly: *callid001
+                  url: &callid002
+                    type: string
+                    maxLength: 2048
+                  key: &callid003
+                    type: string
+                    maxLength: 2048
+                  internalUrl: &callid004
+                    type: string
+                    maxLength: 2048
+                  turnUrls: &callid005
+                    type: array
+                    maxItems: 4
+                    items:
+                      type: string
+                      pattern: ^turns?:[A-Za-z0-9.-]+:[0-9]{1,5}(\?transport=(udp|tcp))?$
+                  revision: &callid006
+                    type: integer
+                    format: int64
+                  canSave: *callid001
+                  hasSecret: *callid001
+                  hasTurnSecret: *callid001
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+    post:
+      tags:
+      - calls
+      summary: Сохранить параметры LiveKit и TURN
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/CallSettings.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Адрес клиента — wss:// без userinfo, пути,
+        query и fragment; ws:// только localhost. Для включения нужен секрет минимум 32 символа. Пустые secret/turnSecret
+        сохраняют прежние значения. TURN требует секрета минимум 32 символа, порты 1..65535; relayOnly требует хотя
+        бы один TURN URL. Секреты в GET не возвращаются. Проверка подключается к сохранённому/выбранному LiveKit;
+        тест TURN отдельно требует звонка. Нужен MANGO_CALLS_KEY_FILE. Проверяет ListRooms при включении. Устаревшая
+        revision возвращает 422; обновите настройки перед повтором. Проверка прав повторяется внутри транзакции.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    const: true
+              example:
+                ok: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Медиасервер не настроен или недоступен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - enabled
+              - relayOnly
+              - revision
+              properties:
+                enabled: *callid001
+                relayOnly: *callid001
+                url: *callid002
+                key: *callid003
+                internalUrl: *callid004
+                secret: &callid007
+                  type: string
+                  maxLength: 2048
+                  writeOnly: true
+                turnSecret: &callid008
+                  type: string
+                  maxLength: 2048
+                  writeOnly: true
+                turnUrls: *callid005
+                revision: *callid006
+            example:
+              enabled: true
+              relayOnly: false
+              url: wss://calls.example.org
+              key: example-key
+              secret: example-secret-replace-before-use-12345
+              internalUrl: ''
+              turnUrls: &callid009 []
+              revision: 0
+  /v1/admin/calls/test:
+    post:
+      tags:
+      - calls
+      summary: Проверить параметры LiveKit
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/CallSettings.kt
+      security:
+      - bearerAuth: []
+      description: 'Требуемое право: manage. Допустимые роли: OWNER, ADMIN. Адрес клиента — wss:// без userinfo, пути,
+        query и fragment; ws:// только localhost. Для включения нужен секрет минимум 32 символа. Пустые secret/turnSecret
+        сохраняют прежние значения. TURN требует секрета минимум 32 символа, порты 1..65535; relayOnly требует хотя
+        бы один TURN URL. Секреты в GET не возвращаются. Проверка подключается к сохранённому/выбранному LiveKit;
+        тест TURN отдельно требует звонка. Выполняет ListRooms, не создаёт комнату и не сохраняет настройки.'
+      responses:
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - message
+                properties:
+                  message:
+                    type: string
+                    minLength: 1
+                    maxLength: 1000
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          description: Внутренняя ошибка; подробности в клиентский ответ не включаются
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Медиасервер не настроен или недоступен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - enabled
+              - relayOnly
+              properties:
+                enabled: *callid001
+                relayOnly: *callid001
+                url: *callid002
+                key: *callid003
+                internalUrl: *callid004
+                secret: *callid007
+                turnSecret: *callid008
+                turnUrls: *callid005
+            example:
+              enabled: true
+              relayOnly: false
+              url: wss://calls.example.org
+              key: example-key
+              secret: example-secret-replace-before-use-12345
+              internalUrl: ''
+              turnUrls: *callid009
 
 components:
 
