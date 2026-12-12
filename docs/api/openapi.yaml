@@ -10,7 +10,8 @@ info:
     операции, сверенные с исходниками; отсутствие отметки не означает отсутствие
     обработчика. Основные маршруты администрирования, поддержки и звонков,
     генераторы, стикеры и диагностика сверены 12 декабря 2026. Дополнительные
-    модули (например, резервные копии и автоматизация) ещё не полностью описаны.
+    модули требуют дальнейшей сверки. Резервные копии и автоматизация описаны
+    отдельно с границами асинхронных результатов и известными ограничениями.
     Примеры содержат только вымышленные данные. Состояние проверки:
     `docs/api/REVIEW_2026-12-12.md`.
 
@@ -54,11 +55,245 @@ tags:
   - name: admin
   - name: support
   - name: calls
+  - name: backups
+  - name: automation
 
 security:
   - bearerAuth: []
 
 paths:
+
+  /v1/admin/backups:
+    get:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/BackupRoutes.kt
+      tags:
+      - backups
+      summary: Состояние резервного копирования
+      description: Только owner. available проверяет наличие исполняемых утилит PostgreSQL, без проверки
+        соединения, прав или места. Возвращаются последние 100 читаемых JSON-файлов метаданных, упорядоченных
+        по имени файла, а не по createdAt. job хранится в памяти экземпляра и сбрасывается в idle при перезапуске.
+        Полный дамп и все вложения этим запросом не проверяются.
+      responses:
+        '200':
+          description: Текущее задание и метаданные копий.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupStatus'
+              examples:
+                idle:
+                  value:
+                    available: true
+                    job:
+                      state: idle
+                    copies: []
+                running:
+                  value:
+                    available: true
+                    job:
+                      state: running
+                      operation: restore
+                    copies: []
+                failed:
+                  value:
+                    available: true
+                    job:
+                      state: failed
+                      message: Контрольная сумма не совпадает. Восстановление отменено.
+                    copies: []
+                done:
+                  value:
+                    available: true
+                    job:
+                      state: done
+                      result: mango_restore_12345678123442348234123456789abc
+                    copies:
+                    - id: 12345678-1234-4234-8234-123456789abc
+                      createdAt: '2026-12-12T12:00:00Z'
+                      bytes: 4096
+                      sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                      database: mango_test
+                      restoredDatabase: mango_restore_12345678123442348234123456789abc
+                      verifiedAt: '2026-12-12T12:01:00Z'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '401': &cloud_paths_001
+          $ref: '#/components/responses/Unauthenticated'
+        '403': &cloud_paths_002
+          $ref: '#/components/responses/Forbidden'
+    post:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/BackupRoutes.kt
+      tags:
+      - backups
+      summary: Запустить резервную копию БД
+      description: Только owner, право повторно проверяется в фоновой задаче. HTTP 200 подтверждает запуск,
+        завершение отслеживается в job. Создаётся custom-format dump без владельцев и ACL, затем выполняется
+        pg_restore --list и сохраняется SHA-256. Это не пробное восстановление. Минимум 512 МиБ свободного
+        места, каждый процесс ограничен 20 минутами. Эти отказы появляются в job.state=failed после HTTP
+        200. Повтор POST после окончания создаёт новую копию. Idempotency-Key не используется.
+      responses:
+        '200': &cloud_paths_003
+          description: Операция запущена асинхронно. Следите за job через GET.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupStarted'
+              example:
+                started: true
+        '401': *cloud_paths_001
+        '403': *cloud_paths_002
+        '409': &cloud_paths_004
+          description: Другая операция уже выполняется в этом экземпляре сервиса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: CONFLICT
+                message: Дождитесь текущей операции
+        '503': &cloud_paths_005
+          description: Нет исполняемых pg_dump, pg_restore или createdb.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: UNAVAILABLE
+                message: На сервере не установлены утилиты PostgreSQL
+  /v1/admin/backups/{id}/restore:
+    post:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/BackupRoutes.kt
+      tags:
+      - backups
+      summary: Проверить восстановление в отдельную БД
+      description: Только owner. confirmation должна совпадать с id. Проверяются SHA-256 и восстановление
+        в новое имя mango_restore_<случайный UUID без дефисов>, затем наличие успешной миграции в flyway_schema_history.
+        Рабочая БД не заменяется. Созданная БД остаётся для осмотра, даже при сбое может требоваться уборка
+        оператором. Отсутствующие файлы, несовпадение хеша и ошибки восстановления фиксируются асинхронно
+        в job.state=failed, без синхронного 404. Повтор после завершения создаёт другую проверочную БД.
+        Общего Idempotency-Key нет.
+      responses:
+        '200': *cloud_paths_003
+        '401': *cloud_paths_001
+        '403': *cloud_paths_002
+        '409': *cloud_paths_004
+        '503': *cloud_paths_005
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          description: В текущем обработчике confirmation в виде массива или объекта вызывает внутреннюю
+            ошибку. Передавайте строку.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INTERNAL
+                message: Внутренняя ошибка
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/BackupId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupRestoreRequest'
+            example:
+              confirmation: 12345678-1234-4234-8234-123456789abc
+  /v1/automation/tasks:
+    post:
+      x-implemented: true
+      x-source: backend/tasks/src/main/kotlin/com/mango/backend/tasks/AutomationRoutes.kt; backend/tasks/src/main/kotlin/com/mango/backend/tasks/TaskService.kt
+      tags:
+      - automation
+      summary: Принять заявку Forms как личную задачу
+      description: 'Маршрут существует только при непустых MANGO_FORMS_KEY и MANGO_FORMS_OWNER_ID. Ключ
+        содержит минимум 32 символа, владелец настроен оператором и должен быть неудалённым локальным пользователем.
+        Используется отдельный ключ интеграции в Authorization: Bearer, без пользовательского JWT. Получатель
+        и исполнитель всегда настроенный владелец. Неизвестные поля запрещены. Тело ограничено 65536 байтами
+        даже без Content-Length. Длины строк проверяются в единицах UTF-16 до trim, title из одних пробелов
+        получает 422. Идентификатор задачи детерминирован по владельцу и submissionId. Повтор с тем же содержимым
+        возвращает 200, изменение заголовка/описания получает 409. Текущий дефект для пустого или пробельного
+        description: оно сохраняется как null, поэтому повтор получает 409. Idempotency-Key не применяется.'
+      responses:
+        '201':
+          description: Задача создана.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationTaskReceipt'
+              example:
+                taskId: 12345678-1234-4234-8234-123456789abc
+        '200':
+          description: Повтор ранее созданной задачи с совпадающим содержимым.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationTaskReceipt'
+              example:
+                taskId: 12345678-1234-4234-8234-123456789abc
+        '400':
+          description: Неверный JSON/UUID, неизвестное поле, длины или тело больше 65536 байт. Лимит тела
+            возвращает 400.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: BAD_REQUEST
+                message: Некорректный JSON заявки
+        '403':
+          description: Неверный ключ или недоступный получатель. Для этих двух отказов нет traceId. Проверка
+            видимости задачи также может вернуть FORBIDDEN.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationTaskError'
+              example:
+                code: FORBIDDEN
+                message: Недействительный ключ интеграции
+        '404':
+          description: Интеграция не настроена, маршрут не зарегистрирован.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: NOT_FOUND
+                message: Ресурс не найден
+        '409':
+          description: Повтор с отличающимся содержимым либо коллизия идентификатора.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: CONFLICT
+                message: Заявка уже обработана с другим содержимым
+        '422':
+          $ref: '#/components/responses/ValidationError'
+      security:
+      - formsIntegrationKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationTaskInput'
+            example:
+              submissionId: 12345678-1234-4234-8234-123456789abc
+              title: Заявка на встречу
+              description: Связаться с заявителем
 
   /v1/diagnostics/events:
     post:
@@ -4076,6 +4311,10 @@ paths:
 components:
 
   securitySchemes:
+    formsIntegrationKey:
+      type: http
+      scheme: bearer
+      description: Отдельный ключ MANGO_FORMS_KEY, привязанный к настроенному владельцу задач.
     bearerAuth:
       type: http
       scheme: bearer
@@ -4175,6 +4414,144 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+
+    BackupId:
+      type: string
+      pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+    BackupStarted:
+      type: object
+      required:
+      - started
+      properties:
+        started:
+          type: boolean
+          const: true
+    BackupRestoreRequest:
+      type: object
+      required:
+      - confirmation
+      properties:
+        confirmation:
+          $ref: '#/components/schemas/BackupId'
+    BackupJob:
+      oneOf:
+      - type: object
+        required:
+        - state
+        properties:
+          state:
+            const: idle
+      - type: object
+        required:
+        - state
+        - operation
+        properties:
+          state:
+            const: running
+          operation:
+            type: string
+            enum:
+            - backup
+            - restore
+      - type: object
+        required:
+        - state
+        - result
+        properties:
+          state:
+            const: done
+          result:
+            type: string
+            description: UUID копии для backup, имя новой БД для restore.
+      - type: object
+        required:
+        - state
+        - message
+        properties:
+          state:
+            const: failed
+          message: &cloud_schemas_001
+            type: string
+    BackupCopy:
+      type: object
+      required:
+      - id
+      - createdAt
+      - bytes
+      - sha256
+      - database
+      properties:
+        id:
+          $ref: '#/components/schemas/BackupId'
+        createdAt:
+          type: string
+          format: date-time
+        bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        database: *cloud_schemas_001
+        restoredDatabase:
+          type: string
+          pattern: ^mango_restore_[0-9a-f]{32}$
+        verifiedAt:
+          type: string
+          format: date-time
+    BackupStatus:
+      type: object
+      required:
+      - available
+      - job
+      - copies
+      properties:
+        available:
+          type: boolean
+        job:
+          $ref: '#/components/schemas/BackupJob'
+        copies:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BackupCopy'
+    AutomationTaskInput:
+      type: object
+      required:
+      - submissionId
+      - title
+      - description
+      properties:
+        submissionId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 8192
+      additionalProperties: false
+    AutomationTaskReceipt:
+      type: object
+      required:
+      - taskId
+      properties:
+        taskId:
+          type: string
+          format: uuid
+    AutomationTaskError:
+      type: object
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: string
+          const: FORBIDDEN
+        message: *cloud_schemas_001
 
     ImageGenerationRequest:
       type: object
