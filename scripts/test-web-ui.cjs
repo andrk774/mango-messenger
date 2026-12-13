@@ -1,3 +1,4 @@
+// Build the homepage in backend/landing (npm run build) before the full suite.
 // Run: node scripts/test-web-ui.cjs <absolute Playwright module directory>
 // Browser fixtures exercise UI behavior; backend authorization is tested separately.
 const { chromium } = require(process.argv[2] || 'playwright');
@@ -9,6 +10,9 @@ const root = process.env.MANGO_WEB_TEST_ROOT || path.resolve(__dirname, '../back
 const out = path.resolve(__dirname, '../artifacts/web-acceptance');
 fs.mkdirSync(out, { recursive: true });
 const routes = {'/web/welcome.js':'web/welcome.js','/':'web/index.html','/web/':'web/web.html','/web/app.js':'web/app.js','/web/style.css':'web/style.css','/admin/':'admin/index.html','/admin/app.js':'admin/app.js','/admin/style.css':'admin/style.css'};
+const landing = new Set(['web/index.html','web/landing.js','web/landing.css']);
+routes['/web/landing.js']='web/landing.js';
+routes['/web/landing.css']='web/landing.css';
 routes['/web/kanban.css']='web/kanban.css';
  routes['/web/workspace.js']='web/workspace.js';routes['/web/workspace.css']='web/workspace.css';
 routes['/web/studio.css']='web/studio.css';
@@ -23,6 +27,10 @@ routes['/web/calls-ui.js']='web/calls-ui.js';
 routes['/web/chat-live.js']='web/chat-live.js';
 routes['/web/kanban.js']='web/kanban.js';
 routes['/web/media.js']='web/media.js';
+routes['/web/attachment-viewer.js']='web/attachment-viewer.js';
+routes['/web/attachment-viewer.css']='web/attachment-viewer.css';
+routes['/web/draft-files.js']='web/draft-files.js';
+routes['/web/draft-files.css']='web/draft-files.css';
 routes['/web/stories.js']='web/stories.js';
 routes['/web/stories.css']='web/stories.css';
 routes['/web/text-ai.js']='web/text-ai.js';
@@ -33,8 +41,12 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-sr
 const server = http.createServer((req,res) => {
   const file = routes[new URL(req.url,'http://localhost').pathname];
   if (!file) { res.writeHead(404).end(); return; }
+  const resource=landing.has(file)&&!process.env.MANGO_WEB_TEST_ROOT
+    ?path.resolve(__dirname,'../backend/landing/dist',path.basename(file)):path.join(root,file);
+  const source=file==='admin/app.js'&&process.env.MANGO_ADMIN_APP_JS?process.env.MANGO_ADMIN_APP_JS:resource;
+  if(!fs.existsSync(source)){res.writeHead(404).end();return;}
   res.writeHead(200, {'Content-Type':file.endsWith('.svg')?'image/svg+xml':file.endsWith('.js')?'application/javascript; charset=utf-8':file.endsWith('.css')?'text/css':'text/html; charset=utf-8','Content-Security-Policy':csp});
-  res.end(fs.readFileSync(file==='admin/app.js'&&process.env.MANGO_ADMIN_APP_JS?process.env.MANGO_ADMIN_APP_JS:path.join(root,file)));
+  res.end(fs.readFileSync(source));
 });
 const user = {id:'10000000-0000-4000-8000-000000000001',displayName:'Тест браузера',username:'browser',email:'browser@example.test'};
 const peer = {id:'10000000-0000-4000-8000-000000000002',displayName:'Участник команды',username:'peer'};
@@ -422,8 +434,9 @@ async function run() {
     await page.screenshot({path:path.join(out,'admin-support.png'),fullPage:true});
     assert.deepEqual(violations,[]);console.log('PASS: native admin channel, role denial, calls settings, analytics, support reply');return;
   }
-  await page.goto(base+'/');await noOverflow(page);await page.screenshot({path:path.join(out,'homepage-desktop.png'),fullPage:true});
-  await page.getByRole('link',{name:'Войти в веб-версию'}).click();
+  await page.goto(base+'/');await page.getByRole('link',{name:'Войти',exact:true}).waitFor();
+  await noOverflow(page);await page.screenshot({path:path.join(out,'homepage-desktop.png'),fullPage:true});
+  await page.getByRole('link',{name:'Войти',exact:true}).click();
   await login(page,'#auth-form');await page.locator('#app').waitFor({state:'visible'});
   await page.getByRole('button',{name:'Истории',exact:true}).click();
   await page.getByText('Историй пока нет.',{exact:false}).waitFor();
@@ -518,8 +531,11 @@ async function run() {
   assert.equal(sends[3].attachmentIds.length,2);
   assert.equal(tickets[0].attachmentId,tickets[2].attachmentId);
   assert.equal(tickets[1].attachmentId,tickets[3].attachmentId);
-  await page.locator('#attachment').setInputFiles(Array.from({length:11},(_,i)=>({name:i+'.txt',mimeType:'text/plain',buffer:Buffer.from('x')})));
-  await page.locator('#composer button[type=submit]').click();assert.equal(tickets.length,4);
+  await page.locator('#attachment').setInputFiles(Array.from({length:21},(_,i)=>({name:i+'.txt',mimeType:'text/plain',buffer:Buffer.from('x')})));
+  await page.getByText('Можно прикрепить до 20 файлов',{exact:true}).waitFor();
+  assert.equal(await page.locator('#attachment').evaluate(input=>input.files.length),0);
+  assert(await page.locator('#composer button[type=submit]').isHidden());
+  assert.equal(tickets.length,4);
   await page.locator('#attachment').setInputFiles([]);
   await page.evaluate(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('denied','NotAllowedError');};});
   await page.locator('#microphone').click();
@@ -558,16 +574,23 @@ async function run() {
   await page.locator('.voice-play').click();
   await page.locator('.voice-track input').fill('500');
   assert(await page.evaluate(()=>document.querySelector('.voice-message audio').currentTime>=.9));
-  await page.locator('.voice-transcript summary').click();await page.getByRole('button',{name:'Расшифровать',exact:true}).click();
+  await page.getByRole('button',{name:'Расшифровка голосового'}).click();
   await page.getByRole('button',{name:'Повторить',exact:true}).click();
   await page.getByText('Распознанный текст <img src=x>',{exact:true}).waitFor();assert.equal(await page.locator('.voice-transcript img').count(),0);
   await page.route('**/v1/attachments/unconfigured-fixture/transcript',route=>route.fulfill({status:503,json:{message:'Расшифровка не настроена на сервере'}}));
   await page.evaluate(()=>{const wrap=node('div');wrap.id='unconfigured-voice';const audio=node('audio');wrap.append(audio);document.querySelector('#messages').append(wrap);voicePlayer(audio,{id:'unconfigured-fixture'},wrap);});
-  await page.locator('#unconfigured-voice summary').click();await page.locator('#unconfigured-voice').getByRole('button',{name:'Расшифровать',exact:true}).click();
-  await page.getByText('Расшифровка недоступна',{exact:true}).waitFor();
+  await page.locator('#unconfigured-voice').getByRole('button',{name:'Расшифровка голосового'}).click();
+  await page.getByText('Распознавание речи пока недоступно.',{exact:false}).waitFor();
   assert(await page.locator('#unconfigured-voice .voice-transcript button').isHidden());
   await page.locator('#unconfigured-voice').evaluate(e=>e.remove());
-  await page.locator('.image-open').first().click();await page.locator('.full-image').waitFor();await page.locator('#modal-close').click();
+  await page.route('**/v1/attachments/album-*/url',route=>route.fulfill({json:{url:'/fixture-photo.png'}}));
+  await page.route('**/fixture-photo.png',route=>route.fulfill({contentType:'image/png',
+    body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=','base64')}));
+  await page.locator('.image-album .image-open').first().click();
+  const viewer=page.getByRole('dialog',{name:'Просмотр фотографии'});
+  await viewer.locator('img.av-media').waitFor();
+  await viewer.getByRole('button',{name:'Закрыть просмотр'}).click();
+  await viewer.waitFor({state:'hidden'});
   await page.screenshot({path:path.join(out,'chat-desktop-fixture.png'),fullPage:true});
   await page.locator('#tab-tasks').click();await page.locator('#new-task').click();
   await page.locator('#modal [name=title]').first().fill('Задача для участника');
@@ -584,19 +607,19 @@ async function run() {
   await page.locator('#modal [name=conversationId]').selectOption(chat.id);
   await page.locator('#modal button[type=submit]').click();
   await page.locator('.kanban-column').first().waitFor();
-  await page.locator('.kanban-column').first().getByRole('button').click();
+  await page.locator('.kanban-column').first().getByRole('button',{name:'＋ Карточка'}).click();
   await page.locator('#modal button[type=submit]').click();
   await page.locator('.kanban-card').waitFor();
   await page.locator('.kanban-card').dragTo(page.locator('[data-column=doing]'));
   await page.waitForFunction(()=>document.querySelector('[data-column=doing] .kanban-card'));
   assert.equal(boardFixture.cards[0].columnId,'doing');
-  await page.locator('.kanban-card').getByRole('button').last().click();
+  await page.locator('.kanban-card').getByRole('button',{name:'Переместить / теги'}).click();
   await page.locator('#modal [name=tags]').fill('design, priority');
   await page.locator('#modal button[type=submit]').click();
   await page.waitForFunction(()=>document.querySelectorAll('.kanban-tag').length===2);
   await page.locator('#boards-screen input').first().fill('absent');assert.equal(await page.locator('.kanban-card').count(),0);
   await page.locator('#boards-screen input').first().fill('');
-  await page.locator('[data-column=todo]').getByRole('button').click();
+  await page.locator('[data-column=todo]').getByRole('button',{name:'＋ Карточка'}).click();
   await page.locator('#modal').getByRole('button',{name:'Создать новую задачу',exact:true}).click();
   await page.locator('#modal [name=title]').first().fill('Проверить дизайн доски');
   assert.equal(await page.locator('#modal [name=conversationId]').isDisabled(),true);
@@ -644,7 +667,8 @@ async function run() {
   await page.locator('#tab-chats').click();assert(await page.locator('#new-chat').isVisible());await noOverflow(page);
   await page.screenshot({path:path.join(out,'chat-mobile-fixture.png'),fullPage:true});
   await page.locator('.app-header').screenshot({path:path.join(out,'navigation-icons-mobile.png')});
-  await page.goto(base+'/');await noOverflow(page);await page.screenshot({path:path.join(out,'homepage-mobile.png'),fullPage:true});
+  await page.goto(base+'/');await page.getByRole('link',{name:'Войти',exact:true}).waitFor();
+  await noOverflow(page);await page.screenshot({path:path.join(out,'homepage-mobile.png'),fullPage:true});
   await page.setViewportSize({width:1365,height:900});await page.goto(base+'/admin/');
   // The existing browser session must also restore the standalone admin panel.
   await page.goto(base+'/admin/');
