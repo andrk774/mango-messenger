@@ -16,9 +16,32 @@
  }
  window.mangoMessageAI=async(m,action)=>{
   const body=modal(action==='translate'?'Перевод с ИИ':'Предложить ответ'),output=node('p'),chatID=selected?.id,version=epoch;
-  output.style.whiteSpace='pre-wrap';body.append(node('p','Провайдер получит только выбранное сообщение. Результат не отправляется автоматически.','muted'),output);
-  body.append(btn('Получить вариант · отправить выбранный текст провайдеру',async()=>{output.textContent='Готовим…';try{const r=await api('/ai/text',{action,message_id:m.id,request_id:crypto.randomUUID()});if(version!==epoch||!body.isConnected)return;output.textContent=r.text;
-   if(action==='reply')body.append(btn('Вставить в черновик',()=>{if(selected?.id!==chatID||version!==epoch)throw Error('Откройте исходный чат');if($('message-text').value&&!confirm('Заменить текущий черновик?'))return;$('message-text').value=r.text;$('modal').close();$('message-text').focus();}));
-  }catch(e){output.textContent=e.message;}}));
+  output.style.whiteSpace='pre-wrap';body.append(node('p','Провайдер получит только выбранное сообщение. Результат не отправляется автоматически.','muted'));
+  const tone=action==='reply'?choose(body,'tone','Тон ответа',[['polite','Вежливый'],['creative','Творческий']],'polite'):null;
+  body.append(output);
+  const current=()=>version===epoch&&output.isConnected&&$('modal').open&&selected?.id===chatID;
+  let draft='';
+  const apply=btn('Вставить в черновик',()=>{
+   if(!current()||!draft)throw Error('Откройте исходный чат');
+   if($('message-text').value&&!confirm('Заменить текущий черновик?'))return;
+   $('message-text').value=draft;$('modal').close();$('message-text').focus();
+  });
+  apply.hidden=true;
+  if(tone)tone.onchange=()=>{draft='';output.textContent='';apply.hidden=true;};
+  const controls=node('div',undefined,'actions');body.append(controls);
+  controls.append(btn('Получить вариант · отправить выбранный текст провайдеру',async()=>{
+   if(!current())return;
+   output.textContent='Готовим…';apply.hidden=true;
+   if(tone)tone.disabled=true;
+   try{
+    const payload={action,message_id:m.id,request_id:crypto.randomUUID()};
+    if(tone)payload.tone=tone.value;
+    const r=await api('/ai/text',payload);
+    if(!current())return;
+    draft=r.text;output.textContent=draft;
+    apply.hidden=action!=='reply';
+   }catch(e){if(current())output.textContent=e.message;}
+   finally{if(tone)tone.disabled=false;}
+  }),apply);
  };
 })();

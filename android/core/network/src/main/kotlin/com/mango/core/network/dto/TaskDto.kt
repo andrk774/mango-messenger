@@ -119,13 +119,24 @@ data class CommentsResponseDto(val items: List<TaskCommentDto>)
 data class TaskEventDto(
     val id: Long,
     val taskId: String,
+    val actorId: String? = null,
     val actorName: String? = null,
     val type: String,
     val field: String? = null,
     val oldValue: kotlinx.serialization.json.JsonElement? = null,
     val newValue: kotlinx.serialization.json.JsonElement? = null,
     val createdAt: Instant,
-)
+) {
+    val assigneeId: String?
+        get() {
+            val target = when (type) {
+                "ASSIGNED" -> newValue
+                "UNASSIGNED" -> oldValue
+                else -> null
+            }
+            return (target as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        }
+}
 
 @Serializable
 data class TaskEventsResponseDto(val items: List<TaskEventDto>)

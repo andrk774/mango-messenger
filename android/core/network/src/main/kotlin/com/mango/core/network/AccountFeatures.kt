@@ -47,7 +47,7 @@ import javax.inject.Singleton
 
 @Serializable data class TextAiStatus(val text:Boolean=false)
 @Serializable data class TextAiMessage(val role:String,val content:String)
-@Serializable data class TextAiRequest(val request_id:String,val action:String="chat",val prompt:String="",val message_id:String?=null,val history:List<TextAiMessage> = emptyList())
+@Serializable data class TextAiRequest(val request_id:String,val action:String="chat",val prompt:String="",val message_id:String?=null,val history:List<TextAiMessage> = emptyList(),val tone:String?=null)
 @Serializable data class TextAiResult(val text:String)
 interface AccountFeaturesApi {
     @GET("v1/stickers") suspend fun stickers():Response<PersonalStickersDto>

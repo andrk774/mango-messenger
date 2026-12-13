@@ -264,6 +264,8 @@ class TasksRepository {
                     COALESCE(task_assignees.removed_at, EXCLUDED.assigned_at) + INTERVAL '1 microsecond'
                 ),
                 assigned_by = EXCLUDED.assigned_by
+            WHERE task_assignees.removed_at IS NOT NULL
+              AND task_assignees.assigned_at <= task_assignees.removed_at
             """.trimIndent(),
             taskId, userId, by, now,
         )
@@ -279,7 +281,7 @@ class TasksRepository {
             """
             UPDATE task_assignees
             SET removed_at = GREATEST(?::timestamptz, assigned_at + INTERVAL '1 microsecond')
-            WHERE task_id = ? AND user_id = ?
+            WHERE task_id = ? AND user_id = ? AND (removed_at IS NULL OR assigned_at > removed_at)
             """.trimIndent(),
             now, taskId, userId,
         )

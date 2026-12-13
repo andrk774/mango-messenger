@@ -51,4 +51,37 @@ async function deleteBoard(){const b=activeBoard,body=modal('Удалить до
 
 const originalTaskDetails=taskDetails;
 $('modal').addEventListener('close',()=>{if(!$('modal').open&&screen==='boards'&&activeBoard)openBoard(activeBoard.id).catch(e=>toast(e.message));});
-taskDetails=async function(id){await originalTaskDetails(id);if(!$('modal').open||$('modal').dataset.task!==id)return;$('modal-body').append(btn('История задачи',async()=>{const data=await api('/tasks/'+id+'/events'),body=modal('История задачи');body.append(btn('← К задаче',()=>taskDetails(id)));for(const event of data.items){body.append(node('p',(event.actorName||'Mango')+' \u00b7 '+date(event.createdAt)),node('p',event.type+(event.field?' \u00b7 '+event.field:'')),node('p',JSON.stringify(event.oldValue??'')+' \u00b7 '+JSON.stringify(event.newValue??''),'small muted'));}}));};
+function taskEventAction(event){
+ const target=event.type==='ASSIGNED'?event.newValue:event.oldValue;
+ const self=typeof event.actorId==='string'&&event.actorId.length>0&&event.actorId===target;
+ if(event.type==='UNASSIGNED')return self?'покинул(а) задачу':'снял(а) исполнителя';
+ if(event.type==='ASSIGNED')return self?'взял(а) задачу':'назначил(а) исполнителя';
+ const labels={CREATED:'создал(а) задачу',TITLE_CHANGED:'изменил(а) название',
+  DESCRIPTION_CHANGED:'изменил(а) описание',STATUS_CHANGED:'изменил(а) статус',
+  PRIORITY_CHANGED:'изменил(а) приоритет',DUE_DATE_CHANGED:'изменил(а) срок',
+  REMINDER_CHANGED:'изменил(а) напоминание',COMMENT_ADDED:'оставил(а) комментарий',
+  EDIT_REJECTED:'изменение отклонено из-за конфликта',DELETED:'удалил(а) задачу'};
+ return labels[event.type]||'обновил(а) задачу';
+}
+taskDetails=async function(id){
+ await originalTaskDetails(id);
+ const current=()=>$('modal').open&&$('modal').dataset.task===id;
+ if(!current())return;
+ $('modal-body').append(btn('История задачи',async()=>{
+  const data=await api('/tasks/'+id+'/events');
+  if(!current())return;
+  const body=modal('История задачи');
+  body.append(btn('← К задаче',()=>taskDetails(id)));
+  for(const event of data.items){
+   const entry=node('article',undefined,'comment');
+   entry.append(node('strong',event.actorName||'Участник'),node('span',' · '+date(event.createdAt),'small muted'),
+    node('p',taskEventAction(event)));
+   if(!['UNASSIGNED','ASSIGNED','COMMENT_ADDED'].includes(event.type)&&event.field){
+    const format=v=>v==null?'—':typeof v==='string'?v:JSON.stringify(v);
+    entry.append(node('p',format(event.oldValue)+' → '+format(event.newValue),'small muted'));
+   }
+   body.append(entry);
+  }
+  if(!data.items.length)body.append(node('p','Изменений пока нет','muted'));
+ }));
+};
