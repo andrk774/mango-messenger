@@ -202,7 +202,53 @@ async function promosView(v){
  v.append(table(['Код','Баллы','Дни','Использовано','Срок','Действие'],items.map(p=>[p.code,p.points,p.days,p.used+' / '+p.maxUses,date(p.expiresAt),button(p.enabled?'Отключить':'Включить',async()=>{await api('/admin/promos/'+p.id,{enabled:!p.enabled},'PATCH');await render();})])));
  v.append(el('p','Один пользователь может активировать каждый промокод один раз. Последние 500 кодов. История наград доступна в истории баланса.','small muted'));
 }
+async function setupChecks(withMango,read){
+ const steps=[
+  ['/auth/options','Вход',d=>withMango?
+    (d.mango?'Mango ID включён':'Проверьте серверную настройку Mango ID'):
+    (d.localLogin?'Локальный вход включён':'Локальный вход отключён. Проверьте настройки входа на сервере.')],
+  ['/admin/settings','Сервер',d=>[d.serverName||'Название не задано',d.registrationOpen?'регистрация открыта':'регистрация закрыта'].join(' · '),'settings'],
+  ['/admin/settings','Почта',d=>d.smtpProfileId?'Выбран профиль SMTP':'Используются настройки окружения сервера','smtp'],
+  ['/admin/text-ai','Текстовый помощник',d=>{
+    const notes=d.meeting_notes===false?'Локальные итоги выключены':'Локальные итоги включены';
+    const model=d.mode==='off'?'модель выключена':!d.key_set||!d.model?'проверьте ключ и модель':d.mode==='gateway'?'выбран Mango AI':'прямое подключение';
+    return notes+' · '+model;
+  },'settings']
+ ];
+ const requests=new Map();
+ return Promise.all(steps.map(async([path,title,describe,target])=>{
+  if(!requests.has(path))requests.set(path,Promise.resolve().then(()=>read(path)));
+  try{return {title,text:describe(await requests.get(path)),target};}
+  catch{return {title,text:'Не удалось прочитать настройки',target};}
+ }));
+}
+function setupGuide(v){
+ if(!['OWNER','ADMIN'].includes(serviceRole))return;
+ const p=panel('Быстрая настройка Messenger'),result=el('div'),buttons=el('div',undefined,'toolbar');
+ result.setAttribute('aria-live','polite');
+ let run=0;
+ async function start(mango){
+  const id=++run;
+  result.replaceChildren(el('p','Читаем параметры…'));
+  const rows=await setupChecks(mango,api);
+  if(id!==run||!p.isConnected)return;
+  function show(i){
+   result.replaceChildren(el('h3',(mango?'С Mango':'Без Mango')+' · '+(i===rows.length?'Сводка':(i+1)+' / '+rows.length)));
+   for(const row of i===rows.length?rows:[rows[i]]){
+    result.append(el('strong',row.title),el('p',row.text));
+    if(row.target)result.append(button('Открыть раздел',()=>document.querySelector('[data-tab="'+row.target+'"]')?.click()));
+   }
+   if(i)result.append(button('Назад',()=>show(i-1)));
+   if(i<rows.length)result.append(button(i===rows.length-1?'Сводка':'Далее',()=>show(i+1)));
+  }
+  show(0);
+ }
+ buttons.append(button('Без Mango',()=>start(false)),button('С Mango',()=>start(true)));
+ p.append(el('p','Выберите сценарий проверки. Мастер читает параметры без изменения входа, отправки писем и запросов к модели. Сохраните изменения в выбранном разделе и повторите проверку.'),buttons,result);
+ v.append(p);
+}
 async function overviewView(v){
+ setupGuide(v);
  const d=await api('/admin/overview'),cards=el('div',undefined,'cards');
  for(const [key,label]of [['users','Пользователи'],['conversations','Чаты'],['messages','Сообщения'],['tasks','Задачи']]){const c=el('div',undefined,'card');c.append(el('span',label,'label'),el('span',Number(d[key]).toLocaleString('ru-RU'),'value'));cards.append(c);}v.append(cards);
  const p=panel('Состояние системы'),facts=el('div',undefined,'facts');
