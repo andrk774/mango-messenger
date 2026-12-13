@@ -188,7 +188,8 @@ fun TaskDetailsScreen(onNavigateBack: () -> Unit, viewModel: TaskDetailsViewMode
             Button(onClick = viewModel::addComment, enabled = !commentBusy && commentText.isNotBlank()) { Text("Отправить комментарий") }
             Text("История", style = MaterialTheme.typography.titleMedium)
             history.forEach { event ->
-                Text("${event.createdAt} · ${event.actorName.orEmpty()} · ${event.type}${event.field?.let { ": $it" }.orEmpty()}")
+                val action = taskHistoryAction(event.type, event.actorId, event.assigneeId)
+                Text("${event.createdAt} · ${event.actorName ?: "Участник"} · $action")
             }
         }
     }

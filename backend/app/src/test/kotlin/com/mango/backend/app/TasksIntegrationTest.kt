@@ -293,6 +293,20 @@ class TasksIntegrationTest : IntegrationTestBase() {
             final.assignees.map { it.userId }.toSet(),
             "Набор исполнителей сливается: одно назначение не затирает другое",
         )
+
+        // Self-removal and removal by a teammate share the wire format.
+        client.assignees(anna, taskId, add = listOf(borisId))
+        client.assignees(boris, taskId, remove = listOf(borisId))
+        client.assignees(boris, taskId, remove = listOf(borisId))
+        client.assignees(anna, taskId, remove = listOf(claraId))
+        val log: TaskEventsResponse = client.get("/v1/tasks/$taskId/events") { bearerAuth(anna.accessToken) }.body()
+        assertEquals(2, log.items.count { it.type == "ASSIGNED" })
+        val departures = log.items.filter { it.type == "UNASSIGNED" }
+        assertEquals(2, departures.size)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive(borisId.toString()), departures.single { it.actorId == borisId }.oldValue)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive(claraId.toString()), departures.single { it.actorId != borisId }.oldValue)
+        val restored: TaskDto = client.assignees(anna, taskId, add = listOf(borisId)).body()
+        assertEquals(listOf(borisId), restored.assignees.map { it.userId })
     }
 
     @Test

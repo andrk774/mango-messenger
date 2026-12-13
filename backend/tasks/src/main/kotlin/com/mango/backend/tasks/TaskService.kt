@@ -331,13 +331,16 @@ class TaskService(
             // устройство убрало её из списка.
             val before = repository.recipients(connection, taskId)
 
+            // Retries must not generate a second assignment or departure in the task history.
             request.add.distinct().forEach {
-                repository.addAssignee(connection, taskId, it, userId, now)
-                repository.insertEvent(connection, taskId, userId, "ASSIGNED", "assignees", null, it.toString(), now)
+                if (repository.addAssignee(connection, taskId, it, userId, now) > 0) {
+                    repository.insertEvent(connection, taskId, userId, "ASSIGNED", "assignees", null, it.toString(), now)
+                }
             }
             request.remove.distinct().forEach {
-                repository.removeAssignee(connection, taskId, it, now)
-                repository.insertEvent(connection, taskId, userId, "UNASSIGNED", "assignees", it.toString(), null, now)
+                if (repository.removeAssignee(connection, taskId, it, now) > 0) {
+                    repository.insertEvent(connection, taskId, userId, "UNASSIGNED", "assignees", it.toString(), null, now)
+                }
             }
 
             val updated = repository.load(connection, listOf(taskId)).single()

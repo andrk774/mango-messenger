@@ -62,7 +62,9 @@ async function fixture(route) {
  }
  if(p.startsWith('/v1/stories/')) {if(method==='DELETE'){storyFixture=null;result={};}else result={image:storyFixture.image};return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(result)});}
  if (method !== 'GET') mutations.push({p,body});
- if(p==='/v1/boards') {if(method==='GET')result={items:boardFixture?[boardFixture]:[]};else{boardFixture={...body,ownerId:user.id,version:1,unread:0,columns:[{id:'todo',title:'Todo'},{id:'doing',title:'Doing'},{id:'done',title:'Done'}],cards:[],tasks,events:[]};result=boardFixture;}}
+ if(p==='/v1/auth/options')result={};
+ else if(p.endsWith('/events')&&p.startsWith('/v1/tasks/')) result={items:[user,peer].map((actor,i)=>({id:i+1,type:'UNASSIGNED',actorId:actor.id,actorName:actor.displayName,oldValue:user.id,field:'assignees',createdAt:new Date().toISOString()}))};
+ else if(p==='/v1/boards') {if(method==='GET')result={items:boardFixture?[boardFixture]:[]};else{boardFixture={...body,ownerId:user.id,version:1,unread:0,columns:[{id:'todo',title:'Todo'},{id:'doing',title:'Doing'},{id:'done',title:'Done'}],cards:[],tasks,events:[]};result=boardFixture;}}
  else if(p.startsWith('/v1/boards/')) {if(method==='POST'&&!p.endsWith('/read')){assert.equal(body.version,boardFixture.version);if(body.op==='place'){boardFixture.cards=boardFixture.cards.filter(c=>c.taskId!==body.taskId);boardFixture.cards.push({...body,position:body.position||0});}if(body.op==='attach'){(boardFixture.assets??=[]).push({id:body.assetId,...body});}if(body.op==='detach'){boardFixture.assets=boardFixture.assets.filter(a=>a.id!==body.assetId);}if(body.op==='settings'){boardFixture.title=body.title;boardFixture.columns=body.columns;}boardFixture.version++;}result={...boardFixture,tasks};}
  else if (p==='/v1/site') result={name:'Mango',registrationOpen:true};
  else if (p==='/v1/ai/text/status') result={text:true};
@@ -249,11 +251,49 @@ async function run() {
     const originalId=user.id;user.id=peer.id;await login(page,'#auth-form');await page.locator('.chat-item').first().waitFor();await page.locator('[data-chat-filter=favourites]').click();assert.equal(await page.locator('.chat-item').count(),0);user.id=originalId;
     assert.deepEqual(violations,[]);console.log('PASS chat shell: filters, search/empty states, avatars/fallback, safe text, dates, favourite persistence and account isolation, separate tasks/boards, 6 viewport sizes, CSP');return;
   }
+  if(process.argv.includes('--reply-tone-only')){
+    const requests=[];
+    await page.route('**/v1/ai/text',r=>{
+      const payload=r.request().postDataJSON();requests.push(payload);
+      return r.fulfill({json:{text:payload.tone==='creative'?'Творческий вариант':'Вежливый вариант'}});
+    });
+    await page.goto(base+'/web/');await login(page,'#auth-form');
+    await page.locator('.chat-item').first().click();
+    await page.locator('.message-menu>summary').first().click();
+    await page.getByText('Предложить ответ с ИИ',{exact:true}).first().click();
+    const tone=page.locator('#modal [name=tone]'),apply=page.getByText('Вставить в черновик',{exact:true});
+    assert.equal(await tone.inputValue(),'polite');
+    assert.equal(requests.length,0);
+    await page.getByText(/Получить вариант ·/).click();
+    await page.getByText('Вежливый вариант',{exact:true}).waitFor();
+    await tone.selectOption('creative');
+    assert(await apply.isHidden());
+    await page.setViewportSize({width:360,height:800});
+    await page.getByText(/Получить вариант ·/).click();
+    await page.getByText('Творческий вариант',{exact:true}).waitFor();
+    assert.deepEqual(requests.map(x=>x.tone),['polite','creative']);
+    assert(requests.every(x=>x.action==='reply'&&x.message_id===messages[0].id&&!x.prompt&&!x.history));
+    assert.notEqual(requests[0].request_id,requests[1].request_id);
+    assert.equal(await apply.count(),1);
+    await apply.click();
+    assert.equal(await page.locator('#message-text').inputValue(),'Творческий вариант');
+    assert.equal(sends.length,0);
+    assert.deepEqual(violations,[]);
+    console.log('PASS AI reply tone, draft only, no automatic sending');return;
+  }
   if(process.argv.includes('--workspace-only')){
     tasks=[{id:'40000000-0000-4000-8000-000000000001',title:'Вход через Mango ID',description:'Один аккаунт для всех сервисов',priority:'HIGH',status:'IN_PROGRESS',version:1,conversationId:chat.id,assignees:[{userId:user.id,displayName:'Андрей'}],commentCount:0,dueAt:new Date().toISOString(),subtaskCount:0}, {id:'40000000-0000-4000-8000-000000000002',title:'Новый экран чатов',priority:'MEDIUM',status:'TODO',version:1,conversationId:chat.id,assignees:[],commentCount:0}];
     boardFixture={id:'50000000-0000-4000-8000-000000000001',title:'Запуск Mango',ownerId:user.id,conversationId:chat.id,version:1,unread:0,columns:[{id:'todo',title:'Запланировано'},{id:'doing',title:'В работе',wipLimit:3},{id:'review',title:'На проверке'},{id:'done',title:'Готово'}],cards:[{taskId:tasks[0].id,columnId:'doing',tags:['Mango ID'],position:0},{taskId:tasks[1].id,columnId:'todo',tags:['Дизайн'],position:0}],assets:[],events:[]};
     await page.goto(base+'/web/');await login(page,'#auth-form');await page.locator('#tab-boards').click();await page.getByRole('button',{name:'Запуск Mango Общая доска'}).click();
     await page.locator('.workspace-tabs').waitFor();await noOverflow(page);
+    await page.locator('.kanban-title').first().click();
+    await page.getByRole('button',{name:'История задачи',exact:true}).click();
+    await page.getByText('покинул(а) задачу',{exact:true}).waitFor();
+    await page.getByText('снял(а) исполнителя',{exact:true}).waitFor();
+    assert(!(await page.locator('#modal-body').innerText()).includes(user.id));
+    await page.getByRole('button',{name:'← К задаче'}).click();
+    await page.locator('#modal-close').click();
+    await page.locator('.workspace-tabs').waitFor();
     await page.locator('.kanban-card').first().dragTo(page.locator('[data-column=review]'));await page.waitForFunction(()=>document.querySelector('[data-column=review] .kanban-card'));
     await page.locator('.workspace-tabs').getByRole('button',{name:'Список',exact:true}).click();assert.equal(await page.locator('.workspace-table tbody tr').count(),2);
     await page.locator('.workspace-tabs').getByRole('button',{name:'Календарь',exact:true}).click();assert(await page.locator('.calendar-day').count()>27);

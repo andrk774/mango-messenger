@@ -1,5 +1,6 @@
 package com.mango.core.network
 
+import com.mango.core.network.dto.TaskEventDto
 import com.mango.core.network.dto.DeviceInfoDto
 import com.mango.core.network.dto.LoginRequestDto
 import com.mango.core.network.dto.SendMessageRequestDto
@@ -18,6 +19,28 @@ import org.junit.Test
  * и сломался вход: поле со значением по умолчанию не попадало в запрос.
  */
 class RequestEncodingTest {
+
+    @Test
+    fun replyEncodesToneAndSelectedMessage() {
+        val request = TextAiRequest("request", action = "reply", message_id = "selected", tone = "creative")
+        val json = NetworkJson.parseToJsonElement(NetworkJson.encodeToString(TextAiRequest.serializer(), request)).jsonObject
+        assertEquals("creative", json.getValue("tone").jsonPrimitive.content)
+        assertEquals("selected", json.getValue("message_id").jsonPrimitive.content)
+        assertEquals("", request.prompt)
+        assertEquals(emptyList<TextAiMessage>(), request.history)
+    }
+
+    @Test
+    fun historyUsesActorAndAssigneeIdentifiers() {
+        val json = """{"id":1,"taskId":"task","actorId":"a","type":"UNASSIGNED","oldValue":"a","createdAt":"2026-12-12T08:00:00Z"}"""
+        val event = NetworkJson.decodeFromString<TaskEventDto>(json)
+        assertEquals("a", event.actorId)
+        assertEquals("a", event.assigneeId)
+        assertEquals("b", NetworkJson.decodeFromString<TaskEventDto>(
+            json.replace("UNASSIGNED", "ASSIGNED").replace("\"oldValue\":\"a\"", "\"newValue\":\"b\""),
+        ).assigneeId)
+    }
+
 
     @Test
     fun `подтверждение адреса отправляет email вместе с кодом`() {

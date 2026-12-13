@@ -1140,6 +1140,11 @@ paths:
     get:
       tags: [tasks]
       summary: История изменений задачи
+      description: |
+        В событии UNASSIGNED значение oldValue содержит ID снятого исполнителя.
+        Если непустой actorId совпадает с oldValue, исполнитель сам покинул задачу.
+        Для ASSIGNED идентификатор назначенного исполнителя находится в newValue.
+        Повтор того же назначения или снятия без изменения состава не создаёт запись в истории.
       x-implemented: true
       parameters:
         - { name: taskId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -1408,6 +1413,98 @@ paths:
         '200': { description: БД и Redis доступны }
         '503': { description: Зависимости недоступны }
 
+  /v1/ai/text/status:
+    get:
+      tags: [text-ai]
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/TextAiRoutes.kt
+      summary: Доступность текстового помощника и итогов обсуждения
+      responses:
+        '200':
+          description: Возможности для текущего пользователя
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text, meeting_notes]
+                properties:
+                  text: { type: boolean }
+                  meeting_notes: { type: boolean }
+              example: { text: true, meeting_notes: true }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /v1/ai/text:
+    post:
+      tags: [text-ai]
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/TextAiRoutes.kt
+      summary: Подготовить черновик ответа, перевод или ответ помощника
+      description: |
+        Для reply и translate укажите message_id доступного текстового сообщения.
+        Сервер повторно проверяет доступ после вызова провайдера. Отправка в чат выполняется отдельно.
+        Тон передаётся только для reply. Один запрос создаёт один вариант и использует квоту.
+        Для chat укажите prompt и при необходимости до десяти пар user / assistant суммарно до 24 000 символов.
+        После ошибки повтор с прежним request_id не запускает повторную генерацию, если резерв уже создан.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id]
+              properties:
+                request_id: { type: string, format: uuid }
+                action: { type: string, enum: [chat, reply, translate], default: chat }
+                message_id: { type: [string, 'null'], format: uuid }
+                prompt: { type: string, maxLength: 8192 }
+                tone: { type: [string, 'null'], enum: [polite, creative, null], default: polite }
+                history:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role: { type: string, enum: [user, assistant] }
+                      content: { type: string, minLength: 1, maxLength: 12000 }
+              allOf:
+                - if:
+                    required: [action]
+                    properties: { action: { enum: [reply, translate] } }
+                  then:
+                    required: [message_id]
+                    properties: { message_id: { type: string }, history: { maxItems: 0 } }
+                  else:
+                    required: [prompt]
+                    properties: { prompt: { minLength: 1 } }
+                - if:
+                    required: [tone]
+                    properties: { tone: { type: string } }
+                  then:
+                    required: [action]
+                    properties: { action: { const: reply } }
+            example:
+              request_id: 63574376-1a34-4ccd-bcb6-8f551e37d9d2
+              action: reply
+              message_id: 0c5d33f5-fb73-4d1e-a3ed-71323a958c44
+              tone: creative
+      responses:
+        '200':
+          description: Текст для проверки пользователем
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text, capability]
+                properties:
+                  text: { type: string }
+                  capability: { const: text }
+              example: { text: 'Встречаемся у старта в девять!', capability: text }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Повтор идентификатора или изменение конфигурации }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { description: Провайдер недоступен или исчерпан бюджет }
   /v1/ai/images/status:
     get:
       x-implemented: true

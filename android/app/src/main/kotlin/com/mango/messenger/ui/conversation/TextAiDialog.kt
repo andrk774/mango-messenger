@@ -28,6 +28,7 @@ fun TextAiDialog(request: suspend (TextAiRequest) -> String, action: String = "c
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(emptyList<TextAiMessage>()) }
+    var tone by rememberSaveable(messageId) { mutableStateOf("polite") }
     var confirmClear by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val title = when (action) { "improve" -> "Улучшить черновик"; "reply" -> "Предложить ответ"; "translate" -> "Перевод сообщения"; else -> "Mango AI" }
@@ -47,6 +48,18 @@ fun TextAiDialog(request: suspend (TextAiRequest) -> String, action: String = "c
                     else -> "ИИ получит только выбранное сообщение. Ответ можно проверить перед отправкой."
                 }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (action == "reply") {
+                        Text("Тон ответа", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((key, label) in listOf("polite" to "Вежливый", "creative" to "Творческий")) {
+                                FilterChip(
+                                    selected = tone == key, enabled = !busy,
+                                    onClick = { if (tone != key) { tone = key; history = emptyList(); error = "" } },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                    }
                     if (action == "improve") OutlinedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) { Text("Ваш черновик", style = MaterialTheme.typography.labelLarge); Text(initialText) }
                     }
@@ -79,7 +92,8 @@ fun TextAiDialog(request: suspend (TextAiRequest) -> String, action: String = "c
                             }.asReversed().flatten()
                             val id = UUID.randomUUID().toString()
                             val body = if (action == "improve") improveDraftRequest(id, initialText)
-                                else TextAiRequest(id, action, prompt, messageId, if (action == "chat") pairs else emptyList())
+                                else TextAiRequest(id, action, prompt, messageId, if (action == "chat") pairs else emptyList(),
+                                    tone = tone.takeIf { action == "reply" })
                             val result = request(body)
                             history = if (action == "chat") history + listOf(TextAiMessage("user", prompt), TextAiMessage("assistant", result)) else listOf(TextAiMessage("assistant", result))
                             draft = ""
