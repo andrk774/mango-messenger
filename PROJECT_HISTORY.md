@@ -136,45 +136,32 @@ Android-устройствами ещё не проверен. Режим раб
 Исправлены автовход во встроенную админ-панель и возврат из подразделов настроек.
 [Проверка навигации на Galaxy](docs/reports/android-navigation-autologin-2026-11-27.md).
 
-## Учебный веб-мессенджер
-
-[Проверка MVP, исправления и сценарий демонстрации](docs/MESSENGER_MVP_REVIEW.md).
-Отчёт отделяет проверенный минимум от необязательных расширений.
-
-[Надёжность очереди и синхронизации Android](docs/reports/android-sync-reliability-2026-12-04.md):
-исправления восстановления после ошибок, отмены и ограничения частоты запросов.
-Release **0.1.4 (5)** проверен на Galaxy и опубликован вместе с серверными и
-веб-исправлениями. [Проверки устройства, публикации и откат](docs/reports/messenger-reliability-release-2026-12-04.md).
-
-## Kanban MVP
-
-[Описание и соответствие требованиям](docs/KANBAN_SUBMISSION.md) · [Демо-видео рабочего сценария](docs/demo/mango-kanban-demo.webm)
-
-![Командная Kanban-доска Mango](docs/demo/kanban-demo.png)
-
 ## Скриншоты
 
-Экраны Android сняты на Galaxy 19 ноября 2026 года. Веб-экраны получены
-20 ноября 2026 года; задачи и показатели админ-панели используют тестовые данные.
-Скриншоты показывают интерфейс соответствующих сборок, а не состояние публичного сервера.
+Снимки от 14 декабря 2026 года показывают локальную сборку веб-клиента Mango Messenger. Переписка, задачи, ответы помощника и показатели сервера взяты из демонстрационного набора данных.
 
-| Чаты Android | Задачи Android | Выбор фона |
-|---|---|---|
-| <img src="docs/screenshots/android-chats.png" width="250" alt="Mango на Android: список чатов"> | <img src="docs/screenshots/android-tasks.png" width="250" alt="Mango на Android: список задач"> | <img src="docs/screenshots/android-background.png" width="250" alt="Mango на Android: выбор фона чата"> |
+### В мобильном браузере
 
-<details>
-<summary>Главная страница, веб-задачи и админ-панель</summary>
+| Главная | Командный чат | Задачи |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/mobile-homepage.png" width="250" alt="Главная страница с кнопками входа и запуска Messenger"> | <img src="docs/screenshots/mobile-chat.png" width="250" alt="Участники чата обсуждают проверку фильтра на телефоне"> | <img src="docs/screenshots/mobile-tasks.png" width="250" alt="Поиск по задачам команды и карточка со сроком"> |
+
+### На компьютере
 
 **Главная страница**
 
-![Главная страница Mango](docs/screenshots/web-homepage.png)
+![Вход в Mango Messenger и обзор возможностей](docs/screenshots/web-homepage.png)
 
-**Задачи в браузере — тестовые данные**
+**Задачи команды**
 
-![Веб-клиент Mango: задачи](docs/screenshots/web-tasks.png)
+![Фильтры, сроки, исполнители и статусы задач](docs/screenshots/web-tasks.png)
 
-**Админ-панель — тестовые показатели**
+**Доска проекта**
 
-![Mango Admin: обзор сервера](docs/screenshots/admin-overview.png)
+![Задачи на четырёх этапах от планирования до завершения](docs/screenshots/board.png)
 
-</details>
+[Как устроена доска](docs/WORKSPACE_KANBAN.md) · [Демонстрация рабочего сценария](docs/demo/mango-kanban-demo.webm) · [Описание демонстрации](docs/KANBAN_SUBMISSION.md)
+
+**Панель администратора**
+
+![Обзор тестового сервера и быстрая настройка Messenger](docs/screenshots/admin-overview.png)
