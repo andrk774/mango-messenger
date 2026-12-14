@@ -65,6 +65,12 @@ for name in ['AdminRoutes.kt','CallRoutes.kt','CallSettings.kt','BackupRoutes.kt
         expected.add((method,path))
 automation=root/'backend/tasks/src/main/kotlin/com/mango/backend/tasks/AutomationRoutes.kt'
 expected.update(re.findall(r'\b(get|post|put|patch|delete)\("(/[^"\n]+)"\)', automation.read_text(encoding='utf-8')))
+kanban = root/'backend/tasks/src/main/kotlin/com/mango/backend/tasks/KanbanRoutes.kt'
+kanban_routes = kanban.read_text(encoding='utf-8').split('fun Route.kanbanRoutes', 1)[1]
+prefixes = re.findall(r'\broute\("([^"]+)"\)', kanban_routes)
+assert prefixes == ['/v1/boards'], 'review Kanban nesting before updating route coverage'
+for method, suffix in re.findall(r'\b(get|post|put|patch|delete)(?:\("([^"]*)"\))?\s*\{', kanban_routes):
+    expected.add((method, prefixes[0] + suffix))
 for prefix in ['/v1/support','/v1/admin/support']:
     expected|={('get',prefix),('get',prefix+'/{id}'),('post',prefix+'/{id}/reply')}
 expected|={('post','/v1/support'),('post','/v1/admin/support/{id}/status')}
