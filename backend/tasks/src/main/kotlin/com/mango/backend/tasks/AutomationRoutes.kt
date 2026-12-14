@@ -59,7 +59,7 @@ fun Route.automationTaskRoutes(service: TaskService, database: Database,
         val result = service.create(ownerId, CreateTaskRequest(taskId = id,
             title = input.title, description = input.description, assigneeIds = listOf(ownerId)))
         // A retry may recover a lost response, but cannot silently change the original request.
-        if (!result.created && (result.task.title != input.title.trim() || result.task.description != input.description.trim()))
+        if (!result.created && (result.task.title != input.title.trim() || result.task.description != input.description.trim().takeIf { it.isNotEmpty() }))
             throw AppException.Conflict("Заявка уже обработана с другим содержимым")
         call.respond(if (result.created) HttpStatusCode.Created else HttpStatusCode.OK,
             FormTaskReceipt(id.toString()))
