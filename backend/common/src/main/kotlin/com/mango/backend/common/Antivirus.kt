@@ -12,6 +12,13 @@ import java.util.concurrent.TimeUnit
 
 /** Private ClamAV INSTREAM client. No request can choose its destination. */
 object Antivirus {
+    @Volatile private var settings = ScannerSettings(".", true)
+    fun configure(config: AppConfig) {
+        settings = ScannerSettings(config.storage.directory,
+            config.federation.mango != null || config.federation.mode == FederatedAuthConfig.Mode.ECOSYSTEM)
+    }
+    fun policy(): ScannerSettings = settings
+
     private val slots = Semaphore(3)
     private val deadlines = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "antivirus-deadline").apply { isDaemon = true }
@@ -25,9 +32,8 @@ object Antivirus {
             if (System.getenv("MANGO_ENV") in setOf("TEST", "LOCAL")) return
             throw AppException.Unavailable("Антивирусная проверка не настроена")
         }
-        val host = System.getenv("MANGO_ANTIVIRUS_HOST")?.takeIf { it.isNotBlank() } ?: "mango-antivirus"
-        val port = System.getenv("MANGO_ANTIVIRUS_PORT")?.toIntOrNull() ?: 3310
-        scanAt(input, size, host, port)
+        val s = settings.current()
+        scanAt(input,size,s.target.substringBeforeLast(':'),s.target.substringAfterLast(':').toInt(),s.timeout*1000)
     }
 
     internal fun scanAt(input: InputStream, size: Long, host: String, port: Int, timeoutMs: Int = 45_000) {

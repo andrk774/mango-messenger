@@ -85,6 +85,10 @@ services:
     environment:
       MANGO_ENV: ${MANGO_ENV:-LOCAL}
       MANGO_HTTP_PORT: "8080"
+      MANGO_ANTIVIRUS_HOST: ${MANGO_ANTIVIRUS_HOST:-}
+      MANGO_ANTIVIRUS_PORT: "${MANGO_ANTIVIRUS_PORT:-3310}"
+      MANGO_ANTIVIRUS_SCOPE: ${MANGO_ANTIVIRUS_SCOPE:-}
+      MANGO_ANTIVIRUS_TARGETS: ${MANGO_ANTIVIRUS_TARGETS:-}
       # Внутри сети compose обращение идёт по имени сервиса и
       # ВНУТРЕННЕМУ порту, а не по проброшенному на хост.
       MANGO_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-mango}
