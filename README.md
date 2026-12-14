@@ -1,6 +1,6 @@
 # Mango Messenger
 
-**[Открыть веб-клиент](https://messenger.mangoecosystem.ru/web/) · [Запуск](docs/RUNNING_MODES_RU.md) · [Мастер настройки](docs/QUICK_SETUP.md) · [Android](#android-сборка-и-проверки) · [Архив обновлений](PROJECT_HISTORY.md)**
+**[Открыть веб-клиент](https://messenger.mangoecosystem.ru/web/) · [Запуск](docs/RUNNING_MODES_RU.md) · [Мастер настройки](docs/QUICK_SETUP.md) · [Android](#android-сборка-и-проверки) · [Скриншоты](PROJECT_HISTORY.md#скриншоты) · [Архив обновлений](PROJECT_HISTORY.md)**
 
 Из обсуждения в чате можно создать задачу, выбрать исполнителей и договориться о сроке. Карточка на общей доске показывает, что уже готово и где требуется помощь.
 
@@ -21,9 +21,11 @@
 
 </details>
 
-*Снимки сделаны в локальном веб-клиенте с тестовым API. Имена, переписка, задачи и ответ помощника вымышлены.*
+*Снимки от 14 декабря 2026 года сделаны в локальном веб-клиенте с тестовым API. Имена, переписка, задачи и ответ помощника вымышлены.*
 
-[Возможности и ограничения](docs/MESSENGER_MVP_REVIEW.md) · [Задачи и ответы](docs/TASKS_AND_REPLIES.md) · [OpenAPI](docs/api/openapi.yaml) · [Панель администратора](docs/WEB_ADMIN.md) · [Проверка backend](#backend-тесты) · [Локальный выпуск](docs/LOCAL_RELEASE.md)
+[Посмотреть мобильный интерфейс, список задач и панель администратора](PROJECT_HISTORY.md#скриншоты)
+
+[Задачи и ответы](docs/TASKS_AND_REPLIES.md) · [OpenAPI](docs/api/openapi.yaml) · [Панель администратора](docs/WEB_ADMIN.md) · [Проверка backend](#backend-тесты) · [Локальный выпуск](docs/LOCAL_RELEASE.md)
 
 Поведение описано для исходников. Для работающего сервера и установленного Android-клиента учитывайте версии каждого компонента.
 
