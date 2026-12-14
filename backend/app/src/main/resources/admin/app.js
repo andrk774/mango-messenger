@@ -248,9 +248,9 @@ function setupGuide(v){
  v.append(p);
 }
 async function overviewView(v){
- setupGuide(v);
  const d=await api('/admin/overview'),cards=el('div',undefined,'cards');
  for(const [key,label]of [['users','Пользователи'],['conversations','Чаты'],['messages','Сообщения'],['tasks','Задачи']]){const c=el('div',undefined,'card');c.append(el('span',label,'label'),el('span',Number(d[key]).toLocaleString('ru-RU'),'value'));cards.append(c);}v.append(cards);
+ setupGuide(v);
  const p=panel('Состояние системы'),facts=el('div',undefined,'facts');
  for(const [k,val]of [['Backend','Доступен'],['PostgreSQL',d.database==='ready'?'Готов':'Ошибка'],['Среда',d.environment],['Работает',Math.floor(d.uptimeSeconds/60)+' мин'],['Redis',d.redisConfigured?'Подключение настроено':'Отключён'],['Firebase',d.firebaseConfigured?'Ключ настроен':'Не настроен'],['Свободно на диске',(d.freeStorageBytes/1073741824).toFixed(1)+' ГБ'],['Лимит файла',d.maxUploadMb+' МБ'],['Блокировки',d.user_blocks],['Жалобы, всего',d.user_reports]]){const row=el('div',undefined,'fact');row.append(el('span',k),el('span',val));facts.append(row);}p.append(facts,el('p','Наличие настройки Redis или Firebase не подтверждает доставку сообщений и push.','small muted'));v.append(p);
 }

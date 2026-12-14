@@ -20,6 +20,7 @@ private val ok = buildJsonObject { put("ok", true) }
 fun Route.adminRoutes(service: AdminService) {
     for ((path,file,type) in listOf(
         Triple("/admin", "index.html", "text/html"), Triple("/admin/", "index.html", "text/html"),
+        Triple("/admin/projects.js", "projects.js", "application/javascript"), Triple("/admin/projects.css", "projects.css", "text/css"),
         Triple("/admin/app.js", "app.js", "application/javascript"), Triple("/admin/style.css", "style.css", "text/css"),
         Triple("/admin/kubernetes.js", "kubernetes.js", "application/javascript"),
         Triple("/admin/text-ai.js", "text-ai.js", "application/javascript"),

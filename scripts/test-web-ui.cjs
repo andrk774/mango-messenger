@@ -17,6 +17,8 @@ routes['/web/kanban.css']='web/kanban.css';
  routes['/web/workspace.js']='web/workspace.js';routes['/web/workspace.css']='web/workspace.css';
 routes['/web/studio.css']='web/studio.css';
 routes['/web/browser-session.js']='web/browser-session.js';
+routes['/admin/projects.js']='admin/projects.js';
+routes['/admin/projects.css']='admin/projects.css';
 routes['/admin/browser-session.js']='web/browser-session.js';
 let browserRemembered=false;
 routes['/web/admin-sso.js']='web/admin-sso.js';

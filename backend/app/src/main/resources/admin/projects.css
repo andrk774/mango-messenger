@@ -1,0 +1,96 @@
+/* The host is the scope. Removing the admin view restores the user theme. */
+html:has(mango-projects){
+  --mp-bg:#f2f2fa;--mp-panel:#ffffffef;--mp-ink:#1e2137;--mp-muted:#626881;--mp-line:#23244c1c;
+  --mp-accent:#6450d0;--mp-navy:#221953;--mp-soft:color-mix(in srgb,var(--mp-accent) 11%,var(--mp-panel));
+  --mp-wash:radial-gradient(ellipse at 0 0,color-mix(in srgb,var(--mp-accent) 19%,transparent),transparent 62%),radial-gradient(ellipse at 100% 32%,#a6dfca25,transparent 50%),var(--mp-bg);
+  --mp-shadow:0 8px 24px #1212360a, inset 0 1px 0 #ffffff21;
+}
+html:has(mango-projects[current=social]){--mp-accent:#5855df;--mp-navy:#222053}
+html:has(mango-projects[current=messenger]){--mp-accent:#087d65;--mp-navy:#0d3735}
+html:has(mango-projects[current=cloud]){--mp-accent:#0879ad;--mp-navy:#103650}
+html:has(mango-projects[current=store]){--mp-accent:#c14d0b;--mp-navy:#432633}
+html:has(mango-projects[current=mail]){--mp-accent:#414fc1;--mp-navy:#202559}
+html:has(mango-projects[current=ai]){--mp-accent:#832fdf;--mp-navy:#2d1753}
+html:has(mango-projects[current=lab]){--mp-accent:#936300;--mp-navy:#24252c}
+html:has(mango-projects[data-mode=dark]),html[data-mango-theme=dark]:has(mango-projects[compact]){
+  --mp-bg:#111529;--mp-panel:#1c233bf7;--mp-ink:#f2f4ff;--mp-muted:#bac3df;--mp-line:#e2e6ff25;
+  --mp-soft:color-mix(in srgb,var(--mp-accent) 29%,var(--mp-panel));--mp-shadow:0 10px 28px #03031225;
+}
+mango-projects, mango-projects *{box-sizing:border-box}
+mango-projects{
+  display:flex;gap:10px;align-items:center;font:14px/1.35 system-ui,sans-serif;letter-spacing:normal;
+  color:var(--mp-ink);min-width:0;text-align:left
+}
+mango-projects:not([compact]){
+  background:radial-gradient(ellipse 70% 170% at 93% 115%,#fff2,transparent),linear-gradient(118deg,var(--mp-navy) 15%,var(--mp-accent) 145%);
+  color:white;border-radius:20px;padding:18px 21px;margin-bottom:20px;box-shadow:var(--mp-shadow)
+}
+mango-projects[current=lab]:not([compact]){background:linear-gradient(110deg,#252731,#40404a)}
+mango-projects .mp-brand{display:flex;align-items:center;gap:12px;margin-right:auto;min-width:0}
+mango-projects .mp-brand strong{font-size:20px;letter-spacing:-.55px;color:white}
+mango-projects small{font-size:12px;display:block;font-weight:450;margin-top:2px;color:var(--mp-muted);line-height:1.4}
+mango-projects .mp-brand small{color:#ffffffe0}
+mango-projects .mp-tile{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:14px;background:linear-gradient(145deg,#9279ef,#5c42c6);color:white;box-shadow:inset 0 1px 1px #fff6,0 3px 6px #16143312}
+mango-projects [data-mp=social]{background:linear-gradient(140deg,#4389ff,#6445d6)}
+mango-projects [data-mp=messenger]{background:linear-gradient(140deg,#12bd94,#07745f)}
+mango-projects [data-mp=cloud]{background:linear-gradient(140deg,#48c8ff,#0077c4)}
+mango-projects [data-mp=store]{background:linear-gradient(140deg,#ffab42,#e04d0a)}
+mango-projects [data-mp=mail]{background:linear-gradient(140deg,#7486ff,#3444b4)}
+mango-projects [data-mp=ai]{background:linear-gradient(140deg,#d55aff,#6722ec)}
+mango-projects [data-mp=lab]{background:linear-gradient(145deg,#fff27f,#ffc31e);color:#272833}
+mango-projects button,mango-projects .mp-dialog button{
+  display:inline-flex;flex:none;align-items:center;justify-content:center;gap:8px;border-radius:13px;
+  margin:0;background:#ffffff1c;border:1px solid #ffffff36;color:white;width:auto;min-width:41px;height:41px;padding:0 10px;cursor:pointer;font:600 13px/1.2 system-ui
+}
+mango-projects button:hover{background:#fff3}
+mango-projects[compact] .mp-open,mango-projects .mp-dialog button{background:var(--mp-panel);border:1px solid var(--mp-line);color:var(--mp-ink)}
+mango-projects .mp-dialog{
+  position:fixed;inset:0;margin:auto;padding:22px;border:1px solid var(--mp-line);background:var(--mp-wash);color:var(--mp-ink);
+  width:min(610px,calc(100% - 24px));max-width:none;max-height:90dvh;overflow:auto;border-radius:25px;box-shadow:0 22px 80px #070a2840;
+  font:14px/1.3 system-ui,sans-serif;letter-spacing:normal;text-align:left;overscroll-behavior:contain
+}
+mango-projects .mp-dialog::backdrop{background:#0b0c26a8;backdrop-filter:blur(6px)}
+mango-projects .mp-title{display:flex;align-items:center;justify-content:space-between;font-size:21px;letter-spacing:-.6px}
+mango-projects .mp-dialog input{width:100%;margin:16px 0 12px;background:var(--mp-panel);color:var(--mp-ink);border:1px solid var(--mp-line);padding:0 14px;border-radius:13px;height:43px;font:14px system-ui}
+mango-projects .mp-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}
+mango-projects .mp-dialog .mp-list a{display:flex;align-items:center;gap:12px;min-height:78px;padding:12px;border-radius:16px;text-decoration:none;background:var(--mp-panel);color:var(--mp-ink);font:15px/1.25 system-ui;border:1px solid transparent;transition:transform .16s,box-shadow .16s;box-shadow:var(--mp-shadow)}
+mango-projects .mp-dialog .mp-list a[aria-current]{border-color:var(--mp-accent);background:var(--mp-soft)}
+mango-projects .mp-list a>svg{margin-left:auto;flex:none}
+mango-projects .mp-dialog [hidden]{display:none!important}
+mango-projects .mp-dialog .mp-list a:hover{transform:translateY(-2px);box-shadow:0 5px 15px #08083020}
+mango-projects :is(button,a,input):focus-visible{outline:3px solid #6099ff;outline-offset:2px}
+@media(max-width:620px){
+  mango-projects:not([compact]){padding:13px;gap:6px;border-radius:16px;margin-bottom:14px}
+  mango-projects .mp-open span,mango-projects .mp-brand small{display:none}
+  mango-projects .mp-brand{gap:7px}
+  mango-projects .mp-brand strong{font-size:16px}
+  mango-projects .mp-brand .mp-tile{width:32px;height:32px;border-radius:11px}
+  mango-projects .mp-dialog{padding:14px;border-radius:20px}
+  mango-projects .mp-dialog .mp-list a{min-height:58px;padding:8px 10px}
+  mango-projects .mp-list{grid-template-columns:1fr;gap:7px}
+}
+@media(prefers-reduced-motion:reduce){mango-projects .mp-dialog .mp-list a{transition:none}}
+
+@media(min-width:380px) and (max-width:450px){mango-projects[compact] .mp-open span{display:inline}}
+@media(max-width:360px){mango-projects .mp-brand .mp-tile{display:none}}
+
+/* Messenger workspace. Leave the sign-in form and the native host flow unchanged. */
+html:has(#workspace:not([hidden]) mango-projects){--ink:var(--mp-ink);--paper:var(--mp-bg);--muted:var(--mp-muted);--line:var(--mp-line);--green:#077860}
+html:has(#workspace:not([hidden]) mango-projects[data-mode=dark]){color-scheme:dark;--red:#ff94a0}
+#workspace{background:var(--mp-wash) fixed;min-height:100vh}
+#workspace .sidebar{background:linear-gradient(150deg,#144940,#112535);color:white;border:0;box-shadow:var(--mp-shadow);overflow:auto}
+#workspace .sidebar :is(.sidebar-caption,.sidebar-bottom){color:#bbdcd8}
+#workspace nav button{color:#e9fffa;border-radius:12px}
+#workspace nav button:is(.active,:hover){background:#d4f8ed;color:#104839}
+#workspace .content{padding-top:24px}
+#workspace :is(.card,.panel,.table-wrap),#workspace .card:first-child{background:var(--mp-panel);border-color:var(--mp-line);border-radius:19px;box-shadow:var(--mp-shadow)}
+#workspace .card:first-child{background:var(--mp-soft)}
+#workspace .card .value{font-size:clamp(22px,2.5vw,34px);letter-spacing:-.04em;overflow-wrap:anywhere}
+#workspace .card .label{overflow-wrap:anywhere}
+#workspace .page-header{gap:12px;flex-wrap:wrap}
+#workspace .content a{color:var(--mp-ink)}
+#workspace :is(th,.facts>div){background:var(--mp-soft)}
+#workspace :is(input,select,textarea,button:not(.primary)):not(nav button):not(mango-projects *){color:var(--mp-ink);background:var(--mp-panel);border-color:var(--mp-line)}
+body:has(#workspace:not([hidden])) #dialog,body:has(#workspace:not([hidden])) #dialog :is(input,textarea,select,button:not(.primary)){color:var(--mp-ink);background:var(--mp-panel)}
+@media(min-width:701px){#workspace .sidebar{inset:14px auto 14px 12px;width:211px;padding:24px 14px;border-radius:22px}#workspace .content{margin-left:224px}}
+@media(max-width:700px){#workspace .sidebar{padding:14px;border-radius:0 0 20px 20px}#workspace .content{padding:14px 12px}#workspace .cards{grid-template-columns:1fr 1fr;gap:10px}#workspace .card{min-width:0;padding:14px}}
