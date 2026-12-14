@@ -129,6 +129,7 @@ async function fixture(route) {
  else if(p==='/v1/admin/backups')result={available:false,job:{state:'idle'},copies:[]};
  else if(p==='/v1/admin/image-ai')result={enabled:false,verified:false,model:'',monthly_microusd:1000000,request_microusd:1000};
  else if(p==='/v1/admin/text-ai'){if(failTextAI){status=503;result={message:'Test AI temporarily unavailable'};}else result={mode:'off',provider:'openai',model:'',monthly_microusd:1000000,request_microusd:1000};}
+ else if(p==='/v1/admin/antivirus'||p==='/v1/admin/antivirus/test') result={shared:false,disabled:false,invalid:false,target:'local:3310',targets:['local:3310','backup:3310'],timeout:45};
  else if(p==='/v1/admin/settings') result={serverName:'Mango',registrationOpen:true,smtpProfileId:null};
  else if(p==='/v1/admin/audit/archive'){auditCleared=true;result={ok:true};}
  else if(p==='/v1/admin/audit'){
@@ -692,6 +693,15 @@ async function run() {
   await page.getByRole('alert').filter({hasText:'Test AI temporarily unavailable'}).waitFor();
   await page.locator('[name=serverName]').waitFor();
   await page.locator('[name=context]').waitFor();
+  const scanner=page.locator('.settings-section').filter({hasText:'Проверка файлов · ClamAV'});
+  await scanner.getByLabel('Адрес сканера').selectOption('backup:3310');
+  await scanner.getByLabel('Время ожидания').fill('75');
+  await scanner.getByText('Проверить подключение').click();
+  await scanner.getByText('ClamAV проверил тестовый файл.').waitFor();
+  assert.equal(mutations.filter(m=>m.p==='/v1/admin/antivirus').length,0);
+  await scanner.getByText('Проверить и сохранить').click();
+  await scanner.getByText('Проверка пройдена. Настройки сохранены.').waitFor();
+  assert.deepEqual(mutations.find(m=>m.p==='/v1/admin/antivirus').body,{target:'backup:3310',timeout:75});
   const failedAI=page.locator('.settings-section').filter({hasText:'ИИ · текстовый помощник'});
   failTextAI=false;await failedAI.getByRole('button',{name:'Повторить загрузку'}).click();
   await failedAI.locator('[name=model]').waitFor();

@@ -4270,6 +4270,94 @@ paths:
             example:
               status: REVIEWING
               resolution: Назначена проверка
+  /v1/admin/antivirus:
+    get:
+      tags: [admin]
+      summary: Режим проверки файлов
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt; backend/common/src/main/kotlin/com/mango/backend/common/ScannerSettings.kt
+      description: Нужны права управления сервером (OWNER или ADMIN).
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: В общем режиме адреса не передаются.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScannerState'
+              example: {shared: false, disabled: false, invalid: false, target: 'local:3310', timeout: 45, targets: ['local:3310']}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [admin]
+      summary: Проверить и сохранить автономный сканер
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt; backend/common/src/main/kotlin/com/mango/backend/common/ScannerSettings.kt
+      description: Нужны права управления сервером (OWNER или ADMIN).
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScannerSelection'
+            example: {target: 'local:3310', timeout: 45}
+      responses:
+        '200':
+          description: Новые настройки проверки файлов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScannerState'
+              example: {shared: false, disabled: false, invalid: false, target: 'local:3310', timeout: 45, targets: ['local:3310']}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          description: Не удалось проверить тестовый файл или сохранить настройки.
+  /v1/admin/antivirus/test:
+    post:
+      tags: [admin]
+      summary: Проверить тестовый файл без сохранения
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/AdminRoutes.kt; backend/app/src/main/kotlin/com/mango/backend/app/AdminService.kt; backend/common/src/main/kotlin/com/mango/backend/common/ScannerSettings.kt
+      description: Нужны права управления сервером (OWNER или ADMIN).
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/ScannerSelection'
+              - {type: object, maxProperties: 0}
+            examples:
+              shared: {value: {}}
+              standalone: {value: {target: 'local:3310', timeout: 45}}
+      responses:
+        '200':
+          description: Текущие настройки остаются без изменений.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScannerState'
+              example: {shared: false, disabled: false, invalid: false, target: 'local:3310', timeout: 45, targets: ['local:3310']}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          description: Не удалось проверить тестовый файл или сохранить настройки.
   /v1/admin/settings:
     get:
       tags:
@@ -5514,6 +5602,22 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    ScannerSelection:
+      type: object
+      required: [target, timeout]
+      properties:
+        target: {type: string, minLength: 1, maxLength: 270}
+        timeout: {type: integer, minimum: 5, maximum: 180}
+    ScannerState:
+      type: object
+      required: [shared, disabled]
+      properties:
+        shared: {type: boolean}
+        disabled: {type: boolean}
+        invalid: {type: boolean}
+        target: {type: string}
+        targets: {type: array, items: {type: string}}
+        timeout: {type: integer, minimum: 5, maximum: 180}
     KanbanColumn:
       type: object
       required:
