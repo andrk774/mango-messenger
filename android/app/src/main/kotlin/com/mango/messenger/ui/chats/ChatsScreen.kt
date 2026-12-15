@@ -87,6 +87,7 @@ fun ChatsScreen(
     val newChat by viewModel.newChat.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var organizeChat by remember { androidx.compose.runtime.mutableStateOf<Conversation?>(null) }
     var plusMenu by remember { androidx.compose.runtime.mutableStateOf(false) }
     val context=androidx.compose.ui.platform.LocalContext.current
 
@@ -149,7 +150,11 @@ fun ChatsScreen(
             item(key = "filters") {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChatFilter.entries.forEach { filter ->
-                    FilterChip(selected = state.filter == filter, onClick = { viewModel.onFilterChange(filter) }, label = { Text(filter.label) })
+                    FilterChip(selected = state.folder == null && state.filter == filter, onClick = { viewModel.onFilterChange(filter) }, label = { Text(filter.label) })
+                }
+                state.folders.forEach { name ->
+                    FilterChip(selected = state.folder == name, onClick = { viewModel.onFilterChange(ChatFilter.ALL, name) },
+                        label = { Text("Папка · $name", maxLines = 1) })
                 }
             }
             }
@@ -161,9 +166,10 @@ fun ChatsScreen(
                     title = when (state.filter) {
                         ChatFilter.UNREAD -> "Всё прочитано"
                         ChatFilter.FAVOURITES -> "Избранных чатов пока нет"
+                        ChatFilter.ARCHIVE -> "Архив пуст"
                         else -> "Групп пока нет"
                     },
-                    description = if (state.filter == ChatFilter.FAVOURITES) "Нажмите звезду рядом с чатом. Избранное синхронизируется между вашими устройствами." else "Выберите другой фильтр или начните новый разговор.",
+                    description = if (state.filter == ChatFilter.ARCHIVE) "Удерживайте чат, чтобы выбрать папку или переместить его в архив." else if (state.filter == ChatFilter.FAVOURITES) "Нажмите звезду рядом с чатом. Избранное синхронизируется между вашими устройствами." else "Выберите другой фильтр или начните новый разговор.",
                 ) }
 
                 state.isEmpty && state.searchQuery.isBlank() -> item(key = "empty") { EmptyState(
@@ -184,12 +190,46 @@ fun ChatsScreen(
                     conversations = state.conversations,
                     onConversationClick = onConversationClick,
                     onFavourite = viewModel::toggleFavourite,
+                    onOrganize = { organizeChat = it },
                     clockTick = clockTick,
                 )
             }
         }
     }
 
+    organizeChat?.let { chat ->
+        var folder by remember(chat.id) { androidx.compose.runtime.mutableStateOf(chat.folder) }
+        var archived by remember(chat.id) { androidx.compose.runtime.mutableStateOf(chat.isArchived) }
+        AlertDialog(
+            onDismissRequest = { organizeChat = null },
+            title = { Text("Папка и архив") },
+            text = {
+                Column {
+                    Text(chat.title, maxLines = 1)
+                    androidx.compose.material3.OutlinedTextField(value = folder, singleLine = true,
+                        label = { Text("Папка") }, placeholder = { Text("Без папки") },
+                        onValueChange = { if (it.length <= 40 && it.none { ch -> ch.isISOControl() }) folder = it })
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        state.folders.forEach { name ->
+                            androidx.compose.material3.TextButton(onClick = { folder = name }) { Text(name) }
+                        }
+                    }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked = archived, onCheckedChange = { archived = it })
+                        Text("В архиве")
+                    }
+                    Text("Архив скрывает чат из списка. Уведомления сохраняются.")
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    viewModel.organize(chat, folder, archived)
+                    organizeChat = null
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { organizeChat = null }) { Text("Отмена") } },
+        )
+    }
     if (newChat.isOpen) {
         NewChatDialog(
             state = newChat,
@@ -213,6 +253,7 @@ private fun LazyListScope.conversationItems(
     conversations: List<Conversation>,
     onConversationClick: (Conversation) -> Unit,
     onFavourite: (Conversation) -> Unit,
+    onOrganize: (Conversation) -> Unit,
     clockTick: Long,
 ) {
         items(
@@ -237,6 +278,7 @@ private fun LazyListScope.conversationItems(
                 isMuted = conversation.isMuted,
                 isFavourite = conversation.isFavourite,
                 onFavourite = { onFavourite(conversation) },
+                onOrganize = { onOrganize(conversation) },
                 deliveryStatus = conversation.lastMessage
                     ?.deliveryStatus
                     ?.takeIf { it.isLocalOnly },

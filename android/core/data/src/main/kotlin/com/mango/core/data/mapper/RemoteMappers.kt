@@ -56,6 +56,8 @@ fun ConversationDto.toEntity(): ConversationEntity = ConversationEntity(
     avatarUrl = avatarUrl,
     memberCount = memberCount,
     isFavourite = isFavourite,
+    folder = folder,
+    isArchived = isArchived,
     pinnedMessageCount = 0,
     lastEventSeq = lastEventSeq,
     lastReadSeq = lastReadSeq,
@@ -64,7 +66,6 @@ fun ConversationDto.toEntity(): ConversationEntity = ConversationEntity(
     // поэтому серверный ответ не должен его затирать.
     draft = null,
     myRole = runCatching { MemberRole.valueOf(myRole) }.getOrDefault(MemberRole.MEMBER),
-    isArchived = false,
     leftAt = null,
     updatedAt = updatedAt.toEpochMilli(),
 )

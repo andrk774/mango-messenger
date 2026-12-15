@@ -101,6 +101,9 @@ interface AuthApi {
 }
 
 interface MessagingApi {
+    @PUT("v1/conversations/{id}/organization")
+    suspend fun organize(@Path("id") id: String, @Body request: com.mango.core.network.dto.OrganizationRequestDto): Response<ConversationDto>
+
     @PUT("v1/conversations/{id}/favourite")
     suspend fun setFavourite(@Path("id") id: String, @Body request: com.mango.core.network.dto.FavouriteRequestDto): Response<ConversationDto>
 

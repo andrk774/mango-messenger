@@ -30,12 +30,14 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 enum class ChatFilter(val label: String) {
-    ALL("Все"), UNREAD("Непрочитанные"), FAVOURITES("Избранное"), GROUPS("Группы")
+    ALL("Все"), UNREAD("Непрочитанные"), FAVOURITES("Избранное"), GROUPS("Группы"), ARCHIVE("Архив")
 }
 
-internal fun List<Conversation>.matchingFilter(filter: ChatFilter): List<Conversation> = filter { c ->
+internal fun List<Conversation>.matchingFilter(filter: ChatFilter, folder: String? = null): List<Conversation> = filter { c ->
+    if (c.isArchived != (filter == ChatFilter.ARCHIVE)) return@filter false
+    if (folder != null && c.folder != folder) return@filter false
     when (filter) {
-        ChatFilter.ALL -> true
+        ChatFilter.ALL, ChatFilter.ARCHIVE -> true
         ChatFilter.UNREAD -> c.unreadCount > 0
         ChatFilter.FAVOURITES -> c.isFavourite
         ChatFilter.GROUPS -> c.type == com.mango.core.model.ConversationType.GROUP
@@ -47,6 +49,8 @@ data class ChatsUiState(
     val conversations: List<Conversation> = emptyList(),
     val searchQuery: String = "",
     val filter: ChatFilter = ChatFilter.ALL,
+    val folders: List<String> = emptyList(),
+    val folder: String? = null,
     val sync: SyncSnapshot = SyncSnapshot(0, 0, null),
     val isRefreshing: Boolean = false,
 ) {
@@ -89,10 +93,20 @@ class ChatsViewModel @Inject constructor(
         is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
     }
 
-    private val filter = MutableStateFlow(ChatFilter.ALL)
+    private val filter = MutableStateFlow(ChatFilter.ALL to (null as String?))
     private val favouriteChanges = mutableSetOf<String>()
 
-    fun onFilterChange(value: ChatFilter) { filter.value = value }
+    fun onFilterChange(value: ChatFilter, folder: String? = null) { filter.value = value to folder }
+
+    fun organize(conversation: Conversation, folder: String, archived: Boolean) {
+        if (!favouriteChanges.add(conversation.id.value)) return
+        viewModelScope.launch {
+            try {
+                val result = conversationRepository.organize(conversation.id, folder.trim(), archived)
+                if (result is Outcome.Failure) _events.emit(ChatsEvent.Message(result.error.toOnlineOnlyMessage()))
+            } finally { favouriteChanges.remove(conversation.id.value) }
+        }
+    }
 
     fun toggleFavourite(conversation: Conversation) {
         if (!favouriteChanges.add(conversation.id.value)) return
@@ -123,11 +137,15 @@ class ChatsViewModel @Inject constructor(
         syncStatusRepository.observeSnapshot(),
         isRefreshing,
         filter,
-    ) { conversations, query, sync, refreshing, selectedFilter ->
+    ) { conversations, query, sync, refreshing, selection ->
+        val folders = conversations.filterNot { it.isArchived }.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
+        val current = selection.second?.takeIf { it in folders }
         ChatsUiState(
             isLoading = false,
-            conversations = conversations.filterByQuery(query).matchingFilter(selectedFilter),
-            filter = selectedFilter,
+            conversations = conversations.filterByQuery(query).matchingFilter(selection.first, current),
+            filter = selection.first,
+            folders = folders,
+            folder = current,
             searchQuery = query,
             sync = sync,
             isRefreshing = refreshing,

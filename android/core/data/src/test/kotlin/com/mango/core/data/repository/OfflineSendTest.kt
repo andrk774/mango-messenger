@@ -625,6 +625,7 @@ class OfflineSendTest {
                 override suspend fun conversations(limit: Int) = fail()
                 override suspend fun createConversation(body: CreateConversationRequestDto) = fail()
                 override suspend fun conversation(id: String) = fail()
+                override suspend fun organize(id: String, request: com.mango.core.network.dto.OrganizationRequestDto) = fail()
                 override suspend fun setFavourite(id: String, request: com.mango.core.network.dto.FavouriteRequestDto) = fail()
                 override suspend fun members(id: String) = fail()
                 override suspend fun renameConversation(id: String, body: com.mango.core.network.dto.UpdateConversationRequestDto) = fail()

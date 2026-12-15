@@ -110,6 +110,8 @@ fun ConversationWithPreview.toDomain(): Conversation = Conversation(
     updatedAt = Instant.ofEpochMilli(conversation.updatedAt),
     myRole = conversation.myRole,
     isFavourite = conversation.isFavourite,
+    folder = conversation.folder,
+    isArchived = conversation.isArchived,
     e2eeRequired = conversation.e2eeRequired,
 )
 

@@ -79,7 +79,7 @@ interface ConversationDao {
             LIMIT 1
         )
         LEFT JOIN users u ON u.id = m.sender_id
-        WHERE c.left_at IS NULL AND c.is_archived = 0
+        WHERE c.left_at IS NULL
         ORDER BY COALESCE(m.created_at, c.updated_at) DESC
         """,
     )
@@ -229,7 +229,7 @@ interface ConversationDao {
     /**
      * Запись серверной карточки чата с сохранением локальных полей.
      *
-     * Черновик, архив и счётчик закреплённых живут только на устройстве.
+     * Черновик и счётчик закреплённых живут только на устройстве.
      * Запись карточки целиком затирала бы их при каждом обновлении списка
      * чатов и каждом событии об изменении группы.
      */
@@ -243,7 +243,6 @@ interface ConversationDao {
                 conversation.copy(
                     e2eeRequired = existing.e2eeRequired || conversation.e2eeRequired,
                     draft = existing.draft,
-                    isArchived = existing.isArchived,
                     pinnedMessageCount = existing.pinnedMessageCount,
                     // Локальный курсор опережает серверный, пока отметка
                     // прочтения ждёт в очереди: карточка, полученная до её

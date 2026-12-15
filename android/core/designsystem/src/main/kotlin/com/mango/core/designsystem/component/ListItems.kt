@@ -1,6 +1,7 @@
 package com.mango.core.designsystem.component
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +62,7 @@ fun ConversationListItem(
     isMuted: Boolean = false,
     isFavourite: Boolean = false,
     onFavourite: (() -> Unit)? = null,
+    onOrganize: (() -> Unit)? = null,
     lastMessageSenderPrefix: String? = null,
     deliveryStatus: MessageDeliveryStatus? = null,
     isTyping: Boolean = false,
@@ -84,7 +86,7 @@ fun ConversationListItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onOrganize, onLongClickLabel = "Папка и архив")
             .heightIn(min = 88.dp)
             .padding(horizontal = 20.dp, vertical = 14.dp)
             .semantics(mergeDescendants = true) { contentDescription = accessibilityLabel },

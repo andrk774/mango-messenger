@@ -12,6 +12,12 @@ class ChatFilterTest {
         val favourite = direct.copy(id = ConversationId("favourite"), isFavourite = true)
         val group = direct.copy(id = ConversationId("group"), type = ConversationType.GROUP)
         val all = listOf(direct, unread, favourite, group)
+        val archived = favourite.copy(isArchived = true, folder = "Работа")
+        val folder = unread.copy(folder = "Работа")
+        val assigned = all + archived + folder
+        assertEquals(listOf(archived), assigned.matchingFilter(ChatFilter.ARCHIVE))
+        assertEquals(listOf(folder), assigned.matchingFilter(ChatFilter.ALL, "Работа"))
+        assertEquals(listOf(favourite), assigned.matchingFilter(ChatFilter.FAVOURITES))
         assertEquals(all, all.matchingFilter(ChatFilter.ALL))
         assertEquals(listOf(unread), all.matchingFilter(ChatFilter.UNREAD))
         assertEquals(listOf(favourite), all.matchingFilter(ChatFilter.FAVOURITES))

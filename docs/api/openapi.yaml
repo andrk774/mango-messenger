@@ -1363,6 +1363,35 @@ paths:
         '400': { description: Чат не групповой или попытка сменить свою роль }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /v1/conversations/{conversationId}/organization:
+    put:
+      x-implemented: true
+      tags: [conversations]
+      summary: Личная папка и архив чата
+      description: Пустое имя снимает папку. Состояние архива не влияет на уведомления. Изменение получает только текущий участник.
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [folder, archived]
+              properties:
+                folder: { type: string, maxLength: 40 }
+                archived: { type: boolean }
+            example: {"folder": "Работа", "archived": false}
+      responses:
+        '200':
+          description: Чат с новыми личными настройками
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '400': { description: Недопустимое название папки или тело запроса }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { description: Чат недоступен }
+
   /v1/conversations/{conversationId}/read:
     put:
       x-implemented: true
@@ -6315,6 +6344,9 @@ components:
         lastReadSeq: { type: integer, format: int64 }
         unreadCount: { type: integer }
         mutedUntil: { type: string, format: date-time, nullable: true }
+        isFavourite: { type: boolean, default: false }
+        folder: { type: string, maxLength: 40, default: '' }
+        isArchived: { type: boolean, default: false }
         lastMessage:
           oneOf:
             - $ref: '#/components/schemas/Message'

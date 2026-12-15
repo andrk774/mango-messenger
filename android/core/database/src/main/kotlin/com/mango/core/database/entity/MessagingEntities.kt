@@ -38,6 +38,7 @@ data class ConversationEntity(
     val type: ConversationType,
     val title: String,
     @ColumnInfo(name = "avatar_url") val avatarUrl: String?,
+    @ColumnInfo(name = "chat_folder", defaultValue = "''") val folder: String = "",
     @ColumnInfo(name = "is_favourite", defaultValue = "0") val isFavourite: Boolean = false,
     @ColumnInfo(name = "e2ee_required", defaultValue = "0") val e2eeRequired: Boolean = false,
     @ColumnInfo(name = "member_count", defaultValue = "0") val memberCount: Int = 0,

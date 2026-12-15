@@ -71,7 +71,68 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
   finally{favouriteBusy=false;refreshHeader();}
  }
  const filterBar=node('div',undefined,'chat-filters');filterBar.setAttribute('role','group');filterBar.setAttribute('aria-label','Фильтры чатов');
- for(const [key,label]of [['all','Все'],['unread','Непрочитанные'],['favourites','Избранное'],['groups','Группы']]){const b=btn(label,()=>{filter=key;renderChats();});b.dataset.chatFilter=key;b.setAttribute('aria-pressed',String(key==='all'));filterBar.append(b);}
+ for(const [key,label]of [['all','Все'],['unread','Непрочитанные'],['favourites','Избранное'],['groups','Группы'],['archive','Архив']]){const b=btn(label,()=>{filter=key;renderChats();});b.dataset.chatFilter=key;b.setAttribute('aria-pressed',String(key==='all'));filterBar.append(b);}
+ const names=()=>[...new Set(chats.map(c=>c.folder).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru'));
+ function editFolder(){
+  if(!me||!chats.length){toast('Чтобы выбрать папку, начните чат.');return;}
+  const account=me.id,session=epoch,body=modal('Папки и архив');
+  const form=node('form',undefined,'organize-form');
+  const chat=node('select'),folder=node('input'),archive=node('input'),options=node('datalist');
+  chat.id='organize-chat';folder.id='organize-folder';archive.id='organize-archive';
+  folder.type='text';folder.maxLength=40;folder.placeholder='Без папки';folder.autocomplete='off';
+  options.id='saved-folders';folder.setAttribute('list',options.id);
+  for(const title of names())options.append(new Option(title,title));
+  archive.type='checkbox';
+  for(const c of chats)chat.append(new Option(c.title,c.id));
+  if(chats.some(c=>c.id===selected?.id))chat.value=selected.id;
+  const update=()=>{
+   const c=chats.find(x=>x.id===chat.value);
+   folder.value=c?.folder||'';archive.checked=!!c?.isArchived;
+  };
+  chat.onchange=update;update();
+  function field(label,item){
+   const title=node('label',label);title.htmlFor=item.id;
+   form.append(title,item);
+  }
+  field('Чат',chat);field('Папка',folder);form.append(options);
+  const check=node('label',undefined,'organize-check');
+  check.append(archive,document.createTextNode('Переместить в архив'));
+  const save=node('button','Сохранить','primary');save.type='submit';
+  const message=node('p');message.setAttribute('role','alert');
+  form.append(check,node('p','Чтобы убрать чат из папки, очистите название. Архив сохраняет историю и уведомления.','small muted'),message,save);
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   if(save.disabled||me?.id!==account||epoch!==session)return;
+   save.disabled=chat.disabled=folder.disabled=archive.disabled=true;
+   const id=chat.value;
+   try{
+    const result=await api('/conversations/'+id+'/organization',{folder:folder.value.trim(),archived:archive.checked},'PUT');
+    if(me?.id!==account||epoch!==session)return;
+    if(result?.id!==id)throw Error('Сервер не подтвердил изменение');
+    chats=chats.map(c=>c.id===id?result:c);
+    if(selected?.id===id)selected=result;
+    renderChats();
+    if(form.isConnected)$('modal').close();
+   }catch(e){message.textContent=e.message||'Не удалось сохранить. Повторите попытку.';}
+   finally{save.disabled=chat.disabled=folder.disabled=archive.disabled=false;}
+  };
+  body.append(form);
+ }
+ const organize=btn('Папки',editFolder);organize.id='chat-organize';organize.title='Настроить папки и архив';
+ filterBar.append(organize);
+ let previousFolders='';
+ function syncFolders(){
+  const folders=names(),signature=JSON.stringify(folders);
+  if(filter.startsWith('folder:')&&!folders.includes(filter.slice(7)))filter='all';
+  if(signature===previousFolders)return;
+  previousFolders=signature;
+  for(const button of filterBar.querySelectorAll('.chat-folder-filter'))button.remove();
+  for(const name of folders){
+   const key='folder:'+name;
+   const button=btn('Папка · '+name,()=>{filter=key;renderChats()},'chat-folder-filter');
+   button.dataset.chatFilter=key;button.title=name;filterBar.append(button);
+  }
+ }
  const hint=node('p','Избранное синхронизируется между вашими устройствами.','chat-filter-hint');hint.hidden=true;
  const importLocal=btn('Перенести избранное из этого браузера',async()=>{
   if(!me||favouriteBusy)return;const account=me.id,session=epoch;favouriteBusy=true;importLocal.disabled=true;
@@ -91,9 +152,9 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
  const favourite=btn('',toggleFavourite);favourite.id='chat-favourite';iconButton(favourite,'star','Добавить чат в избранное');favourite.hidden=true;heading.append(favourite);
  const listButton=btn('',()=>{document.body.classList.remove('chat-open');$('chat-filter').focus();});listButton.id='chat-list-toggle';iconButton(listButton,'chat','Все чаты');heading.prepend(listButton);
  function refreshHeader(){const c=selected&&chats.find(x=>x.id===selected.id)||selected;headerAvatar.replaceChildren();headerAvatar.hidden=!c;favourite.hidden=!c;favourite.disabled=favouriteBusy;if(c){headerAvatar.append(avatar(c.title,c.avatarUrl,c.id));const active=favourites.has(c.id);favourite.setAttribute('aria-pressed',String(active));favourite.title=active?'Убрать чат из избранного':'Добавить чат в избранное';favourite.setAttribute('aria-label',favourite.title);}for(const b of heading.querySelectorAll('#chat-search,.call-actions button'))b.disabled=!c;}
- renderChats=function(){loadFavourites();const list=$('chat-list'),q=$('chat-filter').value.trim().toLocaleLowerCase();list.replaceChildren();const visible=chats.filter(c=>(c.title||'').toLocaleLowerCase().includes(q)&&(filter!=='unread'||c.unreadCount>0)&&(filter!=='favourites'||favourites.has(c.id))&&(filter!=='groups'||c.type==='GROUP'));
+ renderChats=function(){loadFavourites();syncFolders();const list=$('chat-list'),q=$('chat-filter').value.trim().toLocaleLowerCase();list.replaceChildren();const visible=chats.filter(c=>!!c.isArchived===(filter==='archive')&&(!filter.startsWith('folder:')||c.folder===filter.slice(7))&&(c.title||'').toLocaleLowerCase().includes(q)&&(filter!=='unread'||c.unreadCount>0)&&(filter!=='favourites'||favourites.has(c.id))&&(filter!=='groups'||c.type==='GROUP'));
   for(const c of visible){const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':'')+(c.unreadCount?' has-unread':''));b.dataset.chatId=c.id;b.setAttribute('aria-current',String(selected?.id===c.id));const content=node('span',undefined,'chat-item-content'),top=node('span',undefined,'chat-item-top'),bottom=node('span',undefined,'chat-item-bottom');top.append(node('strong',c.title));const time=timeLabel(c.lastMessage?.createdAt);if(time)top.append(time);const m=c.lastMessage,preview=m?.deletedAt?'Сообщение удалено':m?.body||(m?'Вложение':'Начните разговор');bottom.append(node('span',(m?.senderId===me?.id?'Вы: ':'')+preview,'preview'));if(favourites.has(c.id)){const star=node('span',undefined,'chat-favourite-mark');star.append(icon('star'));star.title='Избранный чат';bottom.append(star);}if(c.unreadCount){const badge=node('span',c.unreadCount>99?'99+':c.unreadCount,'badge');badge.setAttribute('aria-label','Непрочитанных: '+c.unreadCount);bottom.append(badge);}content.append(top,bottom);b.append(avatar(c.title,c.avatarUrl,c.id),content);list.append(b);}
-  if(!visible.length){const box=node('div',undefined,'chat-list-empty');box.append(icon('chat'),node('strong',q?'Ничего не найдено':filter==='favourites'?'Здесь будут избранные чаты':filter==='unread'?'Всё прочитано':filter==='groups'?'Групп пока нет':'Начните разговор'),node('p',q?'Попробуйте другое имя или название.':filter==='favourites'?'Откройте чат и нажмите звезду в его шапке.':'Новый разговор можно начать кнопкой «Новый чат».'));list.append(box);}
+  if(!visible.length){const box=node('div',undefined,'chat-list-empty');box.append(icon('chat'),node('strong',q?'Ничего не найдено':filter==='favourites'?'Здесь будут избранные чаты':filter==='unread'?'Всё прочитано':filter==='groups'?'Групп пока нет':filter==='archive'?'Архив пуст':filter.startsWith('folder:')?'В папке нет активных чатов':'Начните разговор'),node('p',q?'Попробуйте другое имя или название.':filter==='archive'||filter.startsWith('folder:')?'Выберите «Папки», чтобы переместить чат.':filter==='favourites'?'Откройте чат и нажмите звезду в его шапке.':'Новый разговор можно начать кнопкой «Новый чат».'));list.append(box);}
   for(const b of filterBar.children)b.setAttribute('aria-pressed',String(b.dataset.chatFilter===filter));hint.hidden=filter!=='favourites';importLocal.hidden=filter!=='favourites'||!localFavourites().length;refreshHeader();
   const account=$('account');iconButton(account,'profile','Профиль: '+(me?.displayName||'Аккаунт'));
   const menuIdentity=document.querySelector('.rail-account-identity');if(menuIdentity)menuIdentity.replaceChildren(node('strong',me?.displayName||'Аккаунт'),node('span',me?.username?'@'+me.username:'','small muted'));
@@ -102,7 +163,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
  $('tab-chats').addEventListener('click',()=>document.body.classList.remove('chat-open'));
  const oldOpen=openChat;openChat=async function(c){if(sending)return oldOpen(c);document.body.classList.add('chat-open');await oldOpen(c);refreshHeader();};
  const oldScreen=showScreen;showScreen=function(name){oldScreen(name);if(name==='chats'&&!selected)document.body.classList.remove('chat-open');document.querySelectorAll('.app-header nav button').forEach(b=>b.setAttribute('aria-current',b.classList.contains('active')?'page':'false'));};
- const oldLogout=logoutLocal;logoutLocal=function(){document.body.classList.remove('chat-open');owner=null;filter='all';favourites.clear();return oldLogout();};
+ const oldLogout=logoutLocal;logoutLocal=function(){document.body.classList.remove('chat-open');owner=null;filter='all';previousFolders='';filterBar.querySelectorAll('.chat-folder-filter').forEach(b=>b.remove());favourites.clear();return oldLogout();};
 
  const nav=document.querySelector('.app-header nav');nav.setAttribute('aria-label','Разделы Mango');
  const story=document.querySelector('.stories-entry');if(story){story.classList.remove('stories-entry');iconButton(story,'stories','Истории');nav.append(story);}

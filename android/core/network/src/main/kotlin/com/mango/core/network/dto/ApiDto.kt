@@ -139,6 +139,9 @@ data class UpdateConversationRequestDto(val title: String)
 data class FavouriteRequestDto(val favourite: Boolean)
 
 @Serializable
+data class OrganizationRequestDto(val folder: String, val archived: Boolean)
+
+@Serializable
 data class AddMembersRequestDto(val userIds: List<String>)
 
 @Serializable
@@ -219,6 +222,8 @@ data class ConversationDto(
     val createdAt: Instant,
     val updatedAt: Instant,
     val isFavourite: Boolean = false,
+    val folder: String = "",
+    val isArchived: Boolean = false,
     val e2eeRequired: Boolean = false,
 )
 

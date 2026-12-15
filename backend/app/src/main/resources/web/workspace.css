@@ -64,3 +64,12 @@
 .attachment-retry{border-radius:12px;padding:9px 12px;font-size:13px}
 .e2ee-settings-panel{display:grid;gap:12px}.e2ee-settings-panel>h3,.e2ee-settings-panel>p{margin:0}.e2ee-settings-panel textarea{width:100%;box-sizing:border-box}.e2ee-fingerprint{display:block;padding:12px;border-radius:12px;background:#eff5ec;overflow-wrap:anywhere;font-size:14px;line-height:1.7}.conversation-header #e2ee-settings{flex:none}
 @media(max-width:700px){.conversation-header #e2ee-settings{grid-column:2;grid-row:2}}
+.chat-filters{max-height:135px;overflow:auto;flex-shrink:0}
+.chat-filters .chat-folder-filter{max-width:220px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex-shrink:0}
+.chat-filters #chat-organize{font-weight:650;border-style:dashed}
+.organize-form{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.organize-form select,.organize-form input:not([type=checkbox]){min-width:0;width:100%;max-width:100%;padding:12px;font:inherit;border-radius:12px}
+.organize-form .organize-check{display:flex;align-items:center;gap:10px;padding-block:8px}
+.organize-form input[type=checkbox]{width:20px;height:20px;accent-color:#297d55}
+.organize-form p{margin:0;overflow-wrap:anywhere}
+.organize-form [role=alert]:empty{display:none}

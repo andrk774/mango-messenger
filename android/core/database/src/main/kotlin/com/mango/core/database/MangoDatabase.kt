@@ -67,7 +67,12 @@ abstract class MangoDatabase : RoomDatabase() {
     abstract fun attachmentDao(): com.mango.core.database.dao.AttachmentDao
 
     companion object {
-        const val VERSION = 4
+        const val VERSION = 5
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN chat_folder TEXT NOT NULL DEFAULT ''")
+            }
+        }
         val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN history_origin TEXT")

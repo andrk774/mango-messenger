@@ -91,6 +91,12 @@ fun Route.messagingRoutes(
                 call.respond(conversations.setFavourite(caller.userId, pathUuid("conversationId"), body.favourite))
             }
 
+            put("/{conversationId}/organization") {
+                val caller = callerIdentity()
+                val body = call.receive<OrganizationRequest>()
+                call.respond(conversations.organize(caller.userId, pathUuid("conversationId"), body))
+            }
+
             put("/{conversationId}/read") {
                 val caller = callerIdentity()
                 val body = call.receive<MarkReadRequest>()

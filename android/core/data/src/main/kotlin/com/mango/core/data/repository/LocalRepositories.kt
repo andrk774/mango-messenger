@@ -83,6 +83,8 @@ class DefaultConversationRepository @Inject constructor(
                     updatedAt = java.time.Instant.ofEpochMilli(it.updatedAt),
                     myRole = it.myRole,
                     isFavourite = it.isFavourite,
+                    folder = it.folder,
+                    isArchived = it.isArchived,
                 )
             }
         }
@@ -158,6 +160,18 @@ class DefaultConversationRepository @Inject constructor(
     override suspend fun setFavourite(id: ConversationId, favourite: Boolean): Outcome<Unit> = withContext(dispatchers.io) {
         val account = userDao.currentUserId() ?: return@withContext Outcome.Failure(AppError.Unauthorized)
         when (val result = remote.setFavourite(id.value, favourite)) {
+            is Outcome.Failure -> result
+            is Outcome.Success -> runCatching {
+                database.withTransaction {
+                    if (userDao.currentUserId() == account) conversationDao.upsertFromServer(result.value.toEntity())
+                }
+            }.fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
+        }
+    }
+
+    override suspend fun organize(id: ConversationId, folder: String, archived: Boolean): Outcome<Unit> = withContext(dispatchers.io) {
+        val account = userDao.currentUserId() ?: return@withContext Outcome.Failure(AppError.Unauthorized)
+        when (val result = remote.organize(id.value, folder, archived)) {
             is Outcome.Failure -> result
             is Outcome.Success -> runCatching {
                 database.withTransaction {

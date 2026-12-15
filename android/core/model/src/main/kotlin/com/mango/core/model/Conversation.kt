@@ -8,6 +8,8 @@ data class Conversation(
     val title: String,
     val avatarUrl: String? = null,
     val isFavourite: Boolean = false,
+    val folder: String = "",
+    val isArchived: Boolean = false,
     val e2eeRequired: Boolean = false,
     val lastMessage: MessagePreview? = null,
     val unreadCount: Int = 0,

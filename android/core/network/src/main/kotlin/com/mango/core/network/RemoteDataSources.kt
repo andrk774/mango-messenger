@@ -102,6 +102,9 @@ class MessagingRemoteDataSource @Inject constructor(private val api: MessagingAp
     suspend fun searchMessages(id: String, query: String, beforeSeq: Long? = null) =
         apiCall { api.searchMessages(id, query, beforeSeq) }
 
+    suspend fun organize(id: String, folder: String, archived: Boolean): Outcome<ConversationDto> =
+        apiCall { api.organize(id, com.mango.core.network.dto.OrganizationRequestDto(folder, archived)) }
+
     suspend fun setFavourite(id: String, favourite: Boolean): Outcome<ConversationDto> =
         apiCall { api.setFavourite(id, com.mango.core.network.dto.FavouriteRequestDto(favourite)) }
 

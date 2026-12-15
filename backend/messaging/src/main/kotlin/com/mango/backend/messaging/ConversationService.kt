@@ -142,6 +142,36 @@ class ConversationService(
         return result
     }
 
+    /** Sync the private folder and archive state only to this member's devices. */
+    suspend fun organize(userId: UUID, conversationId: UUID, request: OrganizationRequest): ConversationDto {
+        val folder = request.folder.trim()
+        if (folder.length > 40 || request.folder.any { it.isISOControl() || it == '\u2028' || it == '\u2029' }) {
+            throw AppException.BadRequest("Название папки должно занимать одну строку до 40 символов")
+        }
+        val (result, events) = database.transaction { connection ->
+            repository.lockConversationForChange(connection, conversationId)
+                ?: throw AppException.Forbidden("Чат недоступен")
+            val current = view(connection, userId, conversationId)
+            if (current.folder == folder && current.isArchived == request.archived) {
+                return@transaction current to emptyList<StoredEvent>()
+            }
+            connection.prepareStatement(
+                "UPDATE conversation_members SET chat_folder=?, is_archived=? WHERE conversation_id=? AND user_id=?",
+            ).use {
+                it.setString(1, folder)
+                it.setBoolean(2, request.archived)
+                it.setObject(3, conversationId)
+                it.setObject(4, userId)
+                if (it.executeUpdate() != 1) throw AppException.Forbidden("Чат недоступен")
+            }
+            view(connection, userId, conversationId) to eventLog.append(
+                connection, conversationViews(connection, conversationId, listOf(userId), EventTypes.CONVERSATION_UPDATED),
+            )
+        }
+        publish(events)
+        return result
+    }
+
     suspend fun members(userId: UUID, conversationId: UUID): MembersResponse =
         database.readOnly { connection ->
             repository.membership(connection, conversationId, userId)

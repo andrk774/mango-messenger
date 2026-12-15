@@ -57,6 +57,9 @@ data class MarkReadRequest(val seq: Long)
 @Serializable
 data class FavouriteRequest(val favourite: Boolean)
 
+@Serializable
+data class OrganizationRequest(val folder: String, val archived: Boolean)
+
 // ──────────────────────────── ответы ────────────────────────────
 
 @Serializable
@@ -150,6 +153,8 @@ data class ConversationDto(
     val createdAt: Instant,
     val updatedAt: Instant,
     val isFavourite: Boolean = false,
+    val folder: String = "",
+    val isArchived: Boolean = false,
     val e2eeRequired: Boolean = false,
 )
 

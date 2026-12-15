@@ -54,7 +54,7 @@ const user = {id:'10000000-0000-4000-8000-000000000001',displayName:'Тест б
 const peer = {id:'10000000-0000-4000-8000-000000000002',displayName:'Участник команды',username:'peer'};
 const chat = {id:'20000000-0000-4000-8000-000000000001',title:'Проверка команды',type:'GROUP',unreadCount:0};
 let chatShellFixtures=null;
-const serverFavourites=new Map();
+const serverFavourites=new Map(),serverOrganization=new Map();
 const members = [{userId:user.id,displayName:user.displayName,role:'OWNER'},{userId:peer.id,displayName:peer.displayName,role:'MEMBER'}];
 let messages = [{id:'30000000-0000-4000-8000-000000000001',conversationId:chat.id,senderId:peer.id,senderName:peer.displayName,seq:1,type:'TEXT',body:'Обсудим проект: https://example.test/plan <img src=x onerror=alert(1)>',createdAt:new Date().toISOString(),reactions:[],attachments:[]}];
 let kubernetes={context:'docker-desktop',namespace:'mango-dev',deployment:'backend',service:'backend'};
@@ -90,7 +90,12 @@ async function fixture(route) {
  else if (p.startsWith('/v1/users/me/welcome/')) {const t=welcomeTasks.find(t=>t.kind===p.split('/').pop());t.status=body.status;result=t;}
  else if (p==='/v1/users/me') result=user;
  else if (p==='/v1/users/me/account') result={points:25,subscriptionUntil:null};
- else if (p==='/v1/conversations') result=method==='GET'?{items:(chatShellFixtures||[chat]).map(c=>({...c,isFavourite:serverFavourites.get(user.id)?.has(c.id)||false}))}:chat;
+ else if (p==='/v1/conversations') result=method==='GET'?{items:(chatShellFixtures||[chat]).map(c=>({...c,...serverOrganization.get(user.id+":"+c.id),isFavourite:serverFavourites.get(user.id)?.has(c.id)||false}))}:chat;
+ else if(p.endsWith('/organization')&&method==='PUT'){
+  const id=p.split('/')[3],state={folder:body.folder,isArchived:body.archived};
+  serverOrganization.set(user.id+':'+id,state);
+  result={...(chatShellFixtures||[chat]).find(c=>c.id===id),...state,isFavourite:serverFavourites.get(user.id)?.has(id)||false};
+ }
  else if(p.endsWith('/favourite')&&method==='PUT'){const id=p.split('/')[3];const favourites=serverFavourites.get(user.id)||new Set();body.favourite?favourites.add(id):favourites.delete(id);serverFavourites.set(user.id,favourites);result={...(chatShellFixtures||[chat]).find(c=>c.id===id),isFavourite:body.favourite};}
  else if (p==='/v1/users/search') result={items:[peer]};
  else if (p.endsWith('/members')) result={items:members};
@@ -250,6 +255,27 @@ async function run() {
     await page.locator('#chat-filter').fill('не существует');await page.getByText('Ничего не найдено',{exact:true}).waitFor();
     await page.locator('#chat-filter').fill('');await page.locator('[data-chat-filter=all]').click();
     await page.locator('[data-chat-id="'+chat.id+'"]').click();await page.locator('#composer').waitFor({state:'visible'});
+    const editFolder=async(name,archive)=>{
+     await page.locator('#chat-organize').click();
+     await page.locator('#organize-chat').selectOption(chat.id);
+     await page.locator('#organize-folder').fill(name);
+     await page.locator('#organize-archive').setChecked(archive);
+     await page.locator('.organize-form button').click();
+     await page.locator('#modal').waitFor({state:'hidden'});
+    };
+    await editFolder('Работа & <Проект>',true);
+    assert.equal(await page.locator('[data-chat-id="'+chat.id+'"]').count(),0);
+    await page.reload();await page.locator('[data-chat-filter=archive]').click();
+    await page.locator('[data-chat-id="'+chat.id+'"]').waitFor();
+    assert.equal(await page.locator('.chat-item').count(),1);
+    await editFolder('Работа & <Проект>',false);
+    await page.locator('.chat-folder-filter').click();
+    assert.equal(await page.locator('.chat-item').count(),1);
+    assert.equal(await page.locator('.chat-folder-filter').innerText(),'Папка · Работа & <Проект>');
+    await editFolder('',false);
+    assert.equal(await page.locator('.chat-item').count(),6);
+    assert.equal(await page.locator('.chat-folder-filter').count(),0);
+    await page.locator('[data-chat-id="'+chat.id+'"]').click();
     await page.locator('#chat-favourite').click();await page.waitForFunction(()=>document.querySelector('#chat-favourite').getAttribute('aria-pressed')==='true');
     await page.locator('[data-chat-filter=favourites]').click();assert.equal(await page.locator('.chat-item').count(),1);
     await page.reload();await page.locator('.chat-item').first().waitFor();await page.locator('[data-chat-filter=favourites]').click();assert.equal(await page.locator('.chat-item').count(),1);
