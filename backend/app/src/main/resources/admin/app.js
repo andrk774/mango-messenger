@@ -290,10 +290,49 @@ function reportDialog(u){const body=modal('Зарегистрировать жа
 const statuses={OPEN:'Новая',REVIEWING:'На проверке',RESOLVED:'Решена',REJECTED:'Отклонена'};
 async function reportsView(v){const data=await api('/admin/reports?offset='+page*50);v.append(el('p','Новые обращения поступают через API жалоб. Зарегистрировать обращение вручную можно в карточке пользователя.','muted'),table(['Создана','Участники','Причина','Статус',''],data.map(x=>{const ids=el('div');ids.append(el('div','От: '+x.reporter_id,'mono'),el('div','На: '+x.target_id,'mono'));return [date(x.created_at),ids,x.reason,el('span',statuses[x.status],'badge'),button('Рассмотреть',()=>{const body=modal('Рассмотрение жалобы'),f=el('form');body.append(el('p',x.reason));select(f,'status','Статус',Object.entries(statuses),x.status);field(f,'resolution','Решение / комментарий',x.resolution,'textarea');formSubmit(f,'Сохранить решение',async d=>{await api('/admin/reports/'+x.id,d);$('dialog').close();await render();});body.append(f);})];})),pager(data.length));}
 async function generalSettingsView(v){const d=await api('/admin/settings'),p=panel('Основные настройки'),f=el('form');field(f,'serverName','Название сервера',d.serverName).maxLength=100;const l=el('label','Разрешить регистрацию новых пользователей','check'),check=el('input');check.type='checkbox';check.name='registrationOpen';check.checked=d.registrationOpen;l.prepend(check);f.append(l);formSubmit(f,'Сохранить настройки',async data=>{await api('/admin/settings',{serverName:data.serverName,registrationOpen:check.checked});note('Настройки сохранены');});p.append(f);v.append(p,el('p','Адреса БД, Redis, порт HTTP, лимиты файлов и ключи Firebase задаются в конфигурации развёртывания. Панель не запускает команды операционной системы.','muted'));}
+async function scannerSettingsView(v){
+ const state=await api('/admin/antivirus'),p=panel('Проверка файлов · ClamAV'),form=el('form');
+ const status=el('p','','muted'),target=el('select'),timeout=el('input');
+ status.setAttribute('role','status');
+ if(state.shared){
+  const link=el('a','Управление ClamAV');
+  link.href='https://id.mangoecosystem.ru/admin/mango-ecosystem/console/mango/admin/antivirus';
+  link.target='_blank';link.rel='noopener noreferrer';
+  form.append(el('p','Общая служба Mango'),link);
+ }else{
+  for(const address of state.targets)target.append(new Option(address,address));
+  target.value=state.target;
+  Object.assign(timeout,{type:'number',min:'5',max:'180',required:true,value:String(state.timeout)});
+  const server=el('label','Адрес сканера '),seconds=el('label','Время ожидания, с ');
+  server.append(target);seconds.append(timeout);
+  form.append(el('p','Свой сканер · адреса разрешены владельцем сервера'),server,seconds);
+ }
+ const check=button('Проверить подключение',()=>apply(false)),save=button('Проверить и сохранить',()=>apply(true),'primary');
+ const row=el('div',undefined,'actions');row.append(check);
+ if(!state.shared)row.append(save);
+ status.textContent=state.disabled?'Проверка отключена в конфигурации сервера.':state.invalid?'Настройки недействительны. Выберите доступный сканер.':'Если проверка не завершена, загрузка не публикуется.';
+ check.disabled=save.disabled=state.disabled;
+ form.append(row,status);p.append(form);v.append(p);
+ form.onsubmit=e=>e.preventDefault();
+ form.oninput=()=>{if(!state.disabled)status.textContent='Изменения не сохранены.'};
+ async function apply(persist){
+  if(!form.reportValidity())return;
+  const body=state.shared?{}:{target:target.value,timeout:Number(timeout.value)};
+  check.disabled=save.disabled=target.disabled=timeout.disabled=true;
+  status.textContent='Проверяем тестовый файл…';
+  try{
+   await api('/admin/antivirus'+(persist?'':'/test'),body);
+   status.textContent=persist?'Проверка пройдена. Настройки сохранены.':'ClamAV проверил тестовый файл.';
+  }catch(e){status.textContent=e.message}
+  finally{check.disabled=save.disabled=target.disabled=timeout.disabled=false}
+ }
+}
+
 async function settingsView(v){
  // Keep a failed or slow integration from hiding unrelated settings.
  const sections=[
   ['Основные настройки',host=>generalSettingsView(host)],
+  ['Проверка файлов',host=>scannerSettingsView(host)],
   ['Резервные копии базы',host=>backupsView(host)],
   ['ИИ · генератор стикеров',host=>imageAiSettingsView(host)],
   ['ИИ · текстовый помощник',host=>textAiSettingsView(host)],

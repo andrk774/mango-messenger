@@ -90,6 +90,7 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(runOwnerCommand(args))
     }
     val config = AppConfig.load()
+    com.mango.backend.common.Antivirus.configure(config)
     com.mango.backend.common.ErrorReporter.installLogging()
     log.info("запуск Mango backend, окружение {}", config.environment)
 

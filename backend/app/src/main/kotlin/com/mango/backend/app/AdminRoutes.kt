@@ -50,6 +50,9 @@ fun Route.adminRoutes(service: AdminService) {
             get("/users/{id}/ledger") { call.respond(service.ledger(callerIdentity().userId,target())) }
             get("/reports") { call.respond(service.reports(callerIdentity().userId,offset())) }
             post("/reports/{id}") { service.resolve(callerIdentity().userId,target(),call.receive()); call.respond(ok) }
+            get("/antivirus") { call.respond(service.scanner(callerIdentity().userId)) }
+            post("/antivirus/test") { call.respond(service.scanner(callerIdentity().userId, call.receive<JsonObject>())) }
+            post("/antivirus") { call.respond(service.scanner(callerIdentity().userId, call.receive<JsonObject>(), true)) }
             get("/settings") { call.respond(service.settings(callerIdentity().userId)) }
             get("/kubernetes") { call.respond(service.kubernetesSettings(callerIdentity().userId)) }
             get("/kubernetes/external") { call.respond(service.externalKubernetesProfiles(callerIdentity().userId)) }
