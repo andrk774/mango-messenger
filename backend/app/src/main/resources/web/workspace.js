@@ -92,7 +92,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
  const listButton=btn('',()=>{document.body.classList.remove('chat-open');$('chat-filter').focus();});listButton.id='chat-list-toggle';iconButton(listButton,'chat','Все чаты');heading.prepend(listButton);
  function refreshHeader(){const c=selected&&chats.find(x=>x.id===selected.id)||selected;headerAvatar.replaceChildren();headerAvatar.hidden=!c;favourite.hidden=!c;favourite.disabled=favouriteBusy;if(c){headerAvatar.append(avatar(c.title,c.avatarUrl,c.id));const active=favourites.has(c.id);favourite.setAttribute('aria-pressed',String(active));favourite.title=active?'Убрать чат из избранного':'Добавить чат в избранное';favourite.setAttribute('aria-label',favourite.title);}for(const b of heading.querySelectorAll('#chat-search,.call-actions button'))b.disabled=!c;}
  renderChats=function(){loadFavourites();const list=$('chat-list'),q=$('chat-filter').value.trim().toLocaleLowerCase();list.replaceChildren();const visible=chats.filter(c=>(c.title||'').toLocaleLowerCase().includes(q)&&(filter!=='unread'||c.unreadCount>0)&&(filter!=='favourites'||favourites.has(c.id))&&(filter!=='groups'||c.type==='GROUP'));
-  for(const c of visible){const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':'')+(c.unreadCount?' has-unread':''));b.dataset.chatId=c.id;b.setAttribute('aria-current',String(selected?.id===c.id));const content=node('span',undefined,'chat-item-content'),top=node('span',undefined,'chat-item-top'),bottom=node('span',undefined,'chat-item-bottom');top.append(node('strong',c.title));const time=timeLabel(c.lastMessage?.createdAt);if(time)top.append(time);const m=c.lastMessage,preview=m?.deletedAt?'Сообщение удалено':m?.body||(m?'Вложение':'Начните разговор');bottom.append(node('span',(m?.senderId===me?.id?'Вы: ':'')+preview,'preview'));if(favourites.has(c.id)){const star=node('span',undefined,'chat-favourite-mark');star.append(icon('star'));star.title='Избранный чат';bottom.append(star);}if(c.unreadCount){const badge=node('span',c.unreadCount>99?'99+':c.unreadCount,'badge');badge.setAttribute('aria-label','Непрочитанных: '+c.unreadCount);bottom.append(badge);}content.append(top,bottom);b.append(avatar(c.title,c.avatarUrl,c.id),content);list.append(b);}
+  for(const c of visible){const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':'')+(c.unreadCount?' has-unread':''));b.dataset.chatId=c.id;b.setAttribute('aria-current',String(selected?.id===c.id));const content=node('span',undefined,'chat-item-content'),top=node('span',undefined,'chat-item-top'),bottom=node('span',undefined,'chat-item-bottom');if(c.type==='GROUP')top.append(icon('people'));top.append(node('strong',c.title));const time=timeLabel(c.lastMessage?.createdAt);if(time)top.append(time);const m=c.lastMessage,preview=m?.deletedAt?'Сообщение удалено':m?.body||(m?'Вложение':'Начните разговор');bottom.append(node('span',(m?.senderId===me?.id?'Вы: ':'')+preview,'preview'));if(favourites.has(c.id)){const star=node('span',undefined,'chat-favourite-mark');star.append(icon('star'));star.title='Избранный чат';bottom.append(star);}if(c.unreadCount){const badge=node('span',c.unreadCount>99?'99+':c.unreadCount,'badge');badge.setAttribute('aria-label','Непрочитанных: '+c.unreadCount);bottom.append(badge);}content.append(top,bottom);b.append(avatar(c.title,c.avatarUrl,c.id),content);list.append(b);}
   if(!visible.length){const box=node('div',undefined,'chat-list-empty');box.append(icon('chat'),node('strong',q?'Ничего не найдено':filter==='favourites'?'Здесь будут избранные чаты':filter==='unread'?'Всё прочитано':filter==='groups'?'Групп пока нет':'Начните разговор'),node('p',q?'Попробуйте другое имя или название.':filter==='favourites'?'Откройте чат и нажмите звезду в его шапке.':'Новый разговор можно начать кнопкой «Новый чат».'));list.append(box);}
   for(const b of filterBar.children)b.setAttribute('aria-pressed',String(b.dataset.chatFilter===filter));hint.hidden=filter!=='favourites';importLocal.hidden=filter!=='favourites'||!localFavourites().length;refreshHeader();
   const account=$('account');iconButton(account,'profile','Профиль: '+(me?.displayName||'Аккаунт'));
@@ -119,4 +119,226 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
  iconButton($('new-chat'),'plus','Новый чат');iconButton($('chat-info'),'people','Участники');iconButton($('chat-search'),'search','Поиск в чате');iconButton(heading.querySelector('[aria-label="Аудиозвонок"]'),'phone','Аудиозвонок');iconButton(heading.querySelector('[aria-label="Видеозвонок"]'),'video','Видеозвонок');iconButton($('emoji'),'smile','Выбрать эмоджи');iconButton($('composer').querySelector('[type="submit"]'),'send','Отправить сообщение');
  const attach=document.querySelector('.attach');attach.replaceChildren(icon('attach'),$('attachment'));
  const conversation=document.querySelector('.conversation');let swipe=null;conversation.addEventListener('touchstart',e=>{const t=e.touches[0];swipe=t.clientX<28?{x:t.clientX,y:t.clientY}:null;},{passive:true});conversation.addEventListener('touchend',e=>{const t=e.changedTouches[0];if(swipe&&t.clientX-swipe.x>80&&Math.abs(t.clientY-swipe.y)<60)document.body.classList.remove('chat-open');swipe=null;},{passive:true});
+
+ // Conversation tools use the existing memberships, attachments and draft. Never send on selection.
+ const desk=$('chats-screen'), input=$('message-text'), face=$('emoji');
+ const wide=matchMedia('(min-width: 1350px)');
+ const dock=node('aside',undefined,'desk-picker');
+ dock.hidden=true;dock.id='desk-picker';dock.setAttribute('aria-label','Эмодзи и стикеры');
+ face.setAttribute('aria-controls',dock.id);face.setAttribute('aria-expanded','false');
+ desk.append(dock);
+ const symbols={
+  back:'M20 12H4m7-7-7 7 7 7',dots:'M12 5h.01M12 12h.01M12 19h.01', close:'M6 6l12 12M6 18 18 6',
+  media:'M3 4h18v16H3zM3 16l6-6 6 6 3-3 3 3M15 8h.1',
+  files:'M6 2h8l5 5v15H6zM14 2v6h5M9 13h7m-7 4h5',
+  links:'M9 15l6-6M11 7l2-2a4.25 4.25 0 0 1 6 6l-2 2M7 11l-2 2a4.25 4.25 0 0 0 6 6l2-2',
+  sound:'M8 18V6l12-3v12M8 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M20 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  info:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 11v6M12 7h.01',
+  heart:'M12 21C10 19 2 14 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 6-8 11-10 13Z',
+  leaf:'M20 3C8 3 2 7 4 15s18 5 16-12ZM3 21 15 9',
+  food:'M12 6C1-1 0 18 9 21l3-1 3 1C24 18 23-1 12 6Zm0 0c0-3 2-4 5-4',
+  ball:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2v20M5 5q8 7 0 14M19 5q-8 7 0 14',
+  panel:'M3 4h18v16H3zM15 4v16', down:'M5 9l7 7 7-7'
+ };
+ Object.assign(paths,symbols);
+ iconButton(listButton,'back','Все чаты');
+ function tool(kind,label,fn){
+  const el=btn('',fn);iconButton(el,kind,label);return el;
+ }
+ const categories=[
+  ['smile','Смайлы и люди','радость улыбка смех лицо люди смайл','😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🥸 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🫣 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😮 😧 😲 🥱 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤠 🤑 👻 🤖 😺 😹 🙀'],
+  ['people','Жесты','рука привет класс палец лайк спасибо','👋 🤚 🖐️ ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🫶 🤟 🤘 🤙 👈 👉 👆 👇 👍 👎 ✊ 👊 👏 🙌 🤲 🤝 🙏 💪 👀 🧠 ✍️'],
+  ['heart','Сердца и символы','любовь сердце сердц цвет огонь искры','❤️ 🧡 💛 💚 🩵 💙 💜 🖤 🤍 🤎 💔 💗 💖 💞 💕 💌 💯 ✅ ❌ ❗ ❓ 🔥 ⭐ ✨ ⚡ 💫 💡 🎉 🎁 🥇'],
+  ['leaf','Животные и природа','кот собака животные природа цветы погода','🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐧 🦆 🐥 🐢 🐬 🐝 🦋 🌸 🌹 🌻 🌵 🌿 🍁 🌲 🌍 ☀️ 🌙 🌧️ 🌈 ❄️'],
+  ['food','Еда и напитки','еда напитки фрукты кофе чай манго','🥭 🍏 🍎 🍊 🍋 🍌 🍉 🍇 🍓 🍒 🍍 🥝 🥑 🥕 🍞 🧀 🍔 🍟 🍕 🥗 🍣 🍩 🍪 🍰 ☕ 🍵 🥤 🥂'],
+  ['ball','Досуг и поездки','спорт путешествия транспорт музыка','⚽ 🏀 🏈 🎾 🏐 🏓 🥅 ⛷️ 🎯 🎮 🎨 🎬 🎧 🎸 🎵 🏆 🚲 🚙 🚕 🚂 ✈️ 🚀 ⛵ 🏝️ ⛺ 🏠 🗺️']
+ ];
+ const common=['😂','🥰','😘','😍','👍','🔥','😀','🤔','👋','❤️','🙏','🎉','💯','✨'];
+ const tags=new Map(Object.entries({'👍':'класс лайк палец','👎':'дизлайк','🔥':'огонь пламя','😂':'смех слезы','😘':'поцелуй','🤔':'думаю','🙏':'спасибо','👋':'привет','🥭':'манго','🎉':'праздник','🐱':'кот','🐶':'собака','☕':'кофе','🚀':'ракета','✅':'галочка'}));
+ const tabs=node('div',undefined,'desk-tabs'),pickerBody=node('div',undefined,'desk-pick-body');
+ const hidePicker=tool('close','Закрыть панель',()=>{preferred=false;togglePicker(false);face.focus()});
+ const tabNames=['Эмодзи','Стикеры','GIF'];
+ let preferred,tabIndex=0,revision=0,currentChat=null;
+ const tabButtons=tabNames.map((name,i)=>btn(name,()=>showTab(i)));
+ tabs.append(...tabButtons,hidePicker);dock.append(tabs,pickerBody);
+ function togglePicker(value){
+  const pin=atEnd;
+  dock.hidden=!value;face.setAttribute('aria-expanded',String(value));
+  if(value)showTab(tabIndex);else{revision++;pickerBody.replaceChildren()}
+  if(pin)list.scrollTop=list.scrollHeight;
+ }
+ function chooseEmoji(symbol){
+  if(!selected||input.disabled)return;
+  input.setRangeText(symbol,input.selectionStart,input.selectionEnd,'end');
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  if(!wide.matches)togglePicker(false);
+  input.focus({preventScroll:true});
+ }
+ function emojiContent(){
+  const bar=node('div',undefined,'desk-categories'),q=node('input'),area=node('div',undefined,'desk-emoji-list');
+  q.type='search';q.placeholder='Поиск';q.setAttribute('aria-label','Поиск эмодзи');
+  bar.append(q);
+  const sections=[['','Часто используют','',common.join(' ')],...categories].map(([kind,title,terms,icons])=>{
+   const section=node('section'),grid=node('div',undefined,'desk-symbols');
+   section.append(node('h3',title),grid);area.append(section);
+   if(kind)bar.append(tool(kind,title,()=>{q.value='';q.oninput();section.scrollIntoView({block:'start'})}));
+   const buttons=icons.split(' ').map(symbol=>{
+    const b=btn(symbol,()=>chooseEmoji(symbol));grid.append(b);return b;
+   });
+   return {section,terms:terms+' '+title.toLowerCase(),buttons};
+  });
+  const none=node('p','Ничего не найдено','desk-empty');none.hidden=true;area.append(none);
+  q.oninput=()=>{
+   const value=q.value.toLowerCase().trim(), specific=[...tags.values()].some(t=>t.includes(value));
+   let total=0;
+   for(const {section,terms,buttons} of sections){
+    let count=0;
+    for(const b of buttons){
+     const symbol=b.textContent;
+     b.hidden=!!value&&(section===sections[0].section||!(symbol.includes(value)||tags.get(symbol)?.includes(value)||(!specific&&terms.includes(value))));
+     if(!b.hidden)count++;
+    }
+    section.hidden=!count;total+=count;
+   }
+   none.hidden=!!total;area.scrollTop=0;
+  };
+  pickerBody.append(bar,area);
+ }
+ function showTab(index){
+  tabIndex=index;const generation=++revision,owner=selected?.id,session=epoch;
+  const live=()=>generation===revision&&selected?.id===owner&&session===epoch&&!dock.hidden;
+  tabButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(index===i)));
+  pickerBody.replaceChildren();
+  if(index===0){emojiContent();return}
+  const panel=node('section',undefined,'desk-library');
+  pickerBody.append(panel);
+  if(index===2){
+   const file=node('input');file.type='file';file.accept='image/gif';file.hidden=true;
+   file.onchange=()=>{
+    const gif=file.files[0];file.value='';
+    if(!gif||!live())return;
+    try{
+     if(gif.type!=='image/gif')throw Error('Выберите GIF-файл');
+     window.mangoAddDraftFiles([gif]);togglePicker(false);input.focus();
+    }catch(e){toast(e.message)}
+   };
+   panel.append(icon('media'),node('h3','GIF из файла'),node('p','Выберите анимацию на устройстве. Она появится в черновике.'),btn('Выбрать GIF',()=>file.click(),'primary'),file);
+   return;
+  }
+  panel.append(btn('Мои стикеры',()=>window.mangoOpenStickers(),'primary'),node('p','Создавайте стикеры или добавляйте их из личной коллекции.'));
+  const grid=node('div',undefined,'desk-stickers');panel.append(grid);
+  window.mangoStickerGrid?.(grid, live,()=>{if(!wide.matches)togglePicker(false);input.focus()});
+ }
+ face.onclick=()=>{preferred=dock.hidden;togglePicker(preferred)};
+ function syncDock(){
+  if(currentChat===selected?.id)return;
+  currentChat=selected?.id;atEnd=true;jump.hidden=true;
+  tabIndex=0;
+  togglePicker(!!selected&&(preferred??wide.matches)&&wide.matches);
+ }
+ wide.addEventListener('change',()=>togglePicker(!!selected&&wide.matches&&preferred!==false));
+ const moreChat=node('details',undefined,'desk-more'),trigger=node('summary');
+ trigger.setAttribute('aria-label','Меню чата');trigger.title='Меню чата';trigger.append(icon('dots'));
+ const actions=node('div',undefined,'desk-actions');moreChat.append(trigger,actions);heading.append(moreChat);
+ function menuItem(kind,title,fn){
+  const action=btn(title,()=>{moreChat.open=false;return fn()});action.prepend(icon(kind));return action;
+ }
+ function details(){
+  if(!selected)return;
+  const chat=selected,group=chat.type==='GROUP',version=epoch;
+  const body=modal(group?'Информация о группе':'Информация о чате');
+  const profile=node('div',undefined,'desk-profile'),title=node('strong',chat.title),subtitle=node('span',group?'Группа':'Личный чат');
+  profile.append(avatar(chat.title,chat.avatarUrl,chat.id),title,subtitle);
+  const shortcuts=node('div',undefined,'desk-shortcuts');
+  shortcuts.append(menuItem('search','Поиск',()=>$('chat-search').click()),menuItem('people','Участники',()=>$('chat-info').click()),
+   menuItem('star',favourite.getAttribute('aria-pressed')==='true'?'Убрать звезду':'В избранное',()=>{$('modal').close();favourite.click()}));
+  const media=node('div',undefined,'desk-media-list');
+  body.append(profile,shortcuts,media);
+  if(group)api('/conversations/'+chat.id+'/members').then(data=>{
+   if(epoch===version&&selected?.id===chat.id&&profile.isConnected&&data.items?.length){
+    const n=data.items.length;
+    subtitle.textContent=n+' '+({one:'участник',few:'участника',many:'участников'}[new Intl.PluralRules('ru').select(n)]||'участников');
+   }
+  }).catch(()=>{ /* The participants button can retry. */ });
+  const types=[['media','Фотографии'],['video','Видео'],['files','Файлы'],['sound','Аудио'],['links','Ссылки'],['smile','GIF']];
+  const groups=types.map(()=>[]);
+  for(const m of [...messages.values()].reverse()){
+   if(m.deletedAt||m.conversationId!==chat.id)continue;
+   for(const a of m.attachments||[]){
+    const mime=(a.mimeType||'').split(';')[0].toLowerCase();
+    groups[mime==='image/gif'?5:mime.startsWith('image/')?0:mime.startsWith('video/')?1:mime.startsWith('audio/')?3:2].push([m,a.fileName||a.name||mime]);
+   }
+   for(const [link] of (m.body||'').matchAll(/https?:\/\/[^\s<>]+/gi))groups[4].push([m,link]);
+  }
+  const draw=()=>{
+   media.replaceChildren(node('small','В загруженных сообщениях'));
+   types.forEach(([kind,label],i)=>{
+    const rows=groups[i],item=menuItem(kind,label,()=>{
+     media.replaceChildren(menuItem('down','К разделам',draw));
+     for(const [m,text] of rows)media.append(menuItem(kind,text,()=>{
+      if(selected?.id!==chat.id||epoch!==version)return;
+      const el=[...$('messages').children].find(n=>n.dataset.messageId===m.id);
+      if(!el){toast('Сообщение больше не загружено');return}
+      $('modal').close();el.scrollIntoView({block:'center'});el.classList.add('desk-found');setTimeout(()=>el.classList.remove('desk-found'),1700);
+     }));
+    });
+    item.disabled=!rows.length;item.append(node('span',rows.length));media.append(item);
+   });
+  };
+  draw();
+ }
+ const title=$('chat-title');
+ headerAvatar.onclick=details;
+ title.onclick=details;title.setAttribute('aria-haspopup','dialog');
+ title.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();details()}};
+ moreChat.ontoggle=()=>{
+  if(!moreChat.open||!selected)return;
+  actions.replaceChildren(
+   menuItem('info',selected.type==='GROUP'?'Информация о группе':'Информация о чате',details),
+   menuItem('search','Поиск в чате',()=>$('chat-search').click()),
+   menuItem('star',favourite.getAttribute('aria-pressed')==='true'?'Убрать из избранного':'Добавить в избранное',()=>favourite.click()),
+   menuItem('people','Участники',()=>$('chat-info').click()),
+   menuItem('panel',dock.hidden?'Открыть панель эмодзи':'Скрыть панель эмодзи',()=>face.click())
+  );
+  for(const call of heading.querySelectorAll('.call-actions button')){
+   const label=call.getAttribute('aria-label')||call.title;
+   if(label&&!call.disabled)actions.append(menuItem(label.includes('Видео')?'video':'phone',label,()=>call.click()));
+  }
+ };
+ document.addEventListener('click',e=>{
+  if(!moreChat.contains(e.target))moreChat.open=false;
+  if(!wide.matches&&!dock.hidden&&!dock.contains(e.target)&&!moreChat.contains(e.target)&&!face.contains(e.target)&&!$('modal').open)togglePicker(false);
+ });
+ document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||$('modal').open||desk.hidden)return;
+  if(moreChat.open){moreChat.open=false;trigger.focus()}
+  else if(!dock.hidden){preferred=false;togglePicker(false);face.focus()}
+ });
+ const list=$('messages');
+ let atEnd=true;
+ const jump=tool('down','К последним сообщениям',()=>{list.scrollTop=list.scrollHeight});
+ jump.classList.add('desk-jump');jump.hidden=true;conversation.append(jump);
+ function trackPosition(){
+  if(!list.clientHeight)return;
+  const distance=list.scrollHeight-list.scrollTop-list.clientHeight;
+  atEnd=distance<60;
+  jump.hidden=distance<180;
+ }
+ list.addEventListener('scroll',trackPosition,{passive:true});
+ // Preserve the reading position when resizing or showing the draft tray.
+ new ResizeObserver(()=>{
+  if(!list.clientHeight)return;
+  if(atEnd)list.scrollTop=list.scrollHeight;
+  trackPosition();
+ }).observe(list);
+ const drawChats=renderChats;
+ renderChats=function(){
+  drawChats();moreChat.hidden=!selected;title.tabIndex=selected?0:-1;
+  if(selected)title.setAttribute('role','button');else title.removeAttribute('role');
+  if(!selected)moreChat.open=false;
+  syncDock();
+ };
+ const resetSession=logoutLocal;
+ logoutLocal=function(){togglePicker(false);preferred=undefined;currentChat=null;moreChat.open=false;return resetSession()};
+ moreChat.hidden=true;title.tabIndex=-1;
 })();

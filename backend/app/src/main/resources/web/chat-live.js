@@ -11,7 +11,7 @@ function startRealtime(){
  c.timeout=setTimeout(()=>{if(liveCurrent(c)&&!c.ready)ws.close();},10000);
  ws.onopen=()=>{if(liveCurrent(c))ws.send(JSON.stringify({type:'AUTH',token:access}));else ws.close();};
  ws.onmessage=e=>{if(!liveCurrent(c))return;c.lastFrame=Date.now();let frame;try{frame=JSON.parse(e.data);}catch{return;}
-  if(frame.type==='SERVER_HELLO'){clearTimeout(c.timeout);c.ready=true;liveAttempt=0;liveState.textContent='На связи · WebSocket';queueLiveSync(c);c.heartbeat=setInterval(()=>{if(!liveCurrent(c))return;if(Date.now()-c.lastFrame>65000){ws.close();return;}if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'PING'}));},Math.min(30,Math.max(5,frame.heartbeatSeconds||25))*1000);}
+  if(frame.type==='SERVER_HELLO'){clearTimeout(c.timeout);c.ready=true;liveAttempt=0;liveState.textContent='На связи';queueLiveSync(c);c.heartbeat=setInterval(()=>{if(!liveCurrent(c))return;if(Date.now()-c.lastFrame>65000){ws.close();return;}if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'PING'}));},Math.min(30,Math.max(5,frame.heartbeatSeconds||25))*1000);}
   if(frame.type==='EVENT')queueLiveSync(c);
   if(frame.type==='ERROR'&&frame.code==='UNAUTHENTICATED')ws.close(1000,'refresh');
  };

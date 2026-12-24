@@ -47,6 +47,40 @@
   const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',path);svg.append(p);return svg;
  }
  const photoIcon='M3 3h18v18H3zM3 16l6-6 5 5 3-3 4 4M15 7h.01';
+ async function attachSticker(item,target,live){
+   if(!target||selected?.id!==target)throw Error('Откройте нужный чат и выберите стикер снова');
+   if(sending||pending||recording||voiceFile)throw Error('Сначала завершите отправку или запись голосового сообщения');
+   const result=await api('/stickers/'+encodeURIComponent(item.id)+'/image');
+   if(!live()||selected?.id!==target)return false;
+   if(sending||pending||recording||voiceFile)throw Error('Сначала завершите отправку или запись голосового сообщения');
+   const files=[...$('attachment').files];if(files.length>=20)throw Error('В сообщении уже 20 вложений');
+   if(!['image/png','image/jpeg','image/gif'].includes(result.mimeType))throw Error('Неизвестный формат стикера');
+   const data=bytes(result.image),extension=result.mimeType.split('/')[1];
+   window.mangoAddDraftFiles([new File([data],'mango-sticker.'+extension,{type:result.mimeType})]);
+   return true;
+ }
+ window.mangoStickerGrid=async(grid,live,done)=>{
+  const target=selected?.id;
+  try{
+   const result=await api('/stickers');
+   if(!live())return;
+   const queue=result.items.slice(0,30).map(item=>{
+    const thumb=node('img'),choice=btn('',async()=>{if(await attachSticker(item,target,live))done()});
+    thumb.alt=item.title;choice.title=item.title;choice.append(thumb);grid.append(choice);
+    return {item,thumb};
+   });
+   async function load(){
+    while(queue.length&&live()){
+     const {item,thumb}=queue.shift();
+     try{
+      const data=await api('/stickers/'+encodeURIComponent(item.id)+'/image?thumbnail=true');
+      if(live()&&typeof data.image==='string'&&data.image.length<1000000)thumb.src='data:image/png;base64,'+data.image;
+     }catch{ /* Text alternative remains available. */ }
+    }
+   }
+   await Promise.all([load(),load(),load()]);
+  }catch(e){if(live())grid.replaceChildren(node('p',e.message))}
+ };
  window.mangoOpenStickers=function(focusAI=false){
   if(!me)return;
   const s=current(),version=epoch,target=selected?.id;
@@ -84,15 +118,7 @@
   fileInput.onchange=()=>{try{if(fileInput.files[0])choose(s,fileInput.files[0]);}catch(e){s.error=e.message;fileInput.value='';draw();}};
   title.oninput=()=>{s.title=title.value;s.request=null;draw();};prompt.oninput=()=>{s.prompt=prompt.value;draw();};
   async function attach(item){
-   if(!target||selected?.id!==target)throw Error('Откройте нужный чат и выберите стикер снова');
-   if(sending||pending||recording||voiceFile)throw Error('Сначала завершите отправку или запись голосового сообщения');
-   const result=await api('/stickers/'+encodeURIComponent(item.id)+'/image');
-   if(!live()||selected?.id!==target)return;
-   if(sending||pending||recording||voiceFile)throw Error('Сначала завершите отправку или запись голосового сообщения');
-   const files=[...$('attachment').files];if(files.length>=20)throw Error('В сообщении уже 20 вложений');
-   if(!['image/png','image/jpeg','image/gif'].includes(result.mimeType))throw Error('Неизвестный формат стикера');
-   const data=bytes(result.image),extension=result.mimeType.split('/')[1];
-   window.mangoAddDraftFiles([new File([data],'mango-sticker.'+extension,{type:result.mimeType})]);
+   if(!await attachSticker(item,target,live))return;
    dialog.close();$('message-text').focus();toast('Стикер добавлен в черновик. Нажмите «Отправить», когда будете готовы.');
   }
   async function load(){
