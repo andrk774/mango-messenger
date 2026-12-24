@@ -62,16 +62,53 @@ $('tab-chats').onclick=()=>showScreen('chats');$('tab-tasks').onclick=()=>{showS
 async function loadChats(){window.mangoCheckImageAI?.();window.mangoCheckTextAI?.();const version=epoch;const data=await api('/conversations');if(version!==epoch||!me)return;chats=data.items;renderChats();}
 function renderChats(){const list=$('chat-list');list.replaceChildren();const q=$('chat-filter').value.toLowerCase();chats.filter(c=>c.title.toLowerCase().includes(q)).forEach(c=>{const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':''));const name=node('div');name.append(node('strong',c.title),node('div',c.lastMessage?.body||(c.lastMessage?'Вложение':'Начните разговор'),'preview'));b.append(node('span',c.title.slice(0,1).toUpperCase(),'avatar'),name);if(c.unreadCount)b.append(node('span',c.unreadCount,'badge'));list.append(b);});if(!chats.length)list.append(node('p','Чатов пока нет. Нажмите ＋, чтобы начать.','small muted'));}
 $('chat-filter').oninput=renderChats;
-async function openChat(c){if(sending){toast('Дождитесь отправки');return;}resetMedia();replyDraft=null;renderReply();if(selected)drafts.set(selected.id,$('message-text').value);selected=c;messages.clear();resetHistoryPage();pending=null;$('attachment').value='';$('file-name').textContent='';$('pending-hint').textContent='';$('message-text').value=drafts.get(c.id)||'';$('chat-title').textContent=c.title;$('connection').textContent='Загрузка…';$('chat-info').hidden=false;$('composer').hidden=false;renderChats();await loadMessages(true);}
+async function openChat(c){
+ if(sending){toast('Дождитесь отправки');return;}
+ // Returning from the mobile chat list must not reset a pending send or a draft.
+ if(selected?.id===c.id){
+  if($('messages').querySelector('.history-retry'))await loadInitialHistory();
+  return;
+ }
+ resetMedia();replyDraft=null;renderReply();
+ if(selected)drafts.set(selected.id,$('message-text').value);
+ selected=c;messages.clear();resetHistoryPage();pending=null;
+ $('attachment').value='';$('file-name').textContent='';$('pending-hint').textContent='';
+ $('message-text').value=drafts.get(c.id)||'';
+ $('chat-title').textContent=c.title;
+ $('chat-info').hidden=false;$('composer').hidden=false;
+ renderChats();
+ await loadInitialHistory();
+}
+async function loadInitialHistory(){
+ const page=historyPage,version=epoch;
+ const status=node('p','Загрузка сообщений…','empty');
+ status.setAttribute('role','status');
+ // Clear the previous conversation before the first asynchronous operation.
+ $('messages').replaceChildren(status);
+ delete $('connection').dataset.updated;$('connection').textContent='Загрузка…';
+ try{await loadMessages(true);}
+ catch(error){
+  if(version!==epoch||page!==historyPage)return;
+  // A background refresh or a successful load followed by a failed read receipt
+  // may already have rendered messages. Keep that history intact.
+  if(!status.isConnected){toast(error.message);return;}
+  $('connection').textContent='Не удалось загрузить сообщения';
+  status.textContent='История чата недоступна. ';
+  status.append(btn('Повторить загрузку',loadInitialHistory,'history-more history-retry'));
+  toast(error.message);
+ }
+}
 async function loadMessages(scroll=false,before){
  if(!selected)return;
- const id=selected.id,version=epoch,page=historyPage,older=before!==undefined;
+ const chat=selected,id=chat.id,version=epoch,page=historyPage,older=before!==undefined;
  if(older&&page.loading)return;
  if(older)page.loading=true;
  try{
-  if(await protectedChatRequired(selected)){
+  const encrypted=await protectedChatRequired(chat);
+  if(version!==epoch||selected?.id!==id||page!==historyPage)return;
+  if(encrypted){
    selected.e2eeRequired=true;
-   const items=await window.mangoE2ee.messages(selected);
+   const items=await window.mangoE2ee.messages(chat);
    if(version!==epoch||selected?.id!==id||page!==historyPage)return;
    messages.clear();items.forEach(m=>messages.set(m.id,m));page.hasMore=false;
    renderMessages(scroll);$('connection').textContent='Сквозное шифрование · ключи на устройстве';return;
@@ -84,7 +121,7 @@ async function loadMessages(scroll=false,before){
    if(data.items.length)page.oldest=Math.min(...data.items.map(m=>m.seq));
   }
   renderMessages(scroll);
-  $('connection').textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');
+  $('connection').dataset.updated='1';$('connection').textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');
   const max=Math.max(0,...data.items.map(m=>m.seq));
   if(!older&&max>(reads.get(id)||0)&&!document.hidden&&screen==='chats'){
    await api('/conversations/'+id+'/read',{seq:max},'PUT');
@@ -136,7 +173,12 @@ function renderMessages(scroll){
   if(day!==stamp.toDateString()){day=stamp.toDateString();list.append(node('div',label,'day-divider'));}
   const own=m.senderId===me.id,box=node('article',undefined,'message'+(own?' mine':''));box.dataset.messageId=m.id;
   if(m.historyOrigin)box.append(node('small',m.historyOrigin==='legacy'?'История до сквозного шифрования':'Восстановлено из зашифрованной копии','muted'));
-  if(!own&&selected?.type==='GROUP')box.append(node('div',m.senderName,'sender'));
+  if(!own&&selected?.type==='GROUP'){
+   const name=m.senderName||'Участник';
+   box.dataset.initials=name.trim().split(/\s+/).slice(0,2).map(word=>Array.from(word)[0]).join('').toLocaleUpperCase();
+   box.dataset.tone=[...String(m.senderId||name)].reduce((n,c)=>n+c.codePointAt(0),0)%5;
+   box.append(node('div',name,'sender'));
+  }
   if(m.replyTo&&!m.deletedAt){const ref=m.replyTo,quote=node('blockquote',undefined,'message-quote');quote.append(node('strong',ref.senderName||'Ответ'),node('div',ref.isUnavailable?'Сообщение удалено':ref.textSnapshot||'Вложение'));box.append(quote);}
   const text=m.deletedAt?'Сообщение удалено':m.body||(m.type==='SYSTEM'?'Событие группы':'');if(text)box.append(linkText(text));
   if(!m.deletedAt){

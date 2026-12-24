@@ -16,6 +16,9 @@ routes['/web/landing.css']='web/landing.css';
 routes['/web/kanban.css']='web/kanban.css';
  routes['/web/workspace.js']='web/workspace.js';routes['/web/workspace.css']='web/workspace.css';
 routes['/web/studio.css']='web/studio.css';
+for(const file of ['gifts.css','gifts-ui.js','gifts-entry.js','image-studio.js','draft-files.css','draft-files.js','attachment-viewer.css','attachment-viewer.js']){
+ routes['/web/'+file]='web/'+file;
+}
 routes['/web/browser-session.js']='web/browser-session.js';
 routes['/admin/browser-session.js']='web/browser-session.js';
 let browserRemembered=false;
@@ -78,6 +81,9 @@ async function fixture(route) {
  else if(p.endsWith('/events')&&p.startsWith('/v1/tasks/')) result={items:[user,peer].map((actor,i)=>({id:i+1,type:'UNASSIGNED',actorId:actor.id,actorName:actor.displayName,oldValue:user.id,field:'assignees',createdAt:new Date().toISOString()}))};
  else if(p==='/v1/boards') {if(method==='GET')result={items:boardFixture?[boardFixture]:[]};else{boardFixture={...body,ownerId:user.id,version:1,unread:0,columns:[{id:'todo',title:'Todo'},{id:'doing',title:'Doing'},{id:'done',title:'Done'}],cards:[],tasks,events:[]};result=boardFixture;}}
  else if(p.startsWith('/v1/boards/')) {if(method==='POST'&&!p.endsWith('/read')){assert.equal(body.version,boardFixture.version);if(body.op==='place'){boardFixture.cards=boardFixture.cards.filter(c=>c.taskId!==body.taskId);boardFixture.cards.push({...body,position:body.position||0});}if(body.op==='attach'){(boardFixture.assets??=[]).push({id:body.assetId,...body});}if(body.op==='detach'){boardFixture.assets=boardFixture.assets.filter(a=>a.id!==body.assetId);}if(body.op==='settings'){boardFixture.title=body.title;boardFixture.columns=body.columns;}boardFixture.version++;}result={...boardFixture,tasks};}
+ else if (p==='/v1/auth/options') result={mango:false,mode:'local'};
+ else if (p==='/v1/ai/images/status') result={enabled:false};
+ else if (p==='/v1/stickers'&&method==='GET') result={items:[]};
  else if (p==='/v1/site') result={name:'Mango',registrationOpen:true};
  else if (p==='/v1/ai/text/status') result={text:true};
  else if(p==='/v1/auth/refresh'){status=browserRemembered?200:401;result=browserRemembered?{accessToken:'fixture-access',refreshToken:'browser-cookie'}:{};}
@@ -255,13 +261,68 @@ async function run() {
     await page.evaluate(id=>localStorage.setItem('mango-chat-favourites:'+id,JSON.stringify(['direct-1'])),user.id);await page.reload();await page.locator('.chat-item').first().waitFor();await page.locator('[data-chat-filter=favourites]').click();await page.locator('.chat-favourites-import').click();await page.waitForFunction(()=>document.querySelectorAll('#chat-list .chat-item').length===1);assert(serverFavourites.get(user.id).has('direct-1'));
     await page.locator('[data-chat-filter=all]').click();await page.locator('.chat-item').first().click();
     await page.setViewportSize({width:1440,height:960});await noOverflow(page);await page.screenshot({path:path.join(out,'chat-shell-desktop.png')});
+    // Chat details and the picker use loaded messages and the existing draft.
+    await page.locator('.message').first().waitFor();
+    await page.click('.desk-more summary');
+    await page.locator('.desk-actions button').first().click();
+    await page.locator('.desk-profile').waitFor();
+    await page.locator('.desk-media-list').getByRole('button',{name:/Ссылки/}).click();
+    await page.locator('.desk-media-list').getByText('https://example.test/plan').click();
+    assert(await page.locator('.message.desk-found').isVisible());
+    const sent=()=>mutations.filter(m=>m.p.endsWith('/messages')).length, before=sent();
+    const panel=page.locator('#desk-picker');
+    assert(await panel.isVisible());
+    await panel.getByRole('searchbox').fill('огонь');
+    await panel.getByRole('button',{name:'🔥',exact:true}).click();
+    assert.equal(await page.inputValue('#message-text'),'🔥');
+    const sticker='R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+    await page.route('**/v1/stickers',r=>r.fulfill({json:{items:[{id:'demo',title:'Тестовый стикер'}]}}));
+    await page.route('**/v1/stickers/demo/image**',r=>r.fulfill({json:{image:sticker,mimeType:'image/gif'}}));
+    await panel.getByText('Стикеры',{exact:true}).click();
+    await panel.getByRole('button',{name:'Тестовый стикер'}).click();
+    await page.locator('.draft-file-name').waitFor();
+    assert.equal(await page.locator('.draft-file-name').textContent(),'mango-sticker.gif');
+    // Re-selecting this chat must keep the attachment and the unsent text.
+    await page.locator('.chat-item.selected').click();
+    assert.equal(await page.inputValue('#message-text'),'🔥');
+    assert.equal(await page.locator('.draft-file-name').count(),1,'Reopening the same conversation discarded a draft');
+    await page.click('.draft-file-remove');
+    await panel.getByText('GIF',{exact:true}).click();
+    await panel.locator('input[type=file]').setInputFiles({name:'example.gif',mimeType:'image/gif',buffer:Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64')});
+    assert.equal(await page.locator('.draft-file-name').textContent(),'example.gif');
+    await page.click('.draft-file-remove');
+    // Do not leave the old history visible under another conversation's title.
+    const directRoute='**/v1/conversations/direct-1/messages?*';
+    let offline=true;
+    await page.route(directRoute,r=>offline?r.fulfill({status:503,json:{message:'offline'}}):r.fulfill({json:{items:[]}}));
+    await page.locator('.chat-item[data-chat-id="direct-1"]').click();
+    await page.locator('#messages .history-retry').waitFor({timeout:4000});
+    assert.equal(await page.locator('#messages .message').count(),0);
+    assert.equal(await page.inputValue('#message-text'),'');
+    offline=false;
+    await page.locator('#messages .history-retry').click();
+    await page.locator('#messages .history-retry').waitFor({state:'detached',timeout:4000});
+    assert.equal(await page.locator('#messages .message').count(),0);
+    await page.locator('.chat-item[data-chat-id="'+chat.id+'"]').click();
+    await page.locator('#messages .message').first().waitFor();
+    assert.equal(await page.inputValue('#message-text'),'🔥');
+    await page.fill('#message-text','');
+    await page.setViewportSize({width:390,height:844});
+    await page.click('.desk-more summary');
+    await page.locator('.desk-actions').getByText('Открыть панель эмодзи').click();
+    await panel.getByText('Эмодзи',{exact:true}).click();
+    await panel.getByRole('button',{name:'🥭',exact:true}).click();
+    assert.equal(await page.inputValue('#message-text'),'🥭');
+    assert(await panel.isHidden());
+    assert.equal(sent(),before);
+    await page.fill('#message-text','');
     for(const width of [320,390,700,768,1024,1920]){await page.setViewportSize({width,height:844});await noOverflow(page);assert(await page.locator('#composer').isVisible());if(width<=700){await page.locator('#chat-list-toggle').click();assert(await page.locator('#chat-filter').isVisible());assert(await page.locator('.conversation').isHidden());await noOverflow(page);if(width===390)await page.screenshot({path:path.join(out,'chat-shell-mobile-list.png')});await page.locator('.chat-item').first().click();await noOverflow(page);if(width===390)await page.screenshot({path:path.join(out,'chat-shell-mobile-chat.png')});}}
     await page.locator('#tab-tasks').click();assert(await page.locator('#tasks-screen').isVisible());assert(await page.locator('#chats-screen').isHidden());
     await page.locator('#tab-boards').click();assert(await page.locator('#boards-screen').isVisible());assert(await page.locator('#tasks-screen').isHidden());
     await page.locator('#tab-chats').click();assert(await page.locator('#chats-screen').isVisible());
     await page.locator('.rail-more>summary').click();await page.locator('#logout').click();await page.locator('#auth').waitFor({state:'visible'});
     const originalId=user.id;user.id=peer.id;await login(page,'#auth-form');await page.locator('.chat-item').first().waitFor();await page.locator('[data-chat-filter=favourites]').click();assert.equal(await page.locator('.chat-item').count(),0);user.id=originalId;
-    assert.deepEqual(violations,[]);console.log('PASS chat shell: filters, search/empty states, avatars/fallback, safe text, dates, favourite persistence and account isolation, separate tasks/boards, 6 viewport sizes, CSP');return;
+    assert.deepEqual(violations,[]);console.log('PASS chat shell: group info, links, emoji, sticker and GIF drafts, filters, search/empty states, avatars/fallback, safe text, dates, favourite persistence and account isolation, separate tasks/boards, 6 viewport sizes, CSP');return;
   }
   if(process.argv.includes('--reply-tone-only')){
     const requests=[];
