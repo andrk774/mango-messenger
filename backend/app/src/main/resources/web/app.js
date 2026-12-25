@@ -149,6 +149,7 @@ function showMeetingNotes(end){
  const id=selected?.id,version=epoch;
  const input=[...messages.values()].filter(m=>m.seq<=end.seq).sort((a,b)=>a.seq-b.seq).slice(-100);
  const notes=meetingNotes(input),body=modal('Итоги обсуждения');
+ if(window.mangoTextAIReady)offerSummary(body,input,id,version);
  body.append(node('p','До 100 загруженных сообщений по выбранное включительно. Подборка по словам на устройстве, без отправки ИИ. Проверьте решения и сроки.','muted'));
  for(const [label,rows] of [['Решения',notes.decisions],['Задачи',notes.tasks],['Последние реплики',notes.other]]){
   body.append(node('h3',label));if(!rows.length)body.append(node('p','Нет подходящих сообщений'));
@@ -180,7 +181,7 @@ function renderMessages(scroll){
    box.append(node('div',name,'sender'));
   }
   if(m.replyTo&&!m.deletedAt){const ref=m.replyTo,quote=node('blockquote',undefined,'message-quote');quote.append(node('strong',ref.senderName||'Ответ'),node('div',ref.isUnavailable?'Сообщение удалено':ref.textSnapshot||'Вложение'));box.append(quote);}
-  const text=m.deletedAt?'Сообщение удалено':m.body||(m.type==='SYSTEM'?'Событие группы':'');if(text)box.append(linkText(text));
+  const text=m.deletedAt?'Сообщение удалено':m.body||(m.type==='SYSTEM'?'Событие группы':'');if(text)box.append(highlightMentions(linkText(text)));
   if(!m.deletedAt){
    const images=node('div',undefined,'image-album'),other=node('div',undefined,'message-files');
    for(const a of m.attachments||[]){if(/^image\/(jpeg|png|webp|gif)$/i.test(a.mimeType||''))images.append(attachmentView(a,m));else other.append(attachmentView(a,m));}
@@ -190,6 +191,7 @@ function renderMessages(scroll){
    const action=(title,fn)=>btn(title,async()=>{menu.open=false;await fn();});
    if(window.meetingNotesEnabled&&!m.encrypted&&!m.historyOrigin&&m.body)actions.append(action('Итоги обсуждения',()=>showMeetingNotes(m)));
    if(!m.historyOrigin)actions.append(action('Ответить',()=>setReply(m)));
+   if(own&&!m.historyOrigin&&!m.encrypted&&m.type!=='SYSTEM')actions.append(action('Кто прочитал',()=>showReaders(m)));
    actions.append(action('Копировать',async()=>{await navigator.clipboard.writeText(m.body||'');toast('Текст скопирован');}));if(!m.encrypted)actions.append(action('＋ Реакция',()=>emojiPicker(e=>react(m,e))),action('В задачу',()=>newTask(m)));
    if(m.type!=='SYSTEM'&&!m.encrypted){
     if(own)actions.append(action('Редактировать',()=>editChatMessage(m)));
@@ -320,7 +322,21 @@ $('new-chat').onclick=()=>{
  });
  create=f.querySelector('button[type=submit]');kind.onchange();body.append(f);q.focus();
 };
-$('chat-info').onclick=async()=>{try{const body=modal('Участники'),data=await api('/conversations/'+selected.id+'/members');for(const u of data.items){const row=node('div',undefined,'member');row.append(node('span',u.displayName+' · '+u.role),btn('Подарки',()=>window.mangoOpenGifts('',u.userId)));if(u.userId!==me.id)row.append(btn('Подарить',()=>window.mangoOpenGifts(u.username))); if(u.userId!==me.id)row.append(btn('Пожаловаться',()=>{const b=modal('Жалоба на '+u.displayName),f=node('form');field(f,'reason','Причина','','textarea');submit(f,'Отправить жалобу',async d=>{await api('/reports',{targetId:u.userId,reason:d.reason});$('modal').close();toast('Жалоба отправлена');});b.append(f);}));body.append(row);}}catch(e){toast(e.message);}};
+$('chat-info').onclick=async()=>{try{const id=selected.id,version=epoch,body=modal('Участники'),list=node('section',undefined,'chat-members');
+ body.append(list);
+ const data=await api('/conversations/'+id+'/members');
+ if(version!==epoch||id!==selected?.id||!list.isConnected)return;
+ for(const u of data.items){const row=node('div',undefined,'member');row.append(node('span',u.displayName+' · '+u.role),btn('Подарки',()=>window.mangoOpenGifts('',u.userId)));if(u.userId!==me.id&&u.username)row.append(btn('@'+u.username,()=>{
+    const draft=$('message-text');
+    if(version!==epoch||id!==selected?.id||draft.disabled||draft.readOnly)return toast('Поле ввода недоступно');
+    const start=draft.selectionStart,end=draft.selectionEnd;
+    const value=(start&&!/\s/.test(draft.value[start-1])?' ':'')+'@'+u.username+' ';
+    if(draft.maxLength>0&&draft.value.length+value.length-(end-start)>draft.maxLength)return toast('Слишком длинное сообщение');
+    draft.setRangeText(value,start,end,'end');
+    draft.dispatchEvent(new Event('input',{bubbles:true}));
+    $('modal').close();draft.focus();
+   },'insert-mention'));
+   if(u.userId!==me.id)row.append(btn('Подарить',()=>window.mangoOpenGifts(u.username))); if(u.userId!==me.id)row.append(btn('Пожаловаться',()=>{const b=modal('Жалоба на '+u.displayName),f=node('form');field(f,'reason','Причина','','textarea');submit(f,'Отправить жалобу',async d=>{await api('/reports',{targetId:u.userId,reason:d.reason});$('modal').close();toast('Жалоба отправлена');});b.append(f);}));list.append(row);}}catch(e){toast(e.message);}};
 async function loadTasks(){const version=epoch,d=await api('/tasks?limit=500&scope='+$('task-scope').value+'&includeCompleted='+$('completed').checked);if(version!==epoch||!me)return;taskData=d.items;renderTasks();}
 function renderTasks(){const list=$('task-list'),q=$('task-search').value.toLowerCase();list.replaceChildren();taskData.filter(t=>t.title.toLowerCase().includes(q)||(t.description||'').toLowerCase().includes(q)).forEach(t=>{const card=btn('',()=>taskDetails(t.id),'task-card');card.append(node('span',statuses[t.status],'badge'),node('h3',t.title),node('p',t.conversationTitle||'Личная задача'));if(t.dueAt)card.append(node('p',date(t.dueAt),'due'+(new Date(t.dueAt)<new Date()&&!['DONE','CANCELLED'].includes(t.status)?' overdue':'')));card.append(node('p',t.assignees.map(a=>a.displayName).join(', ')||'Без исполнителя'),node('div',t.commentCount+' комментариев','footer'));list.append(card);});if(!list.children.length)list.append(node('div','Задач пока нет. Создайте первую или выберите «Команда».','empty'));}
 $('task-scope').onchange=$('completed').onchange=$('refresh-tasks').onclick=()=>loadTasks().catch(e=>toast(e.message));$('task-search').oninput=renderTasks;
@@ -349,4 +365,67 @@ async function protectedChatRequired(chat) {
  if(!chat)return false;
  if(!window.mangoE2ee){if(chat.e2eeRequired)throw Error('Модуль шифрования недоступен. Отправка остановлена');return false;}
  return window.mangoE2ee.protectedChat(chat);
+}
+
+// Only annotate plain text nodes. Preserve links and avoid matching email addresses.
+function highlightMentions(container){
+ for(const part of [...container.childNodes]){
+  if(part.nodeType!==Node.TEXT_NODE||!part.data.includes('@'))continue;
+  const fragment=document.createDocumentFragment();
+  let pos=0;
+  for(const hit of part.data.matchAll(/(?<![\p{L}\p{N}_.@])@[\p{L}\p{N}_]{1,64}(?![\p{L}\p{N}_])/gu)){
+   fragment.append(part.data.slice(pos,hit.index),node('strong',hit[0],'message-mention'));
+   pos=hit.index+hit[0].length;
+  }
+  if(pos)part.replaceWith(fragment,part.data.slice(pos));
+ }
+ return container;
+}
+
+async function showReaders(message){
+ const id=selected.id,version=epoch,list=node('section',undefined,'read-receipts');
+ modal('Кто прочитал').append(list);
+ list.textContent='Загрузка…';
+ try{
+  const data=await api('/conversations/'+id+'/members');
+  if(version!==epoch||id!==selected?.id||!list.isConnected)return;
+  list.replaceChildren();
+  const current=messages.get(message.id);
+  if(!current||current.deletedAt){list.textContent='Сообщение недоступно';return;}
+  for(const u of data.items){
+   if(u.userId===me.id)continue;
+   const read=u.lastReadSeq>=message.seq,row=node('div',undefined,'member');
+   row.append(node('strong',u.displayName),node('span',read?'Прочитано':'Нет отметки о прочтении',read?'read':'muted'));
+   list.append(row);
+  }
+  if(!list.children.length)list.textContent='В чате пока только вы';
+ }catch(e){if(list.isConnected)list.textContent='Не удалось загрузить отметки. '+e.message;}
+}
+
+function offerSummary(body,input,id,version){
+ const eligible=m=>m&&!m.deletedAt&&!m.encrypted&&!m.historyOrigin&&m.type==='TEXT'&&m.body?.trim();
+ const rows=input.filter(eligible).slice(-20).map(m=>({id:m.id,text:m.body}));
+ if(!rows.length)return;
+ const lines=rows.map((m,i)=>(i+1)+'. '+m.text.trim());
+ while(lines.length>1&&lines.join('\n').length>8192){lines.shift();rows.shift();}
+ const prompt=lines.join('\n');
+ if(prompt.length>8192)return;
+ const details=node('details',undefined,'notes-model'),result=node('p');
+ details.append(node('summary','Сводка с ИИ · показать перед отправкой'),
+  node('p','Проверьте текст. По кнопке ниже он будет отправлен настроенной модели. Вложения и зашифрованные сообщения исключены.'),
+  node('pre',prompt));
+ result.setAttribute('role','status');
+ const current=()=>details.isConnected&&$('modal').open&&version===epoch&&selected?.id===id&&
+  rows.every(row=>{const m=messages.get(row.id);return eligible(m)&&m.body===row.text;});
+ details.append(btn('Отправить текст модели и получить сводку',async()=>{
+  if(!current()||!window.mangoTextAIReady||!window.meetingNotesEnabled){
+   result.textContent='Данные изменились. Откройте итоги заново.';return;
+  }
+  result.textContent='Составляем сводку…';
+  try{
+   const r=await api('/ai/text',{action:'summary',prompt,request_id:crypto.randomUUID()});
+   result.textContent=current()?r.text:'Данные изменились. Откройте итоги заново.';
+  }catch(e){result.textContent='Сводка недоступна. '+e.message;}
+ },'primary'),result);
+ body.append(details);
 }

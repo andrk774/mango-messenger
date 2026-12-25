@@ -82,6 +82,32 @@ class PushIntegrationTest : IntegrationTestBase() {
     }
 
     @Test
+    fun `mute suppresses only message push and can be reversed`() {
+        val push = RecordingProvider()
+        withApp(pushProvider = push) { client ->
+            val (anna, boris, chat) = client.pair()
+            suspend fun mute(enabled: Boolean) {
+                val result = client.put("/v1/conversations/${chat.id}/mute") {
+                    bearerAuth(boris.tokens.accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(com.mango.backend.messaging.MuteRequest(enabled))
+                }
+                assertEquals(HttpStatusCode.OK, result.status)
+                assertEquals(enabled, result.body<com.mango.backend.messaging.ConversationDto>().mutedUntil != null)
+            }
+            mute(true)
+            mute(true)
+            client.send(anna, chat.id, "Тихо")
+            delay(300)
+            assertTrue(push.sent.isEmpty())
+            mute(false)
+            client.send(anna, chat.id, "Со звуком")
+            awaitPushes(push, 1)
+            assertEquals(listOf(boris.pushToken), push.tokens())
+        }
+    }
+
+    @Test
     fun `после выхода устройство не получает уведомлений`() {
         val push = RecordingProvider()
         withApp(pushProvider = push) { client ->

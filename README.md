@@ -1,5 +1,13 @@
 # Mango Messenger
 
+## Веб-мессенджер · проект для сдачи
+
+Личные и групповые чаты, доставка через WebSocket, история в PostgreSQL и модерация. В демонстрации два пользователя согласуют встречу, находят сообщения и создают группу.
+
+**[Условия задания, архитектура и запуск](docs/submission/README.md) · [Видео, 53 секунды](https://raw.githubusercontent.com/andrk774/mango-messenger/refs/heads/submission/web-messenger/docs/submission/messenger.mp4) · [Браузерный тест](scripts/test-chat-live.cjs)**
+
+## Основной проект
+
 **[Открыть веб-клиент](https://messenger.mangoecosystem.ru/web/) · [Запуск](docs/RUNNING_MODES_RU.md) · [Мастер настройки](docs/QUICK_SETUP.md) · [Android](#android-сборка-и-проверки) · [Скриншоты](PROJECT_HISTORY.md#скриншоты) · [Архив обновлений](PROJECT_HISTORY.md)**
 
 Из обсуждения в чате можно создать задачу, выбрать исполнителей и договориться о сроке. Карточка на общей доске показывает, что уже готово и где требуется помощь.

@@ -57,6 +57,9 @@ data class MarkReadRequest(val seq: Long)
 @Serializable
 data class FavouriteRequest(val favourite: Boolean)
 
+@Serializable
+data class MuteRequest(val muted: Boolean)
+
 // ──────────────────────────── ответы ────────────────────────────
 
 @Serializable
