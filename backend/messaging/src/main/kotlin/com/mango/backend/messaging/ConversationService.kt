@@ -1,5 +1,6 @@
 package com.mango.backend.messaging
 
+import com.mango.backend.common.queryOne
 import com.mango.backend.common.ApiJson
 import com.mango.backend.common.AppException
 import com.mango.backend.common.Database
@@ -62,6 +63,12 @@ class ConversationService(
             }
 
             val directKey = if (type == "DIRECT") directKeyOf(userId, otherIds.single()) else null
+
+            if (directKey != null && connection.queryOne(
+                "SELECT hub_dm_allowed(?,?)", userId, otherIds.single()
+            ) { it.getBoolean(1) } != true) {
+                throw AppException.Forbidden("Сначала отправьте запрос через «Серверы → Запросы»")
+            }
 
             val createdId = repository.insertConversation(
                 connection = connection,

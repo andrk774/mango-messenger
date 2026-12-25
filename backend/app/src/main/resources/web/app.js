@@ -32,7 +32,7 @@ async function api(path,body,method,retry=true){
  if(!r.ok){if(r.status===401&&access)logoutLocal();throw Object.assign(Error(Object.values(data?.fieldErrors||{}).join('; ')||data?.message||'Ошибка '+r.status),{status:r.status,code:data?.code});}
  return data;
 }
-function logoutLocal(){window.mangoClearImageStudio?.();window.mangoE2ee?.clear();window.mangoDismissIncomingCall?.();window.mangoClearTextAI?.();window.mangoCloseAdmin?.();resetMedia();replyDraft=null;renderReply();epoch++;access=null;refresh=null;me=null;selected=null;chats=[];messages.clear();resetHistoryPage();drafts.clear();reads.clear();pending=null;$('app').hidden=true;$('auth').hidden=false;$('modal').close();$('modal-body').replaceChildren();$('messages').replaceChildren();$('chat-list').replaceChildren();$('task-list').replaceChildren();$('message-text').value='';$('attachment').value='';setMode('login');}
+function logoutLocal(){window.dispatchEvent(new Event('spaces-signout'));window.mangoClearImageStudio?.();window.mangoE2ee?.clear();window.mangoDismissIncomingCall?.();window.mangoClearTextAI?.();window.mangoCloseAdmin?.();resetMedia();replyDraft=null;renderReply();epoch++;access=null;refresh=null;me=null;selected=null;chats=[];messages.clear();resetHistoryPage();drafts.clear();reads.clear();pending=null;$('app').hidden=true;$('auth').hidden=false;$('modal').close();$('modal-body').replaceChildren();$('messages').replaceChildren();$('chat-list').replaceChildren();$('task-list').replaceChildren();$('message-text').value='';$('attachment').value='';setMode('login');}
 function setMode(value){mode=value;const f=$('auth-form');$('register-fields').hidden=mode!=='register';$('code-field').hidden=!['verify','reset'].includes(mode);$('password-field').hidden=['verify','forgot'].includes(mode);f.elements.password.required=!['verify','forgot'].includes(mode);f.elements.token.required=['verify','reset'].includes(mode);f.elements.displayName.required=f.elements.username.required=mode==='register';f.elements.password.autocomplete=mode==='login'?'current-password':'new-password';f.elements.password.minLength=mode==='login'?1:8;const titles={login:['С возвращением','Войти'],register:['Начнём знакомство','Создать аккаунт'],verify:['Подтвердите email','Подтвердить'],forgot:['Восстановить доступ','Отправить код'],reset:['Новый пароль','Сохранить пароль']};$('auth-title').textContent=titles[mode][0];$('auth-submit').textContent=titles[mode][1];$('auth-description').textContent=['verify','reset'].includes(mode)?'Введите код из письма от вашего сервера Mango.':'Один аккаунт для телефона и браузера.';$('auth-error').textContent='';}
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
 api('/site').then(site=>{registrationOpen=site.registrationOpen;document.title=site.name+' · Web';document.querySelector('[data-mode="register"]').hidden=!registrationOpen;}).catch(()=>{});
@@ -428,4 +428,17 @@ function offerSummary(body,input,id,version){
   }catch(e){result.textContent='Сводка недоступна. '+e.message;}
  },'primary'),result);
  body.append(details);
+}
+
+// Private servers share the current login. Stop media immediately on logout.
+{
+ const spacesButton = btn('Серверы',async()=>{
+   const account=me?.id, version=epoch;
+   const {openSpaces}=await import('/web/spaces.js');
+   if(!account||version!==epoch)return;
+   await openSpaces({name:'Mango',css:'/web/spaces.css',valid:()=>me?.id===account&&version===epoch,
+     request:body=>api('/spaces',body)});
+ });
+ spacesButton.id='spaces-launch';
+ $('new-chat').before(spacesButton);
 }

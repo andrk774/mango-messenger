@@ -15,6 +15,7 @@ import io.ktor.server.routing.*
 import kotlinx.serialization.json.*
 
 fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimiter=com.mango.backend.common.InMemoryRateLimiter(com.mango.backend.common.SystemTime),calls:CallSettingsStore?=null,e2eeEnabled:Boolean=false) {
+    spaceRoutes(database,limiter,calls)
     referralRoutes(database)
     promoContactRoutes(database)
     stickerRoutes(database)
@@ -28,6 +29,8 @@ fun Route.webRoutes(database:Database,limiter:com.mango.backend.common.RateLimit
         call.respondBytes(resource.readBytes(),ContentType.parse(if(file.endsWith(".wasm")) "application/wasm" else "application/javascript"))
     }
     for ((path,file,type) in listOf(
+        Triple("/web/spaces.js","spaces.js","application/javascript"),
+        Triple("/web/spaces.css","spaces.css","text/css"),
         Triple("/web/error-report.js","error-report.js","application/javascript"),
         Triple("/web/gifts.html","gifts.html","text/html"),
         Triple("/web/e2ee-entry.js","e2ee-entry.js","application/javascript"),

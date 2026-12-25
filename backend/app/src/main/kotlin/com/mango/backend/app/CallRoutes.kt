@@ -61,7 +61,7 @@ internal fun callToken(config:CallConfig,room:String,identity:String,name:String
         putJsonObject("video") {
             if(admin){put("roomList",true);put("roomCreate",true);put("roomAdmin",true);if(room.isNotEmpty())put("room",room)}
             else {put("roomJoin",true);put("room",room);put("canPublish",true);put("canSubscribe",true);put("canPublishData",false)
-                putJsonArray("canPublishSources") {add("camera");add("microphone")}}}
+                putJsonArray("canPublishSources") {add("camera");add("microphone");add("screen_share");add("screen_share_audio")}}}
     }
     val content=part("""{"alg":"HS256","typ":"JWT"}""")+"."+part(claims.toString())
     val mac=Mac.getInstance("HmacSHA256");mac.init(SecretKeySpec(config.secret.toByteArray(Charsets.UTF_8),"HmacSHA256"))

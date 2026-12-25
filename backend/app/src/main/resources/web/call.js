@@ -13,7 +13,21 @@
  function attach(track,p){if(!['audio','video'].includes(track.kind))return;const tile=participantTile(p),element=track.attach();element.dataset.sid=track.sid||track.mediaStreamTrack?.id; if(track.kind==='video'){element.playsInline=true;tile.querySelectorAll('video,.video-resolution').forEach(e=>e.remove());const badge=document.createElement('span');badge.className='video-resolution';const update=()=>{badge.textContent=(p===room?.localParticipant?'Моя камера':'Получаем')+(element.videoWidth?' · '+element.videoWidth+' × '+element.videoHeight:' · ожидание видео');};element.addEventListener('resize',update);element.addEventListener('loadedmetadata',update);update();tile.append(badge);}if(p===room?.localParticipant)element.muted=true;tile.append(element);}
  function remove(track){track.detach().forEach(e=>{if(track.kind==='video')e.parentElement?.querySelector('.video-resolution')?.remove();e.remove();});}
  function controlLabel(id,text){const b=$(id);b.classList.add('call-control');b.setAttribute('aria-label',text);b.replaceChildren();const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',({mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3 M8 22h8',camera:'M3 5h12v14H3z M15 9l6-3v12l-6-3',leave:'M3 15l1-5q8-6 16 0l1 5-5 1-1-4H9l-1 4z',sound:'M3 9h4l5-5v16l-5-5H3z M16 7q6 5 0 10'})[id]);svg.append(p);b.append(svg,document.createTextNode(text));}
- function controls(){const p=room?.localParticipant;for(const id of ['mic','camera','leave'])$(id).disabled=!room||joining;const mic=!!p?.isMicrophoneEnabled,cam=!!p?.isCameraEnabled;controlLabel('mic',mic?'Выключить микрофон':'Включить микрофон');controlLabel('camera',cam?'Выключить камеру':'Включить камеру');$('mic').setAttribute('aria-pressed',String(mic));$('camera').setAttribute('aria-pressed',String(cam));}
+ const share=document.createElement('button');
+ share.textContent='Показать экран';
+ share.hidden=!navigator.mediaDevices?.getDisplayMedia;
+ $('leave').before(share);
+ share.onclick=async()=>{
+  const participant=room?.localParticipant;
+  if(!participant)return;
+  share.disabled=true;
+  try{await participant.setScreenShareEnabled(!participant.isScreenShareEnabled,{audio:true});}
+  catch{status('Демонстрация не начата');}
+  finally{share.disabled=false;controls();}
+ };
+ function controls(){
+  share.disabled=!room||joining;
+  share.textContent=room?.localParticipant.isScreenShareEnabled?'Завершить показ':'Показать экран';const p=room?.localParticipant;for(const id of ['mic','camera','leave'])$(id).disabled=!room||joining;const mic=!!p?.isMicrophoneEnabled,cam=!!p?.isCameraEnabled;controlLabel('mic',mic?'Выключить микрофон':'Включить микрофон');controlLabel('camera',cam?'Выключить камеру':'Включить камеру');$('mic').setAttribute('aria-pressed',String(mic));$('camera').setAttribute('aria-pressed',String(cam));}
  function stop(){finished=true;joining=false;const old=room;room=null;old?.disconnect(true);$('participants').replaceChildren();$('join').disabled=true;$('sound').hidden=true;controls();status('Звонок завершён. Закройте окно, чтобы вернуться в чат.');}
  window.startMangoCall=value=>{if(config||finished)return;if(!value||typeof value.token!=='string'||typeof value.url!=='string')return;config=value;$('join').disabled=false;if(value.autoJoin)queueMicrotask(()=>$('join').click());status(value.video?'Видеозвонок':'Аудиозвонок');};
  window.addEventListener('message',e=>{if(e.origin===location.origin&&e.source===parent&&e.data?.type==='mango-call')window.startMangoCall(e.data.config);});

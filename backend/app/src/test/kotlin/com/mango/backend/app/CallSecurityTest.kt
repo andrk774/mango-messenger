@@ -32,6 +32,8 @@ class CallSecurityTest {
         val grant=claims["video"]!!.jsonObject
         assertEquals("mango-private-room",grant["room"]!!.jsonPrimitive.content)
         assertEquals(false,grant["canPublishData"]!!.jsonPrimitive.boolean)
+        assertEquals(setOf("camera","microphone","screen_share","screen_share_audio"),
+            grant["canPublishSources"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet())
         assertFalse("roomAdmin" in grant);assertFalse("roomCreate" in grant)
         val mac=Mac.getInstance("HmacSHA256");mac.init(SecretKeySpec(config.secret.toByteArray(),"HmacSHA256"))
         assertContentEquals(mac.doFinal((parts[0]+"."+parts[1]).toByteArray()),Base64.getUrlDecoder().decode(parts[2]))
