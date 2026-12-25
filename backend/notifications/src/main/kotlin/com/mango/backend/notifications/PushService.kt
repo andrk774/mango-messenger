@@ -53,9 +53,16 @@ class PushRepository {
      * отзыва сессии уведомления на устройство больше не идут — даже если
      * токен клиент не успел снять.
      */
-    fun targets(connection: Connection, provider: String, userIds: Collection<UUID>, now: Instant): List<PushTarget> {
+    fun targets(connection: Connection, provider: String, userIds: Collection<UUID>, now: Instant,
+                conversation: UUID? = null): List<PushTarget> {
         if (userIds.isEmpty()) return emptyList()
         val placeholders = userIds.joinToString(",") { "?" }
+        val membership = if (conversation == null) "" else """
+            AND EXISTS (SELECT 1 FROM conversation_members m
+              WHERE m.conversation_id=? AND m.user_id=d.user_id AND m.left_at IS NULL
+                AND (m.muted_until IS NULL OR m.muted_until<=?))
+        """
+        val scope = if (conversation == null) emptyArray() else arrayOf<Any>(conversation, now)
         return connection.query(
             """
             SELECT d.id, d.user_id, d.push_token FROM devices d
@@ -65,8 +72,9 @@ class PushRepository {
                   SELECT 1 FROM sessions s
                   WHERE s.device_id = d.id AND s.revoked_at IS NULL AND s.expires_at > ?
               )
+              $membership
             """.trimIndent(),
-            *userIds.toTypedArray(), provider, now,
+            *userIds.toTypedArray(), provider, now, *scope,
         ) { PushTarget(it.uuid("id"), it.uuid("user_id"), it.getString("push_token")) }
     }
 
@@ -188,7 +196,8 @@ class PushService(
 
     private suspend fun sendTo(userIds: List<UUID>, message: PushMessage) {
         if (userIds.isEmpty()) return
-        val targets = database.readOnly { repository.targets(it, provider.name, userIds, time.now()) }
+        val targets = database.readOnly { repository.targets(it, provider.name, userIds, time.now(),
+            message.data["conversationId"]?.let(UUID::fromString)) }
         targets.forEach { target ->
             when (val result = provider.send(target.token, message)) {
                 PushResult.Delivered -> Unit

@@ -1363,6 +1363,30 @@ paths:
         '400': { description: Чат не групповой или попытка сменить свою роль }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /v1/conversations/{conversationId}/mute:
+    put:
+      x-implemented: true
+      tags: [conversations]
+      summary: Изменить push-уведомления о сообщениях только для себя
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [muted]
+              properties:
+                muted: {type: boolean}
+      responses:
+        '200':
+          description: Чат с обновлённым личным полем mutedUntil
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { description: Нет доступа к чату }
   /v1/conversations/{conversationId}/read:
     put:
       x-implemented: true
@@ -2152,6 +2176,7 @@ paths:
         Для reply и translate укажите message_id доступного текстового сообщения.
         Сервер повторно проверяет доступ после вызова провайдера. Отправка в чат выполняется отдельно.
         Тон передаётся только для reply. Один запрос создаёт один вариант и использует квоту.
+        Для summary укажите в prompt явно выбранные реплики без истории. Чтение чата по ID не выполняется.
         Для chat укажите prompt и при необходимости до десяти пар user / assistant суммарно до 24 000 символов.
         После ошибки повтор с прежним request_id не запускает повторную генерацию, если резерв уже создан.
       requestBody:
@@ -2163,7 +2188,7 @@ paths:
               required: [request_id]
               properties:
                 request_id: { type: string, format: uuid }
-                action: { type: string, enum: [chat, reply, translate], default: chat }
+                action: { type: string, enum: [chat, reply, translate, summary], default: chat }
                 message_id: { type: [string, 'null'], format: uuid }
                 prompt: { type: string, maxLength: 8192 }
                 tone: { type: [string, 'null'], enum: [polite, creative, null], default: polite }

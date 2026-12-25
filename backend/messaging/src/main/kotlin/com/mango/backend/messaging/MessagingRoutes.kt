@@ -91,6 +91,12 @@ fun Route.messagingRoutes(
                 call.respond(conversations.setFavourite(caller.userId, pathUuid("conversationId"), body.favourite))
             }
 
+            put("/{conversationId}/mute") {
+                val caller = callerIdentity()
+                val body = call.receive<MuteRequest>()
+                call.respond(conversations.setMute(caller.userId, pathUuid("conversationId"), body.muted))
+            }
+
             put("/{conversationId}/read") {
                 val caller = callerIdentity()
                 val body = call.receive<MarkReadRequest>()

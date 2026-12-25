@@ -142,6 +142,30 @@ class ConversationService(
         return result
     }
 
+    /** Changes only the caller's push notifications, not the event stream. */
+    suspend fun setMute(userId: UUID, conversationId: UUID, muted: Boolean): ConversationDto {
+        val (result, events) = database.transaction { c ->
+            repository.lockConversationForChange(c, conversationId)
+                ?: throw AppException.Forbidden("Чат недоступен")
+            val current = view(c, userId, conversationId)
+            val until = if (muted) Instant.parse("9999-12-31T00:00:00Z") else null
+            if (current.mutedUntil == until) return@transaction current to emptyList<StoredEvent>()
+            c.prepareStatement("""
+                UPDATE conversation_members SET muted_until=?
+                WHERE conversation_id=? AND user_id=? AND left_at IS NULL
+            """).use {
+                it.setTimestamp(1, until?.let(java.sql.Timestamp::from))
+                it.setObject(2, conversationId)
+                it.setObject(3, userId)
+                if (it.executeUpdate() != 1) throw AppException.Forbidden("Чат недоступен")
+            }
+            view(c, userId, conversationId) to eventLog.append(c,
+                conversationViews(c, conversationId, listOf(userId), EventTypes.CONVERSATION_UPDATED))
+        }
+        publish(events)
+        return result
+    }
+
     suspend fun members(userId: UUID, conversationId: UUID): MembersResponse =
         database.readOnly { connection ->
             repository.membership(connection, conversationId, userId)

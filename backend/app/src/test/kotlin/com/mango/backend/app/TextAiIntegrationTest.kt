@@ -67,7 +67,8 @@ class TextAiIntegrationTest : IntegrationTestBase() {
    assertEquals(4,calls)
    assertFailsWith<AppException.Forbidden>{store.generate(owner,admin,request("reply"))}
    assertEquals(4,calls)
-   revoke=false;store.generate(owner,admin,request())
+   revoke=false;store.generate(owner,admin,request("summary"))
+   assertTrue(instructions.last().contains("сводку"))
    assertFailsWith<AppException.Unavailable>{store.generate(owner,admin,request())}
    assertEquals(5,calls)
    store.save(owner,admin,settings("off"))

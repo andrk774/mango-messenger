@@ -291,6 +291,17 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
  headerAvatar.onclick=details;
  title.onclick=details;title.setAttribute('aria-haspopup','dialog');
  title.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();details()}};
+ async function toggleNotifications(){
+  if(!selected)return;
+  const id=selected.id,version=epoch,muted=!(Date.parse(selected.mutedUntil)>Date.now());
+  const updated=await api('/conversations/'+id+'/mute',{muted},'PUT');
+  if(epoch!==version)return;
+  const update=c=>({...c,mutedUntil:updated.mutedUntil??null});
+  chats=chats.map(c=>c.id===id?update(c):c);
+  if(id===selected?.id)selected=update(selected);
+  renderChats();
+  toast(muted?'Уведомления чата отключены':'Уведомления чата включены');
+ }
  moreChat.ontoggle=()=>{
   if(!moreChat.open||!selected)return;
   actions.replaceChildren(
@@ -298,6 +309,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
    menuItem('search','Поиск в чате',()=>$('chat-search').click()),
    menuItem('star',favourite.getAttribute('aria-pressed')==='true'?'Убрать из избранного':'Добавить в избранное',()=>favourite.click()),
    menuItem('people','Участники',()=>$('chat-info').click()),
+   menuItem('info',Date.parse(selected.mutedUntil)>Date.now()?'Включить уведомления':'Отключить уведомления',toggleNotifications),
    menuItem('panel',dock.hidden?'Открыть панель эмодзи':'Скрыть панель эмодзи',()=>face.click())
   );
   for(const call of heading.querySelectorAll('.call-actions button')){
