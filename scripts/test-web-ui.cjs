@@ -216,10 +216,26 @@ async function run() {
       id: String(i), title: 'Уведомление ' + i, body: 'Тест <img src=x>', official: false,
       read: false, createdAt: new Date(Date.now() - i * 60000).toISOString()
     }));
-    let lostCursor = false;
+    let lostCursor = false, failAction = false, hold;
+    async function whilePending(start, routePattern, check) {
+      let release;
+      hold = new Promise(resolve => { release = resolve; });
+      try {
+        await Promise.all([page.waitForRequest(routePattern), start()]);
+        await check();
+      } finally {
+        release();
+        hold = null;
+      }
+    }
     await page.route('**/v1/notifications**', async route => {
       const req = route.request(), url = new URL(req.url()), query = url.searchParams;
+      if (hold && (req.method() === 'POST' || query.has('before'))) await hold;
       if (req.method() === 'POST') {
+        if (failAction) {
+          failAction = false;
+          return route.fulfill({status: 503, json: {message: 'Ошибка сохранения'}});
+        }
         const {id, action} = req.postDataJSON();
         const target = sample.find(x => x.id === id);
         if (action === 'read') target.read = true;
@@ -245,12 +261,27 @@ async function run() {
     await expectRows(30);
     assert.equal(await rows.locator('img').count(), 0);
     assert(await page.locator('#notices-main').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-    await page.locator('.mn-more').click();
+    const whileBusy = async () => {
+      assert(await page.locator('#notices-read').isDisabled(), 'read all must be disabled while waiting');
+      assert(await rows.first().locator('.mn-remove').isDisabled(), 'removing must be disabled while waiting');
+      assert(await rows.first().locator('.mn-open').isDisabled(), 'opening must be disabled while waiting');
+      assert(await page.locator('.mn-more').isDisabled(), 'pagination must be disabled while waiting');
+    };
+    await whilePending(() => page.locator('.mn-more').click(), '**/v1/notifications?*before=*', whileBusy);
     await expectRows(60);
-    await rows.nth(39).getByText('Прочитать', {exact:true}).click();
+    await whilePending(() => rows.nth(39).getByText('Прочитать', {exact:true}).click(),
+      '**/v1/notifications/actions', whileBusy);
     await page.locator('#notices-total').filter({hasText:'67'}).waitFor({state:'attached'});
     await rows.nth(45).getByText('Убрать', {exact:true}).click();
     await expectRows(59);
+    assert(await rows.nth(39).locator('.mn-open').isDisabled(), 'read plain notices must stay disabled');
+    failAction = true;
+    await rows.first().locator('.mn-remove').click();
+    await page.locator('#notices-status:not([hidden])').waitFor();
+    assert(await rows.first().locator('.mn-remove').isEnabled(), 'failed action must be retryable');
+    assert(await page.locator('#notices-read').isEnabled());
+    assert.equal(await page.locator('#notices-main').getAttribute('aria-busy'), null);
+    assert(await rows.nth(39).locator('.mn-open').isDisabled());
     await page.locator('.mn-more').click();
     await expectRows(67);
     await page.locator('[data-inbox=unread]').click();
@@ -260,8 +291,37 @@ async function run() {
     await page.locator('#notices-status').filter({hasText:'Список изменился'}).waitFor();
     await expectRows(30);
     await page.locator('#notices-close').click();
+    await page.setViewportSize({width: 1365, height: 800});
+    Object.assign(sample[0], {conversationId: chat.id, messageId: messages[0].id});
+    const latest = Array.from({length: 100}, (_, i) => ({
+      ...messages[0], id: 'page-' + i, seq: i + 2, body: 'Новая реплика ' + i
+    }));
+    await page.route('**/v1/conversations/*/messages?*', route => {
+      const before = new URL(route.request().url()).searchParams.get('beforeSeq');
+      return route.fulfill({json: {items: before === '2' ? messages : latest}});
+    });
+    await page.locator('#notices-toggle').click();
+    await expectRows(30);
+    await rows.first().locator('.mn-open').click();
+    await page.locator('#messages .message').first().waitFor();
+    const highlighted = page.locator('#messages .message.desk-found');
+    assert.equal(await highlighted.getAttribute('data-message-id', {timeout: 2500}), messages[0].id);
+    assert(await highlighted.evaluate(el => {
+      const r = el.getBoundingClientRect(), parent = el.parentElement.getBoundingClientRect();
+      return r.top < parent.bottom && r.bottom > parent.top;
+    }), 'the linked message must be visible');
+    // A notification may arrive ahead of the WebSocket update in the current chat.
+    await page.locator('#message-text').fill('Черновик');
+    latest.push({...messages[0], id: 'fresh', seq: 102, body: 'Новое сообщение'});
+    latest.shift();
+    Object.assign(sample[1], {conversationId: chat.id, messageId: 'fresh'});
+    await page.locator('#notices-toggle').click();
+    await expectRows(30);
+    await rows.nth(1).locator('.mn-open').click();
+    await page.locator('#messages .message.desk-found[data-message-id="fresh"]').waitFor({timeout: 3000});
+    assert.equal(await page.locator('#message-text').inputValue(), 'Черновик');
     assert.deepEqual(violations, []);
-    console.log('PASS notification pages, read, remove, expired cursor, escaped text and mobile layout');
+    console.log('PASS notification pages, pending actions, read, remove, expired cursor, linked messages, escaped text and mobile layout');
     return;
   }
 

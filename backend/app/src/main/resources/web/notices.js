@@ -64,6 +64,24 @@
     $('notices-read').disabled = updating || paging;
     bell.title = bell.getAttribute('aria-label');
   }
+  // An action cannot run during paging or another action. Keep unavailable
+  // rows (for example, read announcements without a link) disabled afterwards.
+  function lockActions(busy) {
+    $('notices-read').disabled = busy;
+    if (busy) {
+      main.setAttribute('aria-busy', 'true');
+      for (const button of main.querySelectorAll('button:enabled')) {
+        button.dataset.locked = 'true';
+        button.disabled = true;
+      }
+    } else {
+      main.removeAttribute('aria-busy');
+      for (const button of main.querySelectorAll('button[data-locked]')) {
+        delete button.dataset.locked;
+        button.disabled = false;
+      }
+    }
+  }
   function resetView() {
     seq++;
     revision++;
@@ -86,7 +104,7 @@
     const current = revision;
     updating = true;
     seq++;
-    mark(unread);
+    lockActions(true);
     try {
       const { changed } = await api('/notifications/actions', { action: verb, id });
       if (current !== revision || !dialog.open || asleep()) {
@@ -112,10 +130,43 @@
     } finally {
       if (current === revision) {
         updating = false;
-        mark(unread);
+        lockActions(false);
         if (pendingRefresh) schedule();
       }
     }
+  }
+  async function openMessage(chat, messageId) {
+    const alreadyOpen = selected?.id === chat.id && !$('messages').querySelector('.history-retry');
+    const opening = openChat(chat);
+    const page = historyPage, version = epoch;
+    const current = () =>
+      version === epoch && page === historyPage && selected?.id === chat.id &&
+      screen === 'chats' && !dialog.open && !asleep();
+    await opening;
+    if (!messageId || !current() || $('messages').querySelector('.history-retry')) return;
+    try {
+      // A notification can arrive before the matching live chat update.
+      if (alreadyOpen && !messages.has(messageId)) await loadMessages();
+      // Keep a click on an old notification from downloading an entire conversation.
+      for (let i = 0; i < 3 && current() && !messages.has(messageId) && page.hasMore; i++) {
+        const before = page.oldest;
+        if (before === null || page.loading) break;
+        await loadMessages(false, before);
+        if (page.oldest === before) break;
+      }
+    } catch {
+      if (current()) toast('Не удалось загрузить сообщение. Попробуйте ещё раз.');
+      return;
+    }
+    if (!current()) return;
+    const target = $('messages').querySelector('[data-message-id="' + CSS.escape(messageId) + '"]');
+    if (!target) {
+      toast(page.hasMore ? 'Сообщение не найдено. Загрузите более ранние сообщения.' : 'Сообщение недоступно.');
+      return;
+    }
+    target.scrollIntoView({ block: 'center' });
+    target.classList.add('desk-found');
+    setTimeout(() => target.classList.remove('desk-found'), 1700);
   }
   async function visit(item) {
     if (updating || paging) return;
@@ -135,7 +186,7 @@
     if (chat) {
       dialog.close();
       showScreen('chats');
-      await openChat(chat);
+      await openMessage(chat, item.messageId);
     } else if (item.taskId) {
       dialog.close();
       showScreen('tasks');
@@ -258,7 +309,8 @@
     if (opened && screenMode === 'unread') params.set('unread', 'true');
     pendingRefresh = false;
     paging = next;
-    if (opened) main.setAttribute('aria-busy', 'true');
+    if (next) lockActions(true);
+    else if (opened) main.setAttribute('aria-busy', 'true');
     try {
       const data = await api('/notifications?' + params);
       if (run !== seq || asleep()) return;
@@ -304,8 +356,7 @@
     } finally {
       if (run === seq) {
         paging = false;
-        mark(unread);
-        main.removeAttribute('aria-busy');
+        lockActions(false);
         if (pendingRefresh) schedule();
       }
     }

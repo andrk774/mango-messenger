@@ -257,7 +257,7 @@
 #notices-main .mn-open:enabled:hover strong {
   color: var(--mn-action);
 }
-#notices-main .mn-open:disabled {
+#notices-main .mn-open:disabled:not([data-locked]) {
   opacity: 1;
 }
 .mn-text {
