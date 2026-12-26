@@ -45,17 +45,23 @@ internal class NoticeBatches(
     private val audience = """FROM users u WHERE $NOTICE_AUDIENCE
         AND (? OR u.id=ANY(string_to_array(?,',')::uuid[]))"""
 
+    // Bind the preview to the ordered, eligible audience. A simple count cannot
+    // distinguish a replacement recipient or a change in verified mail coverage.
+    private val fingerprint =
+        "encode(sha256(convert_to(COALESCE(string_agg(u.id::text || ':' || u.email_verified::text, ',' ORDER BY u.id),''),'UTF8')),'hex')"
+
     suspend fun preview(actor: UUID, body: JsonObject): JsonObject {
         val ids = selection(body)
         val result = db.readOnly { c ->
             admin.requireAdmin(c, actor)
-            c.queryOne("SELECT count(*),count(*) FILTER(WHERE u.email_verified) $audience",
-                ids.isEmpty(), ids) { it.getInt(1) to it.getInt(2) }!!
+            c.queryOne("SELECT count(*),count(*) FILTER(WHERE u.email_verified),$fingerprint $audience",
+                ids.isEmpty(), ids) { Triple(it.getInt(1),it.getInt(2),it.getString(3)) }!!
         }
         val mailReady = fallback !is LoggingMailSender || admin.selectedMailConfig() != null
         return buildJsonObject {
             put("total", result.first)
             put("verified", result.second)
+            put("audienceKey",result.third)
             put("mailReady", mailReady)
         }
     }
@@ -68,6 +74,7 @@ internal class NoticeBatches(
         val content = body.text("body", 4000)
         if ('\u0000' in content) invalid("Недопустимый символ в тексте")
         val email = body.flag("email")
+        val audienceKey = if ("audienceKey" in body) body.text("audienceKey",64) else null
         val expected = body.number("expected", Int.MAX_VALUE.toLong()).toInt()
         if (ids.isEmpty() && !body.flag("confirmAll")) invalid("Подтвердите отправку всей аудитории")
         val configured = !email || fallback !is LoggingMailSender || admin.selectedMailConfig() != null
@@ -87,7 +94,12 @@ internal class NoticeBatches(
                     CASE WHEN NOT ? THEN 'none' WHEN u.email_verified THEN 'waiting' ELSE 'skipped' END
                     $audience""", requestId, email, email, ids.isEmpty(), ids)
                 if (count < 1) invalid("Нет доступных получателей")
-                if (count != expected) throw AppException.Conflict("Количество получателей изменилось. Обновите предпросмотр.")
+                val changed = audienceKey != null && c.queryOne(
+                    "SELECT $fingerprint FROM notice_delivery d JOIN users u ON d.uid=u.id WHERE d.batch=?",
+                    requestId
+                ) { it.getString(1) } != audienceKey
+                if (count != expected || changed)
+                    throw AppException.Conflict("Состав получателей изменился. Проверьте предпросмотр.")
                 c.update("UPDATE notice_batch SET total=? WHERE id=?", count, requestId)
                 c.update("""INSERT INTO admin_audit(actor_id,action,target,detail)
                     VALUES (?,'NOTICE_SEND',?,?)""",actor,requestId.toString(),"$kind · $count · email=$email")
@@ -98,12 +110,15 @@ internal class NoticeBatches(
 
     suspend fun history(actor: UUID) = db.readOnly { c ->
         admin.requireAdmin(c, actor)
-        JsonArray(c.query("SELECT id FROM notice_batch WHERE actor=? ORDER BY created_at DESC,id LIMIT 15",actor) {
-            it.uuid("id")
-        }.map { summary(c, actor, it) })
+        JsonArray(summaries(c, actor))
     }
 
-    private fun summary(c: Connection, actor: UUID, id: UUID): JsonObject = c.queryOne(
+    private fun summary(c: Connection, actor: UUID, id: UUID): JsonObject =
+        summaries(c, actor, id).singleOrNull() ?: throw AppException.NotFound("Рассылка")
+
+    // The dashboard polls this endpoint. Aggregate only the batches it can show,
+    // using one snapshot rather than a separate round trip per row.
+    private fun summaries(c: Connection, actor: UUID, id: UUID? = null): List<JsonObject> = c.query(
         """SELECT b.id,b.kind,b.total,b.email_copy,b.stopped,b.created_at,
             count(*) FILTER(WHERE d.state='saved') saved, count(*) FILTER(WHERE d.state='skipped') skipped,
             count(*) FILTER(WHERE d.mail_state='sent') mailed,
@@ -111,7 +126,11 @@ internal class NoticeBatches(
             count(*) FILTER(WHERE d.mail_state='skipped') omitted,
             count(*) FILTER(WHERE d.mail_state IN ('waiting','sending')) awaiting
             FROM notice_batch b JOIN notice_delivery d ON b.id=d.batch
-            WHERE b.actor=? AND b.id=? GROUP BY b.id""", actor, id
+            WHERE b.id IN (
+                SELECT id FROM notice_batch WHERE actor=? AND (?::uuid IS NULL OR id=?)
+                ORDER BY created_at DESC,id LIMIT 15
+            )
+            GROUP BY b.id ORDER BY b.created_at DESC,b.id""", actor, id, id
     ) { r -> buildJsonObject {
         put("id", r.getString("id"))
         put("kind", r.getString("kind"))
@@ -119,7 +138,7 @@ internal class NoticeBatches(
         put("stopped", r.getBoolean("stopped"))
         put("createdAt", r.getTimestamp("created_at").toInstant().toString())
         for (key in listOf("total","saved","skipped","mailed","failed","omitted","awaiting")) put(key, r.getInt(key))
-    } } ?: throw AppException.NotFound("Рассылка")
+    } }
 
     private fun authorized(c: Connection, actor: UUID): Boolean = try {
         admin.requireAdmin(c, actor)
@@ -147,6 +166,11 @@ internal class NoticeBatches(
         if (created != null) {
             repo.insertMember(c,chat,uid,"MEMBER",now)
             repo.insertMember(c,chat,from,"MEMBER",now)
+        } else if (repo.membership(c,chat,uid) == null || repo.membership(c,chat,from) == null) {
+            // Never reopen a departed chat. Its missing event would otherwise roll
+            // back every other delivery in the same worker transaction.
+            skip(c,id,uid)
+            return emptyList()
         }
         val mid = UUID.randomUUID()
         repo.insertMessage(c,mid,chat,from,"notice-$id",repo.nextSeq(c,chat),"TEXT",content,null,now)
@@ -170,6 +194,12 @@ internal class NoticeBatches(
 
     private data class Job(val id: UUID, val actor: UUID, val kind: String, val text: String)
 
+    private fun skip(c: Connection, batch: UUID, uid: UUID) {
+        c.update("""UPDATE notice_delivery SET state='skipped',mail_to=NULL,
+            mail_state=CASE WHEN mail_state='waiting' THEN 'skipped' ELSE mail_state END
+            WHERE batch=? AND uid=?""",batch,uid)
+    }
+
     internal suspend fun step(): Int {
         val changes = db.transaction { c ->
             val job = c.queryOne("""SELECT id,actor,kind,content FROM notice_batch WHERE finished_at IS NULL
@@ -190,9 +220,7 @@ internal class NoticeBatches(
                 if (c.queryOne("SELECT 1 FROM users u WHERE u.id=? AND $NOTICE_AUDIENCE FOR SHARE",uid){ true } == true)
                     deliver(c,uid,from,job.id,job.text)
                 else {
-                    c.update("""UPDATE notice_delivery SET state='skipped',mail_to=NULL,
-                        mail_state=CASE WHEN mail_state='waiting' THEN 'skipped' ELSE mail_state END
-                        WHERE batch=? AND uid=?""",job.id,uid)
+                    skip(c,job.id,uid)
                     emptyList()
                 }
             }

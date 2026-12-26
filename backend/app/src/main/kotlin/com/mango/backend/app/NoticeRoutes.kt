@@ -55,7 +55,12 @@ internal fun Route.noticeRoutes(db: Database, batches: NoticeBatches, web: Notic
                 val before = params["before"]?.let {
                     runCatching { UUID.fromString(it) }.getOrNull() ?: invalid("Неверный курсор")
                 }
-                call.respond(db.readOnly { it.inbox(actor,before,params["unread"]=="true") })
+                if (params["countOnly"] == "true") {
+                    val count = db.readOnly { it.unreadNotices(actor) }
+                    call.respond(buildJsonObject { put("unread",count) })
+                } else {
+                    call.respond(db.readOnly { it.inbox(actor,before,params["unread"]=="true") })
+                }
             }
             post("/actions") {
                 privateNotice()
@@ -133,38 +138,51 @@ private fun Connection.noticeSettings(uid: UUID): JsonObject =
         put("zone","UTC")
     }
 
-private const val VISIBLE_NOTICE = """n.user_id=? AND
+internal const val VISIBLE_NOTICE = """
     (n.conversation_id IS NULL OR EXISTS (SELECT FROM conversation_members m
         WHERE m.conversation_id=n.conversation_id AND m.user_id=n.user_id AND m.left_at IS NULL))
     AND (n.message_id IS NULL OR EXISTS (SELECT FROM messages msg
         WHERE msg.id=n.message_id AND msg.deleted_at IS NULL))
-    AND (n.task_id IS NULL OR EXISTS (SELECT FROM tasks t WHERE t.id=n.task_id AND t.deleted_at IS NULL
-        AND (t.created_by=n.user_id OR EXISTS(SELECT FROM task_assignees a WHERE a.task_id=t.id
-            AND a.user_id=n.user_id AND (a.removed_at IS NULL OR a.assigned_at>a.removed_at)))))"""
+    AND (n.task_id IS NULL OR notice_task_visible(n.user_id,n.task_id))"""
 
-private fun Connection.inbox(uid: UUID, before: UUID?, unreadOnly: Boolean): JsonObject {
-    val count = queryOne("SELECT count(*) FROM notifications n WHERE $VISIBLE_NOTICE AND n.read_at IS NULL",uid) {
+private fun Connection.unreadNotices(uid: UUID): Int =
+    queryOne("SELECT count(*) FROM notifications n WHERE n.user_id=? AND n.read_at IS NULL AND $VISIBLE_NOTICE",uid) {
         it.getInt(1)
     }!!
-    val cursor = if(before==null) "" else """AND (n.created_at,n.id)<(
-        SELECT created_at,id FROM notifications WHERE user_id=? AND id=?)"""
-    val params = if(before==null) arrayOf(uid) else arrayOf(uid,uid,before)
+
+private fun Connection.inbox(uid: UUID, before: UUID?, unreadOnly: Boolean): JsonObject {
+    val count = unreadNotices(uid)
+    // A cursor can disappear when the inbox is cleared on another device.
+    val anchor = before?.let { id ->
+        queryOne("SELECT created_at FROM notifications WHERE user_id=? AND id=?",uid,id) {
+            it.getTimestamp(1).toInstant()
+        } ?: throw AppException.Conflict("Лента изменилась. Обновите список уведомлений.")
+    }
+    val cursor = if (anchor == null) "" else "AND (n.created_at,n.id)<(?,?)"
+    val params = if (anchor == null) arrayOf<Any?>(uid) else arrayOf<Any?>(uid,anchor,before)
     val filter = if(unreadOnly) "AND n.read_at IS NULL" else ""
     val rows = query("""SELECT n.id,n.created_at,n.read_at,n.type,n.conversation_id,n.task_id,n.message_id,
         COALESCE(n.payload->>'kind','other') category, n.payload->>'title' headline, n.payload->>'body' detail,
         u.display_name, t.title task_title, s.kind official, CASE WHEN s.uid IS NOT NULL THEN msg.body END content
         FROM notifications n LEFT JOIN messages msg ON msg.id=n.message_id
         LEFT JOIN users u ON u.id=msg.sender_id LEFT JOIN notice_sender s ON s.uid=u.id
-        LEFT JOIN tasks t ON t.id=n.task_id WHERE $VISIBLE_NOTICE $filter $cursor
+        LEFT JOIN tasks t ON t.id=n.task_id WHERE n.user_id=? AND $VISIBLE_NOTICE $filter $cursor
         ORDER BY n.created_at DESC,n.id DESC LIMIT 31""",*params) { r ->
         val kind = r.getString("category")
+        val caption = when (r.getString("type")) {
+            "TASK_ASSIGNED" -> "Новая задача"
+            "TASK_UPDATED" -> "Задача обновлена"
+            "TASK_COMMENT" -> "Комментарий к задаче"
+            "TASK_REMINDER" -> "Напоминание о задаче"
+            else -> "Mango Messenger"
+        }
         buildJsonObject {
             put("id",r.getString("id"))
             put("read",r.getTimestamp("read_at")!=null)
             put("createdAt",r.getTimestamp("created_at").toInstant().toString())
             put("kind",kind)
             put("official",r.getString("official")!=null)
-            put("title",r.getString("display_name") ?: r.getString("headline") ?: "Задачи Mango")
+            put("title",r.getString("display_name") ?: r.getString("headline") ?: caption)
             put("body",r.getString("content") ?: r.getString("task_title") ?: r.getString("detail") ?: "Новое сообщение")
             put("conversationId",r.stringOrNull("conversation_id"))
             put("messageId",r.stringOrNull("message_id"))

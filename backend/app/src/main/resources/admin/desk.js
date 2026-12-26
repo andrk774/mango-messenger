@@ -367,7 +367,7 @@ const desk = (() => {
       updateRoleTabs();
       busy();
       noticeAdmin.reset();
-    searches.clear();
+      searches.clear();
       for (const key in counters) badge(key, 0);
     }
     const totals = block('md-kpis');

@@ -48,17 +48,20 @@ class MangoMessagingService : FirebaseMessagingService() {
         runBlocking {
             // FCM может доставить уже отправленный push после выхода.
             if (!sessionManager.restore()) return@runBlocking
+            val owner = sessionManager.currentUserId() ?: return@runBlocking
             when (data["type"]) {
                 "message" -> {
                     val conversationId = data["conversationId"] ?: return@runBlocking
                     val messageId = data["messageId"] ?: return@runBlocking
                     withTimeoutOrNull(SYNC_TIMEOUT_MILLIS) { syncEngine.catchUp() }
+                    if (sessionManager.currentUserId() != owner) return@runBlocking
                     notifier.showMessage(conversationId, messageId)
                 }
 
                 "task_reminder" -> {
                     val taskId = data["taskId"] ?: return@runBlocking
                     withTimeoutOrNull(SYNC_TIMEOUT_MILLIS) { syncEngine.refreshTasks() }
+                    if (sessionManager.currentUserId() != owner) return@runBlocking
                     notifier.showReminder(taskId)
                 }
 

@@ -2118,13 +2118,34 @@ paths:
       parameters:
         - { name: before, in: query, description: UUID последнего уведомления предыдущей страницы, schema: { type: string, format: uuid } }
         - { name: unread, in: query, schema: { type: boolean, default: false } }
+        - { name: countOnly, in: query, description: Вернуть только число непрочитанных без текста и идентификаторов, schema: { type: boolean, default: false } }
       responses:
+        '409': { description: Указанное в before уведомление удалено или недоступно. Запросите первую страницу без before. }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
           description: Успешный результат
           content:
             application/json:
-              schema: { type: object, required: [items, hasMore, unread], properties: { items: { type: array, items: { $ref: '#/components/schemas/Notification' } }, hasMore: { type: boolean }, unread: { type: integer, minimum: 0 } } }
+              schema:
+                oneOf:
+                  - type: object
+                    required: [items, hasMore, unread]
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/Notification' }
+                      hasMore: { type: boolean }
+                      unread: { type: integer, minimum: 0 }
+                  - type: object
+                    required: [unread]
+                    additionalProperties: false
+                    properties:
+                      unread: { type: integer, minimum: 0 }
+              examples:
+                empty:
+                  value: { items: [], hasMore: false, unread: 0 }
+                counter:
+                  value: { unread: 3 }
   /v1/notifications/actions:
     post:
       x-implemented: true
@@ -2225,7 +2246,14 @@ paths:
           description: Успешный результат
           content:
             application/json:
-              schema: { type: object, properties: { total: { type: integer, minimum: 0 }, verified: { type: integer, minimum: 0 }, mailReady: { type: boolean } } }
+              schema:
+                type: object
+                required: [total, verified, mailReady, audienceKey]
+                properties:
+                  total: { type: integer, minimum: 0 }
+                  verified: { type: integer, minimum: 0 }
+                  mailReady: { type: boolean }
+                  audienceKey: { type: string, pattern: '^[a-f0-9]{64}$' }
   /v1/admin/notifications:
     get:
       x-implemented: true
@@ -6658,6 +6686,10 @@ components:
       type: object
       required: [everyone, ids, requestId, kind, email, body, expected, confirmAll]
       properties:
+        audienceKey:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: Передайте значение из предпросмотра для проверки состава и подтверждения почты. При изменении списка сервер вернёт 409.
         everyone: { type: boolean }
         ids: { type: array, maxItems: 1000, items: { type: string, format: uuid } }
         requestId: { type: string, format: uuid }

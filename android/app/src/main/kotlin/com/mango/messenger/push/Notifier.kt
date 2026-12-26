@@ -61,9 +61,13 @@ class Notifier @Inject constructor(
         if (isInForeground()) return@withContext
 
         val conversation = database.conversationDao().findById(conversationId) ?: return@withContext
+        if (conversation.leftAt != null) return@withContext
         if ((conversation.mutedUntil ?: 0) > System.currentTimeMillis()) return@withContext
 
         val message = database.messageDao().findById(messageId)
+        if (message != null && (message.conversationId != conversationId || message.deletedAt != null ||
+                message.senderId == owner || message.type == MessageType.SYSTEM ||
+                (message.seq ?: Long.MAX_VALUE) <= conversation.lastReadSeq)) return@withContext
         val sender = message?.let { database.userDao().findById(it.senderId) }
         val text = when {
             !settings.showMessagePreviewInNotification -> "Новое сообщение"
@@ -80,6 +84,7 @@ class Notifier @Inject constructor(
             conversation.title
         }
 
+        if (database.userDao().currentUserId() != owner || sessionManager.currentUserId() != owner) return@withContext
         post(
             id = conversationId.hashCode(),
             channel = CHANNEL_MESSAGES,
@@ -106,14 +111,20 @@ class Notifier @Inject constructor(
         if (!sessionManager.restore()) return@withContext
         val settings = settingsStore.settings.first()
         if (!settings.taskNotificationsEnabled || !canPost()) return@withContext
+        val owner = sessionManager.currentUserId() ?: return@withContext
+        if (database.userDao().currentUserId() != owner) return@withContext
         val task = database.taskDao().findById(taskId) ?: return@withContext
-        database.userDao().currentUserId()?.let { me ->
-            database.notificationDao().insertIfAbsent(com.mango.core.database.entity.NotificationEntity(
-                id = "reminder:$taskId:${task.remindAt}", userId = me, type = com.mango.core.model.NotificationType.TASK_REMINDER,
-                title = "Напоминание", body = task.title, conversationId = null, messageId = null, taskId = taskId,
-                readAt = null, createdAt = System.currentTimeMillis(),
-            ))
-        }
+        val due = task.remindAt ?: return@withContext
+        if (task.deletedAt != null || task.status.isTerminal || due > System.currentTimeMillis() + 60_000) return@withContext
+        if (task.createdBy != owner && database.taskDao().allAssigneesOf(taskId).none {
+                it.userId == owner && it.assignedAt > (it.removedAt ?: Long.MIN_VALUE)
+            }) return@withContext
+        val inserted = database.notificationDao().insertIfAbsent(com.mango.core.database.entity.NotificationEntity(
+            id = "reminder:$taskId:$due", userId = owner, type = com.mango.core.model.NotificationType.TASK_REMINDER,
+            title = "Напоминание", body = task.title, conversationId = null, messageId = null, taskId = taskId,
+            readAt = null, createdAt = System.currentTimeMillis(),
+        ))
+        if (inserted == -1L || sessionManager.currentUserId() != owner) return@withContext
         post(
             id = taskId.hashCode(),
             channel = CHANNEL_REMINDERS,

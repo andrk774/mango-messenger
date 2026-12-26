@@ -279,6 +279,7 @@ private fun MangoApp(
             }
             composable(Routes.NOTIFICATIONS) {
                 NotificationsScreen(
+                    onBack = { navController.popBackStack() },
                     onConversation = { navController.navigate(Routes.conversation(it)) },
                     onTask = { navController.navigate(Routes.taskDetails(it)) },
                     modifier = Modifier.padding(padding),

@@ -19,6 +19,7 @@ import com.mango.backend.tasks.TaskEventsResponse
 import com.mango.backend.tasks.TasksResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import kotlinx.serialization.json.*
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
@@ -471,6 +472,32 @@ class TasksIntegrationTest : IntegrationTestBase() {
     }
 
     // ─────────────────────────── журнал событий ───────────────────────────
+
+    @Test
+    fun chatTaskNoticesFollowTheEditorAndCurrentMembership() = withApp { client ->
+        val (anna, boris, chat) = client.twoInChat()
+        val taskId = UUID.randomUUID()
+        val base: TaskDto = client.createTask(anna, taskId, "Релиз", conversationId = chat.id).body()
+        suspend fun feed(token: String) = client.get("/v1/notifications") {
+            bearerAuth(token)
+        }.body<JsonObject>().getValue("items").jsonArray.map { it.jsonObject }
+        assertEquals(1, feed(boris.accessToken).size)
+        assertTrue(feed(anna.accessToken).isEmpty())
+        client.patchTask(boris, taskId, base.version, mapOf("status" to "IN_PROGRESS"), time.now().toEpochMilli())
+        assertEquals(1, feed(boris.accessToken).size)
+        assertEquals("Релиз", feed(anna.accessToken).single().getValue("body").jsonPrimitive.content)
+        client.comment(boris, taskId, "c-1", "Готово")
+        assertEquals(2, feed(anna.accessToken).size)
+        val uid = client.me(boris).id
+        postgres.createConnection("").use { c ->
+            c.prepareStatement("UPDATE conversation_members SET left_at=now() WHERE conversation_id=? AND user_id=?").use {
+                it.setObject(1, chat.id)
+                it.setObject(2, uid)
+                assertEquals(1, it.executeUpdate())
+            }
+        }
+        assertTrue(feed(boris.accessToken).isEmpty())
+    }
 
     @Test
     fun `изменения задачи доходят до участников чата и не доходят до посторонних`() = withApp { client ->

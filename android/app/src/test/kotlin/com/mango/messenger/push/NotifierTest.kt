@@ -29,6 +29,26 @@ class NotifierTest {
     private val session = mockk<SessionManager>()
     private val notifier = Notifier(context, database, settings, session)
 
+    private fun activeAccount() {
+        coEvery { session.restore() } returns true
+        coEvery { session.currentUserId() } returns "owner"
+        coEvery { database.userDao().currentUserId() } returns "owner"
+        every { settings.settings } returns flowOf(UserSettings())
+    }
+
+    private fun reminder(due: Long? = System.currentTimeMillis()) {
+        activeAccount()
+        every { session.currentAccessToken() } returns "test-access"
+        coEvery { database.taskDao().findById("task") } returns mockk {
+            every { title } returns "Test reminder"
+            every { createdBy } returns "owner"
+            every { deletedAt } returns null
+            every { status } returns com.mango.core.model.TaskStatus.TODO
+            every { remindAt } returns due
+        }
+        notifier.createChannels()
+    }
+
     @Test
     fun `delayed message after logout does not access account data`() = runTest {
         coEvery { session.restore() } returns false
@@ -47,8 +67,7 @@ class NotifierTest {
 
     @Test
     fun `reminder for missing task does not create a generic notification`() = runTest {
-        coEvery { session.restore() } returns true
-        every { settings.settings } returns flowOf(UserSettings())
+        activeAccount()
         coEvery { database.taskDao().findById("old-task") } returns null
         notifier.showReminder("old-task")
         assertNoNotifications()
@@ -61,14 +80,7 @@ class NotifierTest {
 
     @Test
     fun `active session can display a reminder`() = runTest {
-        coEvery { session.restore() } returns true
-        every { session.currentAccessToken() } returns "test-access"
-        every { settings.settings } returns flowOf(UserSettings())
-        coEvery { database.taskDao().findById("task") } returns mockk {
-            every { title } returns "Test reminder"
-            every { remindAt } returns null
-        }
-        notifier.createChannels()
+        reminder()
         notifier.showReminder("task")
         val manager = context.getSystemService(NotificationManager::class.java)
         assertEquals(1, manager.activeNotifications.size)
@@ -76,14 +88,30 @@ class NotifierTest {
 
     @Test
     fun `session revoked while preparing reminder prevents posting`() = runTest {
-        coEvery { session.restore() } returns true
+        reminder()
         every { session.currentAccessToken() } returns null
-        every { settings.settings } returns flowOf(UserSettings())
-        coEvery { database.taskDao().findById("task") } returns mockk {
-            every { title } returns "Test reminder"
-            every { remindAt } returns null
-        }
-        notifier.createChannels()
+        notifier.showReminder("task")
+        assertNoNotifications()
+    }
+
+    @Test fun `cancelled and rescheduled reminders stay silent`() = runTest {
+        reminder(null)
+        notifier.showReminder("task")
+        reminder(System.currentTimeMillis() + 3600000)
+        notifier.showReminder("task")
+        assertNoNotifications()
+    }
+
+    @Test fun `replayed reminder does not notify twice`() = runTest {
+        reminder()
+        coEvery { database.notificationDao().insertIfAbsent(any()) } returns -1L
+        notifier.showReminder("task")
+        assertNoNotifications()
+    }
+
+    @Test fun `different local account cannot display a reminder`() = runTest {
+        reminder()
+        coEvery { database.userDao().currentUserId() } returns "another"
         notifier.showReminder("task")
         assertNoNotifications()
     }

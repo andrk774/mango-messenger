@@ -5,10 +5,18 @@
   const dialog = $('notices-inbox'),
     main = $('notices-main'),
     status = $('notices-status');
+  const headingCount = node('span', '', 'mn-count');
+  headingCount.hidden = true;
+  $('notices-title').append(headingCount);
   let seq = 0,
     screenMode = 'all',
     rows = [],
     more = false,
+    revision = 0,
+    paging = false,
+    updating = false,
+    unread = 0,
+    pendingRefresh = false,
     timer,
     owner = null,
     wantOpen = location.hash === '#notifications';
@@ -24,13 +32,18 @@
     b.onclick = async () => {
       if (b.disabled || asleep()) return;
       const who = owner;
+      const current = revision;
       b.disabled = true;
       try {
         await fn();
       } catch (e) {
-        if (owner === who) message(e.message || 'Не удалось выполнить действие.');
+        if (owner === who && revision === current) {
+          const detail = e.status ? e.message : 'Не удалось выполнить действие. Попробуйте ещё раз.';
+          if (dialog.open) message(detail);
+          else toast(detail);
+        }
       } finally {
-        b.disabled = false;
+        b.disabled = b.dataset.unavailable === 'true';
       }
     };
     return b;
@@ -40,82 +53,146 @@
     status.hidden = !text;
   }
   function mark(n) {
+    unread = n;
     badge.hidden = !n;
     badge.textContent = n > 99 ? '99+' : String(n);
+    headingCount.hidden = !n;
+    headingCount.textContent = badge.textContent;
+    headingCount.setAttribute('aria-label', 'Непрочитанных ' + n);
     bell.setAttribute('aria-label', n ? 'Уведомления, непрочитанных ' + n : 'Уведомления');
-    $('notices-read').disabled = !n;
+    $('notices-read').hidden = !n || screenMode === 'settings';
+    $('notices-read').disabled = updating || paging;
+    bell.title = bell.getAttribute('aria-label');
   }
-  function hide() {
-    clearTimeout(timer);
-    owner = null;
+  function resetView() {
     seq++;
-    if (dialog.open) dialog.close();
-    rows = [];
+    revision++;
+    paging = updating = pendingRefresh = false;
+    clearTimeout(timer);
     more = false;
+    rows = [];
     main.replaceChildren();
-    mark(0);
+    main.removeAttribute('aria-busy');
     message('');
   }
-  async function action(action, id) {
-    const who = owner;
-    await api('/notifications/actions', { action, id });
-    if (owner !== who) return;
-    if (action === 'read' || action === 'readAll')
-      rows.forEach((item) => {
-        if (!id || item.id === id) item.read = true;
-      });
-    if (action === 'remove') rows = rows.filter((item) => item.id !== id);
-    if (action === 'clearRead') rows = rows.filter((item) => !item.read);
-    if (screenMode === 'unread') rows = rows.filter((item) => !item.read);
-    if (dialog.open && screenMode !== 'settings') paint();
-    await load();
+  function hide() {
+    owner = null;
+    resetView();
+    if (dialog.open) dialog.close();
+    mark(0);
+  }
+  async function action(verb, id) {
+    if (updating || paging || asleep()) return false;
+    const current = revision;
+    updating = true;
+    seq++;
+    mark(unread);
+    try {
+      const { changed } = await api('/notifications/actions', { action: verb, id });
+      if (current !== revision || !dialog.open || asleep()) {
+        schedule();
+        return false;
+      }
+      const selected = rows.find((item) => item.id === id);
+      if (verb === 'read' || verb === 'readAll') {
+        rows.forEach((item) => {
+          if (!id || item.id === id) item.read = true;
+        });
+      }
+      if (verb === 'remove') rows = rows.filter((item) => item.id !== id);
+      if (verb === 'clearRead') rows = rows.filter((item) => !item.read);
+      if (screenMode === 'unread') rows = rows.filter((item) => !item.read);
+      if (verb === 'readAll') mark(0);
+      else if (verb === 'read' || (verb === 'remove' && !selected?.read)) mark(Math.max(0, unread - changed));
+      if (!rows.length) more = false;
+      message('');
+      paint();
+      schedule();
+      return true;
+    } finally {
+      if (current === revision) {
+        updating = false;
+        mark(unread);
+        if (pendingRefresh) schedule();
+      }
+    }
   }
   async function visit(item) {
+    if (updating || paging) return;
+    const current = revision;
+    if (item.conversationId && sending) {
+      message('Дождитесь отправки сообщения.');
+      return;
+    }
     const who = owner;
-    if (!item.read) await action('read', item.id);
-    if (who !== owner || asleep()) return;
-    if (item.conversationId) {
-      const chat =
-        chats.find((c) => c.id === item.conversationId) ||
-        (await api('/conversations/' + item.conversationId));
-      if (who !== owner) return;
+    const chat =
+      item.conversationId &&
+      (chats.find((c) => c.id === item.conversationId) ||
+        (await api('/conversations/' + item.conversationId)));
+    if (current !== revision || !dialog.open || asleep()) return;
+    if (!item.read && !(await action('read', item.id))) return;
+    if (current !== revision || !dialog.open || asleep()) return;
+    if (chat) {
       dialog.close();
       showScreen('chats');
       await openChat(chat);
     } else if (item.taskId) {
       dialog.close();
       showScreen('tasks');
-      await taskDetails(item.taskId);
+      loadTasks().catch(() => {
+        if (owner === who && screen === 'tasks') toast('Не удалось обновить список задач.');
+      });
+      try {
+        await taskDetails(item.taskId);
+      } catch (e) {
+        const modal = $('modal');
+        if (owner === who && modal.open && modal.dataset.task === item.taskId) {
+          modal.close();
+          toast(e.status ? e.message : 'Не удалось открыть задачу. Попробуйте ещё раз.');
+        }
+      }
     }
   }
   function renderRow(item) {
     const row = node('article', undefined, 'mn-entry' + (item.read ? '' : ' mn-new'));
+    row.dataset.id = item.id;
     const open = control('', () => visit(item), 'mn-open');
     const avatar = node(
       'span',
       item.official ? 'M' : item.taskId ? '✓' : Array.from(item.title.trim())[0]?.toUpperCase() || '•',
       'mn-avatar',
     );
+    avatar.setAttribute('aria-hidden', 'true');
     const text = node('span', undefined, 'mn-text');
     const title = node('strong', item.title);
     if (item.official) {
       avatar.classList.add('mn-brand');
       const check = node('span', '✓', 'mn-official');
+      check.setAttribute('role', 'img');
       check.setAttribute('aria-label', 'Официальное уведомление');
       title.append(check);
     }
     const date = new Date(item.createdAt);
-    const stamp = node(
-      'time',
-      date.toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
-    );
+    const today = new Date();
+    const day =
+      date.toDateString() === today.toDateString()
+        ? {}
+        : {
+            day: 'numeric',
+            month: 'short',
+            year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric',
+          };
+    const stamp = node('time', date.toLocaleString('ru-RU', { ...day, hour: '2-digit', minute: '2-digit' }));
+    stamp.title = date.toLocaleString('ru-RU');
     stamp.dateTime = item.createdAt;
     const detail = node('span', item.body, 'mn-body');
-    text.append(title, detail, stamp);
+    text.append(title, stamp, detail);
+    if (!item.read) row.setAttribute('aria-label', 'Непрочитанное уведомление');
+    if (!item.conversationId && !item.taskId) open.disabled = item.read;
     open.append(avatar, text);
     const actions = node('div', undefined, 'mn-actions');
-    if (!item.read) actions.append(control('Прочитать', () => action('read', item.id)));
-    const remove = control('Убрать', () => action('remove', item.id));
+    if (!item.read) actions.append(control('Прочитать', () => action('read', item.id), 'mn-read'));
+    const remove = control('Убрать', () => action('remove', item.id), 'mn-remove');
     remove.title = 'Убрать только из уведомлений';
     actions.append(remove);
     row.append(open, actions);
@@ -123,23 +200,31 @@
   }
   function paint() {
     const keep = main.scrollTop;
+    const focus = document.activeElement;
+    const index = [...main.querySelectorAll('.mn-entry')].indexOf(focus?.closest('.mn-entry'));
+    const moreFocused = focus?.classList.contains('mn-more');
+    const count = main.querySelectorAll('.mn-entry').length;
     main.replaceChildren();
     if (!rows.length) {
       const empty = node('div', undefined, 'mn-empty');
+      const icon = node('span', screenMode === 'unread' ? '✓' : '');
+      if (screenMode !== 'unread') icon.append(bell.querySelector('svg').cloneNode(true));
+      icon.setAttribute('aria-hidden', 'true');
       empty.append(
-        node('span', '✓'),
+        icon,
         node('strong', screenMode === 'unread' ? 'Всё прочитано' : 'Уведомлений пока нет'),
-        node('p', 'Здесь появятся сообщения, задачи и новости Mango.'),
+        node(
+          'p',
+          screenMode === 'unread'
+            ? 'Новые уведомления появятся здесь.'
+            : 'Здесь появятся сообщения, задачи и новости Mango.',
+        ),
       );
       main.append(empty);
     }
-    for (const read of [false, true]) {
-      const entries = rows.filter((r) => r.read === read);
-      if (!entries.length) continue;
-      main.append(node('h3', read ? 'Просмотренные' : 'Новые'));
-      for (const item of entries) main.append(renderRow(item));
-    }
-    if (more) main.append(control('Показать ещё', () => load(true), 'mn-wide'));
+    // Keep the server order, so older unread entries never jump above the current page.
+    for (const item of rows) main.append(renderRow(item));
+    if (more) main.append(control('Показать ещё', () => load(true), 'mn-wide mn-more'));
     if (rows.some((item) => item.read))
       main.append(
         control(
@@ -152,39 +237,77 @@
         ),
       );
     main.scrollTop = keep;
+    if (index >= 0 || moreFocused) {
+      const next = main.querySelectorAll('.mn-open')[Math.min(moreFocused ? count : index, rows.length - 1)];
+      (next || dialog.querySelector('[aria-pressed=true]')).focus({ preventScroll: !moreFocused });
+    }
   }
-  async function load(next = false) {
+  async function load(next = false, force = false) {
     if (asleep() || (dialog.open && screenMode === 'settings')) return;
-    const run = ++seq,
-      opened = dialog.open && screenMode !== 'settings';
+    if (paging || updating) {
+      pendingRefresh = true;
+      return;
+    }
+    // An immediate reset covers the queued background refresh too.
+    if (force) clearTimeout(timer);
+    const run = ++seq;
+    const opened = dialog.open;
     const params = new URLSearchParams();
-    if (next && rows.length) params.set('before', rows[rows.length - 1].id);
+    if (!opened) params.set('countOnly', 'true');
+    if (next && rows.length) params.set('before', rows.at(-1).id);
     if (opened && screenMode === 'unread') params.set('unread', 'true');
+    pendingRefresh = false;
+    paging = next;
+    if (opened) main.setAttribute('aria-busy', 'true');
     try {
       const data = await api('/notifications?' + params);
       if (run !== seq || asleep()) return;
       mark(data.unread);
-      if (!opened || !dialog.open || screenMode === 'settings') return;
+      if (!opened || !dialog.open) return;
       message('');
-      if (!next && rows.length > 30 && main.scrollTop > 0) {
-        if (data.items[0]?.id !== rows[0]?.id) {
+      if (!next && !force && rows.length && (main.scrollTop > 0 || rows.length > data.items.length)) {
+        // Never collapse a paginated list during automatic refresh or after a row action.
+        if (
+          JSON.stringify(data.items) !== JSON.stringify(rows.slice(0, data.items.length)) ||
+          (!data.hasMore && rows.length > data.items.length)
+        ) {
           message('Лента обновилась.');
-          status.append(
-            control('Показать', () => {
-              main.scrollTop = 0;
-              return load();
-            }),
-          );
+          status.append(control('Показать', () => load(false, true)));
         }
         return;
       }
+      if (
+        !next &&
+        !force &&
+        rows.length &&
+        more === data.hasMore &&
+        JSON.stringify(data.items) === JSON.stringify(rows)
+      )
+        return;
+      if (force) main.scrollTop = 0;
       rows = next ? [...rows, ...data.items] : data.items;
       more = data.hasMore;
       paint();
-    } catch {
-      if (run !== seq || !opened) return;
+    } catch (e) {
+      if (run !== seq || !opened || !dialog.open) return;
+      if (next && e.status === 409) {
+        // The cursor notification was removed on another device.
+        paging = false;
+        const current = revision;
+        await load(false, true);
+        if (current === revision && dialog.open && status.hidden)
+          message('Список изменился. Показываем последние уведомления.');
+        return;
+      }
       message('Не удалось получить уведомления.');
-      status.append(control('Повторить', () => load(next)));
+      status.append(control('Повторить', () => load(next, force)));
+    } finally {
+      if (run === seq) {
+        paging = false;
+        mark(unread);
+        main.removeAttribute('aria-busy');
+        if (pendingRefresh) schedule();
+      }
     }
   }
   function schedule() {
@@ -195,6 +318,7 @@
   function checkbox(title, checked) {
     const input = node('input');
     input.type = 'checkbox';
+    input.setAttribute('role', 'switch');
     input.checked = checked;
     const label = node('label', undefined, 'mn-choice');
     label.append(node('span', title), input);
@@ -228,18 +352,24 @@
       if (who !== owner || !container.isConnected) return;
       const worker = await navigator.serviceWorker.getRegistration('/web/');
       let sub = await worker?.pushManager.getSubscription();
+      if (who !== owner || !container.isConnected) return;
       let on = !!sub && binding.enabled && Notification.permission === 'granted';
       const toggle = control(
         '',
         async () => {
-          if (on) {
+          if (on || (binding.enabled && Notification.permission === 'denied')) {
             await api('/notifications/web-push', { enabled: false });
-            if (sub) await sub.unsubscribe();
-            sub = null;
+            binding.enabled = false;
             on = false;
+            update();
+            // Removing this session's binding already stops sends if the browser cannot unsubscribe.
+            if (sub && who === owner) await sub.unsubscribe().catch(() => {});
+            sub = null;
           } else {
             const grant = await Notification.requestPermission();
+            if (who !== owner || !container.isConnected) return;
             if (grant !== 'granted') {
+              update();
               note.textContent = 'Разрешите уведомления для этого сайта в настройках браузера.';
               return;
             }
@@ -254,8 +384,9 @@
                 userVisibleOnly: true,
                 applicationServerKey: key,
               }));
-            if (who !== owner) return;
+            if (who !== owner || !container.isConnected) return;
             await api('/notifications/web-push', { enabled: true, endpoint: sub.endpoint });
+            binding.enabled = true;
             on = true;
           }
           update();
@@ -263,8 +394,12 @@
         'mn-wide',
       );
       function update() {
-        toggle.disabled = !on && Notification.permission === 'denied';
-        toggle.textContent = on ? 'Отключить на этом устройстве' : 'Включить в браузере';
+        const denied = Notification.permission === 'denied';
+        toggle.disabled = !binding.enabled && denied;
+        toggle.dataset.unavailable = String(toggle.disabled);
+        toggle.textContent =
+          on || (binding.enabled && denied) ? 'Отключить на этом устройстве' : 'Включить в браузере';
+        container.classList.toggle('mn-enabled', on);
         note.textContent = on
           ? 'Подписка активна. Текст остаётся внутри Messenger.'
           : Notification.permission === 'denied'
@@ -274,7 +409,18 @@
       update();
       container.append(toggle);
     } catch {
+      if (who !== owner || !container.isConnected) return;
       note.textContent = 'Браузерная подписка временно недоступна.';
+      container.append(
+        control(
+          'Проверить ещё раз',
+          () => {
+            container.replaceChildren(node('h3', 'На этом устройстве'));
+            return managePush(container, who);
+          },
+          'mn-wide',
+        ),
+      );
     }
   }
   async function settings() {
@@ -312,6 +458,7 @@
       end.append(to);
       const zone = node('select');
       const local = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      let useDeviceZone = !data.quiet && data.zone === 'UTC';
       for (const name of new Set([
         data.zone,
         local,
@@ -322,59 +469,82 @@
       }
       zone.value = data.zone;
       zone.setAttribute('aria-label', 'Часовой пояс');
+      const zoneField = node('label', 'Часовой пояс', 'mn-zone');
+      zoneField.append(zone);
       const sync = () => {
-        range.hidden = zone.hidden = !fields.quiet.checked;
+        range.hidden = zoneField.hidden = !fields.quiet.checked;
+        from.disabled = to.disabled = zone.disabled = !fields.quiet.checked;
+        to.setCustomValidity(
+          fields.quiet.checked && to.value === from.value ? 'Укажите разное время начала и окончания.' : '',
+        );
       };
       fields.quiet.onchange = () => {
-        if (fields.quiet.checked && !data.quiet) zone.value = local;
+        if (fields.quiet.checked && useDeviceZone) {
+          zone.value = local;
+          useDeviceZone = false;
+        }
         sync();
       };
+      from.oninput = to.oninput = sync;
       range.append(start, end);
       const save = node('button', 'Сохранить настройки', 'mn-save');
       save.type = 'submit';
-      form.append(range, zone, save);
+      form.append(range, zoneField, save);
+      form.oninput = () => message('');
       sync();
       form.onsubmit = async (e) => {
         e.preventDefault();
+        if (save.disabled || who !== owner) return;
         save.disabled = true;
+        for (const input of form.elements) input.disabled = true;
+        save.textContent = 'Сохраняем…';
         try {
           const values = Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, f.checked]));
-          await api('/notifications/settings', {
+          // A hidden, incomplete time field must not block switching quiet hours off.
+          const startTime = minute(from),
+            endTime = minute(to);
+          const validHours = Number.isFinite(startTime) && Number.isFinite(endTime) && startTime !== endTime;
+          const saved = await api('/notifications/settings', {
             ...values,
-            from: minute(from),
-            to: minute(to),
+            from: validHours ? startTime : data.from,
+            to: validHours ? endTime : data.to,
             zone: zone.value,
           });
+          Object.assign(data, saved);
+          if (!validHours) {
+            from.value = timeOf(data.from).value;
+            to.value = timeOf(data.to).value;
+          }
           if (owner === who && form.isConnected) {
             message('Настройки сохранены');
             main.scrollTop = 0;
           }
         } catch (e) {
-          if (owner === who) message(e.message);
+          if (owner === who && form.isConnected)
+            message(e.status ? e.message : 'Не удалось сохранить настройки. Повторите попытку.');
         } finally {
-          save.disabled = false;
+          for (const input of form.elements) input.disabled = false;
+          save.textContent = 'Сохранить настройки';
+          sync();
         }
       };
       main.replaceChildren(browser, form);
       void managePush(browser, who);
     } catch {
-      if (owner === who && dialog.open && screenMode === 'settings') {
+      if (owner === who && version === seq && dialog.open && screenMode === 'settings') {
         message('Не удалось загрузить настройки');
         status.append(control('Повторить', settings));
       }
     }
   }
   function choose(mode) {
+    resetView();
     screenMode = mode;
-    seq++;
-    rows = [];
-    more = false;
-    main.replaceChildren();
     main.scrollTop = 0;
     message('Загрузка…');
     for (const b of dialog.querySelectorAll('[data-inbox]'))
       b.setAttribute('aria-pressed', String(mode === b.dataset.inbox));
-    $('notices-read').hidden = mode === 'settings';
+    mark(unread);
     if (mode === 'settings') void settings();
     else void load();
   }
@@ -384,7 +554,11 @@
       return;
     }
     wantOpen = false;
-    if (!dialog.open) dialog.showModal();
+    if (dialog.open) {
+      schedule();
+      return;
+    }
+    dialog.showModal();
     bell.setAttribute('aria-expanded', 'true');
     choose('all');
   }
@@ -396,33 +570,50 @@
     if (me.id !== owner) {
       hide();
       owner = me.id;
-      void load();
+      if (!wantOpen) void load();
     }
     if (wantOpen) open();
   }
-  for (const b of dialog.querySelectorAll('[data-inbox]')) b.onclick = () => choose(b.dataset.inbox);
-  $('notices-read').onclick = () =>
-    action('readAll').catch(() => message('Не удалось отметить уведомления.'));
+  for (const b of dialog.querySelectorAll('[data-inbox]'))
+    b.onclick = () => {
+      if (b.dataset.inbox !== screenMode) choose(b.dataset.inbox);
+    };
+  $('notices-read').onclick = () => {
+    const current = revision;
+    action('readAll').catch(() => {
+      if (current === revision) message('Не удалось отметить уведомления.');
+    });
+  };
   $('notices-close').onclick = () => dialog.close();
   dialog.addEventListener('close', () => {
-    seq++;
+    if (dialog.open) return;
+    resetView();
     screenMode = 'all';
     bell.setAttribute('aria-expanded', 'false');
-    main.replaceChildren();
-    rows = [];
+    if (location.hash === '#notifications') {
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+    schedule();
   });
   dialog.addEventListener('click', (e) => {
     if (e.target === dialog && e.clientX < dialog.getBoundingClientRect().left) dialog.close();
   });
   bell.onclick = open;
+  window.addEventListener('hashchange', () => {
+    if (location.hash === '#notifications') open();
+    else wantOpen = false;
+  });
   new MutationObserver(session).observe($('app'), { attributes: true, attributeFilter: ['hidden'] });
-  window.addEventListener('spaces-signout', hide);
+  window.addEventListener('spaces-signout', () => {
+    wantOpen = false;
+    hide();
+  });
   window.addEventListener('mango-inbox-change', schedule);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) schedule();
   });
   setInterval(() => {
-    if (!document.hidden && !dialog.open) schedule();
+    if (!document.hidden) schedule();
   }, 45000);
   navigator.serviceWorker?.addEventListener('message', (event) => {
     if (event.data?.type === 'open-mango-inbox') open();

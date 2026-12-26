@@ -67,6 +67,12 @@ internal class NoticeWebPush(
     suspend fun subscribe(session: UUID, endpoint: String?) {
         endpoint?.let { destination(it) }
         db.transaction { c ->
+            // A duplicate enable request must not discard a queued notification.
+            c.queryOne("SELECT id FROM sessions WHERE id=? FOR UPDATE",session) { it.uuid("id") }
+                ?: throw AppException.Conflict("Сессия изменилась. Войдите заново.")
+            if (endpoint != null && c.queryOne(
+                    "SELECT 1 FROM notice_subscription WHERE session_id=? AND endpoint=?",session,endpoint
+                ) { true } == true) return@transaction
             c.update("DELETE FROM notice_subscription WHERE session_id=?",session)
             if (endpoint!=null) {
                 // Possession of the full unguessable endpoint is required to rebind after login/rotation.
@@ -96,7 +102,7 @@ internal class NoticeWebPush(
     internal suspend fun sendOne(): Boolean {
         val work = db.transaction { c ->
             val row = c.queryOne("""SELECT w.subscription,w.notification_id,b.endpoint,w.attempts,
-                (n.read_at IS NULL AND n.created_at>now()-interval '15 minutes' AND n.user_id=s.user_id
+                (n.read_at IS NULL AND n.created_at>now()-interval '15 minutes' AND n.user_id=s.user_id AND $VISIBLE_NOTICE
                  AND s.expires_at>now() AND s.revoked_at IS NULL AND $NOTICE_AUDIENCE
                  AND notice_push_allowed(u.id,COALESCE(n.payload->>'kind','chats'))
                  AND (n.conversation_id IS NULL OR EXISTS(SELECT FROM conversation_members m

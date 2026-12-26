@@ -211,6 +211,60 @@ async function run() {
   assert.equal(await page.evaluate(()=>window.mangoAdminSession('revoked-token')),false);
   assert(await page.locator('#workspace').isHidden());
   await page.unroute('**/v1/admin/me');
+  if (process.argv.includes('--notifications-only')) {
+    const sample = Array.from({length: 68}, (_, i) => ({
+      id: String(i), title: 'Уведомление ' + i, body: 'Тест <img src=x>', official: false,
+      read: false, createdAt: new Date(Date.now() - i * 60000).toISOString()
+    }));
+    let lostCursor = false;
+    await page.route('**/v1/notifications**', async route => {
+      const req = route.request(), url = new URL(req.url()), query = url.searchParams;
+      if (req.method() === 'POST') {
+        const {id, action} = req.postDataJSON();
+        const target = sample.find(x => x.id === id);
+        if (action === 'read') target.read = true;
+        if (action === 'remove') sample.splice(sample.indexOf(target), 1);
+        return route.fulfill({json: {changed: 1}});
+      }
+      const unread = sample.filter(x => !x.read).length;
+      if (query.get('countOnly') === 'true') return route.fulfill({json: {unread}});
+      if (query.has('before') && lostCursor) {
+        lostCursor = false;
+        return route.fulfill({status: 409, json: {message: 'Курсор устарел'}});
+      }
+      const start = sample.findIndex(x => x.id === query.get('before')) + 1;
+      const list = sample.slice(start).filter(x => !query.has('unread') || !x.read);
+      return route.fulfill({json: {unread, items: list.slice(0, 30), hasMore: list.length > 30}});
+    });
+    await page.setViewportSize({width: 320, height: 760});
+    await page.emulateMedia({colorScheme: 'dark'});
+    await page.goto(base + '/web/#notifications');
+    await login(page, '#auth-form');
+    const rows = page.locator('.mn-entry');
+    const expectRows = n => page.waitForFunction(n => document.querySelectorAll('.mn-entry').length === n, n);
+    await expectRows(30);
+    assert.equal(await rows.locator('img').count(), 0);
+    assert(await page.locator('#notices-main').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await page.locator('.mn-more').click();
+    await expectRows(60);
+    await rows.nth(39).getByText('Прочитать', {exact:true}).click();
+    await page.locator('#notices-total').filter({hasText:'67'}).waitFor({state:'attached'});
+    await rows.nth(45).getByText('Убрать', {exact:true}).click();
+    await expectRows(59);
+    await page.locator('.mn-more').click();
+    await expectRows(67);
+    await page.locator('[data-inbox=unread]').click();
+    await expectRows(30);
+    lostCursor = true;
+    await page.locator('.mn-more').click();
+    await page.locator('#notices-status').filter({hasText:'Список изменился'}).waitFor();
+    await expectRows(30);
+    await page.locator('#notices-close').click();
+    assert.deepEqual(violations, []);
+    console.log('PASS notification pages, read, remove, expired cursor, escaped text and mobile layout');
+    return;
+  }
+
   if(process.argv.includes('--incoming-calls-only')){
     let active=[],joined=[],polls=0;
     await page.route('**/v1/calls/active',r=>{polls++;return r.fulfill({json:{items:active}});});

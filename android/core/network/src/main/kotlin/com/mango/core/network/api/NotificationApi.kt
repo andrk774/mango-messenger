@@ -40,7 +40,13 @@ data class NoticePreferences(
     val zone: String,
 )
 
+@Serializable
+data class NoticeCount(val unread: Int)
+
 interface NotificationApi {
+    @GET("v1/notifications?countOnly=true")
+    suspend fun unreadCount(): NoticeCount
+
     @GET("v1/notifications")
     suspend fun inbox(@Query("before") before: String?, @Query("unread") unread: Boolean): NoticePage
 
@@ -53,3 +59,11 @@ interface NotificationApi {
     @POST("v1/notifications/settings")
     suspend fun save(@Body settings: NoticePreferences): NoticePreferences
 }
+
+/** Another device cleared this page's cursor. Keep Retrofit out of the UI module. */
+suspend fun NotificationApi.nextPage(before: String?, unread: Boolean): NoticePage? =
+    try {
+        inbox(before, unread)
+    } catch (e: retrofit2.HttpException) {
+        if (before != null && e.code() == 409) null else throw e
+    }
