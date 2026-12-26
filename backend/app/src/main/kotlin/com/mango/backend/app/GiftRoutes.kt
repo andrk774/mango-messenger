@@ -24,6 +24,23 @@ import javax.imageio.ImageIO
  val note:String="", val anonymous:Boolean=false, val displayed:Boolean=false,
 )
 @Serializable data class GiftDraft(val id:String,val name:String,val prompt:String)
+/** A gift action addresses one instance. Keep the canonical GiftAction unchanged:
+ * old clients omit quantity, and retries compare stored serialized requests. */
+private fun JsonObject.giftAction(): GiftAction {
+    if (containsKey("quantity") && get("quantity") != JsonPrimitive(1)) {
+        throw AppException.BadRequest("За одну операцию можно выбрать только один подарок")
+    }
+    val price = get("price")
+    if (price != null && (price !is JsonPrimitive || price.isString || price.content.toLongOrNull() == null)) {
+        throw AppException.BadRequest("Укажите цену целым числом баллов")
+    }
+    return try {
+        ApiJson.decodeFromJsonElement<GiftAction>(this)
+    } catch (_: kotlinx.serialization.SerializationException) {
+        throw AppException.BadRequest("Проверьте данные операции с подарком")
+    }
+}
+
 private fun giftId(value:String?)=value?.toUuidOrNull()?:throw AppException.BadRequest("Некорректный идентификатор подарка")
 private fun giftUser(c:Connection,id:UUID) {
  if(c.queryOne("SELECT email_verified FROM users WHERE id=? AND deleted_at IS NULL",id){it.getBoolean(1)}!=true || c.isBlocked(id))
@@ -181,7 +198,7 @@ fun Route.giftRoutes(db:Database) {
     call.response.headers.append("Cache-Control","no-store");call.respond(service.list(callerIdentity().userId,owner,call.request.queryParameters["market"]=="true",offset))}
    get("/{id}/history") {call.response.headers.append("Cache-Control","no-store");call.respond(service.history(callerIdentity().userId,giftId(call.parameters["id"])))}
    get("/art/{id}") {call.response.headers.append("Cache-Control","no-store");call.respondBytes(service.image(callerIdentity().userId,giftId(call.parameters["id"])),ContentType.Image.PNG)}
-   post("/actions") {call.respond(service.act(callerIdentity().userId,call.receive()))}
+   post("/actions") {call.respond(service.act(callerIdentity().userId,call.receive<JsonObject>().giftAction()))}
    post("/generate") {call.respond(service.generate(callerIdentity().userId,call.receive()))}
   }
  }

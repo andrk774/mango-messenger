@@ -98,4 +98,76 @@ class GiftIntegrationTest:IntegrationTestBase() {
   client.newUser("failed@example.com","failed");balance("failed",200);var calls=0;val s=GiftService(database){_,_->calls++;throw AppException.Unavailable("Provider unavailable")};val draft=GiftDraft(UUID.randomUUID().toString(),"Test","Test gift")
   assertFailsWith<AppException.Unavailable>{s.generate(uid("failed"),draft)};assertFailsWith<AppException.Conflict>{s.generate(uid("failed"),draft)};assertEquals(1,calls);assertEquals(200,points("failed"))
  }
+
+    @Test fun singleGiftUsesIntegerValuesAndPreservesOldRetries() = withApp { client ->
+        val user = client.newUser("unit@example.com", "unitbuyer")
+        balance("unitbuyer", 500)
+        val request = action("SEND", price=100).copy(designId=star, recipient="unitbuyer")
+        val body = ApiJson.encodeToJsonElement(request).jsonObject
+        suspend fun submit(value: JsonObject) = client.post("/v1/gifts/actions") {
+            bearerAuth(user.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody(value)
+        }
+        for (quantity in listOf(JsonPrimitive(-1), JsonPrimitive(0), JsonPrimitive(2),
+                JsonPrimitive(99999), JsonPrimitive("1"), JsonPrimitive(1.5), JsonNull)) {
+            assertEquals(HttpStatusCode.BadRequest, submit(JsonObject(body + ("quantity" to quantity))).status)
+        }
+        for (price in listOf(JsonPrimitive("100"), JsonPrimitive(100.2), JsonNull)) {
+            assertEquals(HttpStatusCode.BadRequest, submit(JsonObject(body + ("price" to price))).status)
+        }
+        assertEquals(500L, points("unitbuyer"))
+        assertTrue(GiftService(database).list(uid("unitbuyer"), null, false, 0).isEmpty())
+        val legacy = submit(body)
+        assertEquals(HttpStatusCode.OK, legacy.status)
+        val retry = submit(JsonObject(body + ("quantity" to JsonPrimitive(1))))
+        assertEquals(HttpStatusCode.OK, retry.status)
+        assertEquals(legacy.body<JsonObject>(), retry.body<JsonObject>())
+        assertEquals(400L, points("unitbuyer"))
+        assertEquals(1, GiftService(database).list(uid("unitbuyer"), null, false, 0).size)
+    }
+
+    @Test fun catalogRevisionPreservesBalanceAndInventory() = withApp { client ->
+        client.newUser("keeper@example.com", "keeper")
+        val owner = uid("keeper")
+        balance("keeper", 500)
+        val service = GiftService(database)
+        val selection = action("SEND", price=110).copy(designId=star, recipient="keeper")
+        assertFailsWith<AppException.Conflict> { service.act(owner, selection) }
+        assertEquals(500L, points("keeper"))
+        assertTrue(service.list(owner, null, false, 0).isEmpty())
+        service.act(owner, selection.copy(price=100))
+        assertEquals(400L, points("keeper"))
+        assertEquals(1, service.list(owner, null, false, 0).size)
+    }
+
+    @Test fun listingRangeAndOfferConfirmationAreEnforced() = withApp { client ->
+        for (name in listOf("seller","visitor")) {
+            client.newUser("$name@example.com", name)
+            balance(name, 500)
+        }
+        val seller = uid("seller")
+        val visitor = uid("visitor")
+        val service = GiftService(database)
+        val gift = service.act(seller, action("SEND",price=100).copy(designId=star,recipient="seller"))["giftId"]!!.jsonPrimitive.content
+        for (amount in listOf(-1L, 0L, 1_000_001L)) {
+            assertFailsWith<AppException.BadRequest> { service.act(seller, action("LIST", gift, amount)) }
+            assertTrue(service.list(seller, null, true, 0).isEmpty())
+        }
+        for (amount in listOf(1L, 1_000_000L)) {
+            service.act(seller, action("LIST", gift, amount))
+            service.act(seller, action("UNLIST", gift))
+        }
+        service.act(seller, action("LIST", gift, 200L))
+        val listing = service.list(seller,null,true,0).single().jsonObject["listingId"]!!.jsonPrimitive.content
+        val confirmation = action("BUY",gift,180L).copy(listingId=listing)
+        assertFailsWith<AppException.Conflict> { service.act(visitor, confirmation) }
+        assertEquals(400L, points("seller"))
+        assertEquals(500L, points("visitor"))
+        assertEquals(1, service.list(seller, null, false, 0).size)
+        assertTrue(service.list(visitor, null, false, 0).isEmpty())
+        service.act(visitor, confirmation.copy(price=200L))
+        assertEquals(600L, points("seller"))
+        assertEquals(300L, points("visitor"))
+    }
 }

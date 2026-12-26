@@ -26,4 +26,22 @@ class ProfileIntegrationTest : IntegrationTestBase() {
         assertEquals(HttpStatusCode.BadRequest,edit(first.accessToken,"newusername",bio="x".repeat(281)).status)
         assertEquals(HttpStatusCode.Unauthorized,client.patch("/v1/users/me") {contentType(ContentType.Application.Json);setBody("{}")}.status)
     }
+
+    @Test fun publicUserFieldsRemainMinimal() = withApp { client ->
+        val user = client.newUser("guest@example.com", "guestuser")
+        client.newUser("contact@example.com", "frienduser", displayName="Contact Person")
+        val result = client.get("/v1/users/search?q=frienduser") { bearerAuth(user.accessToken) }.body<JsonObject>()
+        val row = result["items"]!!.jsonArray.single().jsonObject
+        assertEquals("frienduser", row["username"]!!.jsonPrimitive.content)
+        assertTrue(row.keys.containsAll(setOf("id","username","displayName")))
+        assertTrue(row.keys.all { it in setOf("id","username","displayName","avatarUrl") })
+    }
+
+    @Test fun pushRegistrationShowsOnlyPublicFields() = withApp { client ->
+        val user = client.newUser("reader@example.com", "reader")
+        val settings = client.get("/v1/notifications/web-push") { bearerAuth(user.accessToken) }.body<JsonObject>()
+        assertEquals(setOf("key", "enabled"), settings.keys)
+        assertFalse(settings["enabled"]!!.jsonPrimitive.boolean)
+        assertTrue(settings["key"]!!.jsonPrimitive.content.isNotBlank())
+    }
 }
