@@ -78,6 +78,15 @@ interface UserDao {
 
 @Dao
 interface NotificationDao {
+    @Query("UPDATE notifications SET read_at=:now WHERE user_id=:owner AND read_at IS NULL")
+    suspend fun readInbox(owner: String, now: Long)
+
+    @Query("DELETE FROM notifications WHERE user_id=:owner AND read_at IS NOT NULL")
+    suspend fun clearReadInbox(owner: String)
+
+    @Query("DELETE FROM notifications WHERE user_id=:owner AND id=:id")
+    suspend fun removeFromInbox(owner: String, id: String)
+
     @androidx.room.Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(notification: NotificationEntity)
 

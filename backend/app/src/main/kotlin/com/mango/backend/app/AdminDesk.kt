@@ -102,7 +102,7 @@ private fun Connection.findUsers(search: DeskSearch): List<JsonObject> {
              CROSS JOIN LATERAL (SELECT mango_effective_role(u.id::text,
                  COALESCE(s.role,'USER'),'OWNER','USER') AS service_role) r
              CROSS JOIN (SELECT lower(?::text) AS term) q
-            WHERE u.deleted_at IS NULL AND $condition
+            WHERE u.deleted_at IS NULL AND NOT EXISTS(SELECT FROM notice_sender ns WHERE ns.uid=u.id) AND $condition
               AND (q.term='' OR strpos(lower(u.email::text),q.term)>0
                    OR strpos(lower(u.username::text),q.term)>0 OR strpos(lower(u.display_name),q.term)>0
                    OR u.id::text=q.term)

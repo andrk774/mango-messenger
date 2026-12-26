@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
@@ -33,8 +32,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.clickable
 
 data class ContactsUiState(
     val query: String = "",
@@ -109,50 +106,6 @@ fun ContactsScreen(
                         )
                         HorizontalDivider(Modifier.padding(start = 68.dp))
                     }
-                }
-            }
-        }
-    }
-}
-
-@HiltViewModel
-class NotificationsViewModel @Inject constructor(private val database: com.mango.core.database.MangoDatabase) : ViewModel() {
-    val items = database.notificationDao().observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    fun read(id: String) { viewModelScope.launch { database.notificationDao().markRead(listOf(id), System.currentTimeMillis()) } }
-    fun readAll() { viewModelScope.launch { database.notificationDao().markAllRead(System.currentTimeMillis()) } }
-}
-
-@Composable
-fun NotificationsScreen(
-    onConversation: (String) -> Unit,
-    onTask: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    viewModel: NotificationsViewModel = hiltViewModel(),
-) {
-    val items by viewModel.items.collectAsStateWithLifecycle()
-    Scaffold(
-        modifier = modifier,
-        topBar = { MangoTopAppBar(title = "Уведомления", actions = {
-            androidx.compose.material3.TextButton(onClick = viewModel::readAll) { androidx.compose.material3.Text("Прочитать все") }
-        }) },
-    ) { padding ->
-        Column(Modifier.padding(padding)) {
-            if (items.isEmpty()) EmptyState(
-                icon = Icons.Outlined.Notifications,
-                title = "Уведомлений нет",
-                description = "Здесь сохраняются полученные сообщения и напоминания.",
-            )
-            else LazyColumn {
-                items(items, key = { it.id }) { entry ->
-                    androidx.compose.material3.ListItem(
-                        headlineContent = { androidx.compose.material3.Text((if (entry.readAt == null) "● " else "") + entry.title) },
-                        supportingContent = { androidx.compose.material3.Text(entry.body.orEmpty()) },
-                        modifier = Modifier.clickable {
-                            viewModel.read(entry.id)
-                            entry.conversationId?.let(onConversation) ?: entry.taskId?.let(onTask)
-                        },
-                    )
-                    HorizontalDivider()
                 }
             }
         }

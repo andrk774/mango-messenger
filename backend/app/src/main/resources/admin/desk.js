@@ -199,6 +199,7 @@ const desk = (() => {
     titles.overview = ['Обзор', ''];
   }
   function reset() {
+    noticeAdmin.reset();
     searches.clear();
     series = 'messages';
     days = 14;
@@ -365,7 +366,8 @@ const desk = (() => {
       serviceRole = extra.role;
       updateRoleTabs();
       busy();
-      searches.clear();
+      noticeAdmin.reset();
+    searches.clear();
       for (const key in counters) badge(key, 0);
     }
     const totals = block('md-kpis');
@@ -647,7 +649,7 @@ const desk = (() => {
       ),
     );
     const action = button('Управлять', () => openUser(u.id), 'md-open');
-    return [name, status, balance, time(u.createdAt), action];
+    return [name, status, balance, time(u.createdAt), noticeAdmin.addRow(u, name, action)];
   }
   function review(x) {
     const body = modal('Рассмотрение жалобы');
@@ -719,6 +721,7 @@ const desk = (() => {
     const reports = key === 'reports';
     v.classList.add('md-list');
     v.append(filters(key, state));
+    if (users) noticeAdmin.toolbar(v);
     if (data.counts) {
       badge(key, pending(key, data.counts));
       const summary = block('md-summary', el('span', 'Во всей очереди'));
@@ -762,6 +765,7 @@ const desk = (() => {
         ),
       );
     }
+    if (users) noticeAdmin.sync();
     if (page || data.hasMore) v.append(pages(data.hasMore, data.items.length));
   }
   function profile(u) {

@@ -30,6 +30,7 @@ async function drainLiveSync(c){
    if(!liveCurrent(c))return;
    const protectedSelection=selected&&await protectedChatRequired(selected);
    for(const event of (protectedSelection?[]:page.events||[])){const p=event.payload||{};if(p.message&&p.message.conversationId===selected?.id)messages.set(p.message.id,p.message);if(p.messageId&&p.deletedAt&&messages.has(p.messageId)){const m=messages.get(p.messageId);messages.set(m.id,{...m,deletedAt:p.deletedAt,body:null,attachments:[]});}}
+   if(page.events?.length)window.dispatchEvent(new Event('mango-inbox-change'));
    liveCursor=page.lastEventId;more=page.hasMore;
   }
   if(!liveCurrent(c))return;await loadChats();if(!liveCurrent(c))return;

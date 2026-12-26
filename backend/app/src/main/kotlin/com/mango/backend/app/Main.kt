@@ -221,6 +221,9 @@ fun Application.mangoModule(
     )
     val eventBus: EventBus = PushingEventBus(eventBus, pushService, this)
     if (startBackgroundJobs) ReminderScheduler(pushService).start(this)
+    val noticePush = NoticeWebPush(database)
+    val noticeBatches = NoticeBatches(database, adminService, eventLog, eventBus, mailSender, time)
+    if (startBackgroundJobs) noticeBatches.start(this, noticePush)
 
     val messagingRepository = MessagingRepository()
     val conversationService = ConversationService(
@@ -388,6 +391,7 @@ fun Application.mangoModule(
         attachmentsRoutes(attachmentService)
         transcriptRoutes(TranscriptService(database,attachmentService))
         notificationsRoutes(pushService)
+        noticeRoutes(database, noticeBatches, noticePush, rateLimiter)
     }
 }
 

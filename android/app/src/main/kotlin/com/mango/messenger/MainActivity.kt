@@ -236,6 +236,7 @@ private fun MangoApp(
             composable(Routes.CHATS) {
                 ChatsScreen(
                     onWelcome = { navController.navigate(Routes.TASKS) },
+                    onNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                     onConversationClick = { conversation ->
                         navController.navigate(Routes.conversation(conversation.id.value))
                     },

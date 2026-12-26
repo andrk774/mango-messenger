@@ -39,6 +39,7 @@ routes['/web/stories.css']='web/stories.css';
 routes['/web/text-ai.js']='web/text-ai.js';
 routes['/admin/desk.js']='admin/desk.js';
 routes['/admin/desk.css']='admin/desk.css';
+for(const name of ['admin/notices.js','admin/notices.css','web/notices.js','web/notices.css','web/notice-worker.js'])routes['/'+name]=name;
 routes['/admin/kubernetes.js']='admin/kubernetes.js';
 for(const name of ['backups','image-ai','text-ai'])routes['/admin/'+name+'.js']='admin/'+name+'.js';
 let failTextAI=true;
@@ -138,6 +139,9 @@ async function fixture(route) {
     result.reports={OPEN:2,REVIEWING:1};result.support={OPEN:1};
   }
  }
+ else if(p==='/v1/notifications')result={items:[],unread:0,hasMore:false};
+ else if(p==='/v1/admin/notifications')result=[];
+ else if(p==='/v1/admin/notifications/preview')result={total:body.everyone?2:1,verified:1,mailReady:true};
  else if(p==='/v1/admin/desk/users'){
   const match=body.filter==='ALL'&&(!body.q||body.q==='Участник');
   result={items:match?[{...peer,name:'<img src=x onerror=alert(1)>',email:'peer@example.test',points:0,verified:true,role:'USER',createdAt:new Date().toISOString()}]:[],hasMore:false};
@@ -259,8 +263,23 @@ async function run() {
     await page.locator('#text-ai-entry').waitFor({state:'visible'});
     for(const width of [1365,768,390,320]){
       await page.setViewportSize({width,height:900});
-      const layout=await page.locator('.list-heading').evaluate(e=>{const title=e.querySelector('h2').getBoundingClientRect(),add=e.querySelector('#new-chat').getBoundingClientRect(),ai=e.querySelector('#text-ai-entry').getBoundingClientRect();return {fits:e.scrollWidth<=e.clientWidth+1,separate:title.right<=add.left&&add.right<=ai.left,singleLine:e.querySelector('.text-ai-label').getBoundingClientRect().height<25}});
-      assert(layout.fits&&layout.separate&&layout.singleLine,JSON.stringify({width,...layout}));
+      const layout=await page.locator('.list-heading').evaluate(e=>{
+        // Spaces adds an extra action. On a narrow sidebar the assistant wraps to the next row.
+        const controls=['h2','#new-chat','#text-ai-entry','#spaces-launch'].map(s=>e.querySelector(s).getBoundingClientRect());
+        const separate=(a,b)=>a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top;
+        const bell=document.querySelector('#notices-toggle').getBoundingClientRect();
+        const profile=document.querySelector('#account').getBoundingClientRect();
+        return {
+          fits:e.scrollWidth<=e.clientWidth+1,
+          separate:controls.every((a,i)=>a.width>0&&controls.slice(i+1).every(b=>separate(a,b))),
+          singleLine:e.querySelector('.text-ai-label').getBoundingClientRect().height<25,
+          bell:bell.width>=40&&bell.height>=40&&bell.left>=0&&bell.right<=innerWidth&&bell.bottom<=innerHeight&&separate(bell,profile),
+        };
+      });
+      assert(Object.values(layout).every(Boolean),JSON.stringify({width,...layout}));
+      await page.locator('#notices-toggle').click();
+      await page.locator('#notices-main .mn-empty').waitFor();
+      await page.locator('#notices-close').click();
       await page.locator('.list-heading').screenshot({path:path.join(out,'chat-heading-'+width+'.png')});
     }
     await page.locator('#new-chat').click();await page.getByRole('heading',{name:'Новый чат',exact:true}).waitFor();await page.locator('#modal-close').click();
@@ -514,6 +533,19 @@ async function run() {
     await page.locator('#dialog input').fill('Участник');
     await page.locator('#dialog input').press('Enter');
     await page.locator('.md-open').waitFor();
+    await page.locator('.na-one').click();
+    await page.locator('.na-form textarea').fill('Preview <img src=x>');
+    await page.locator('.na-form .na-check input').first().check();
+    assert.equal(await page.locator('.na-preview img').count(),0);
+    assert.equal(await page.locator('.na-form button[type=submit]').isEnabled(),true);
+    await page.keyboard.press('Escape');
+    await page.locator('.na-all').click();
+    await page.locator('.na-form textarea').fill('Preview');
+    await page.locator('.na-audience').filter({hasText:'вся аудитория'}).waitFor();
+    assert.equal(await page.locator('.na-form button[type=submit]').isDisabled(),true);
+    await page.locator('.na-warning input').check();
+    assert.equal(await page.locator('.na-form button[type=submit]').isEnabled(),true);
+    await page.keyboard.press('Escape');
     assert.equal(await page.locator('#view img').count(),0);
     await page.setViewportSize({width:360,height:800});await noOverflow(page);
     await page.locator('.md-menu').click();

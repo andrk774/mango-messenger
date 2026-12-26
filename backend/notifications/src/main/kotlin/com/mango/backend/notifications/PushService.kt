@@ -54,12 +54,17 @@ class PushRepository {
      * токен клиент не успел снять.
      */
     fun targets(connection: Connection, provider: String, userIds: Collection<UUID>, now: Instant,
-                conversation: UUID? = null): List<PushTarget> {
+                conversation: UUID? = null, isCall: Boolean = false): List<PushTarget> {
         if (userIds.isEmpty()) return emptyList()
         val placeholders = userIds.joinToString(",") { "?" }
-        val membership = if (conversation == null) "" else """
+        val permission = when {
+            isCall -> ""
+            conversation == null -> "AND notice_push_allowed(d.user_id,'tasks')"
+            else -> "AND notice_push_allowed(d.user_id,notice_chat_kind(m.conversation_id))"
+        }
+        val membership = if (conversation == null) permission else """
             AND EXISTS (SELECT 1 FROM conversation_members m
-              WHERE m.conversation_id=? AND m.user_id=d.user_id AND m.left_at IS NULL
+              WHERE m.conversation_id=? AND m.user_id=d.user_id AND m.left_at IS NULL $permission
                 AND (m.muted_until IS NULL OR m.muted_until<=?))
         """
         val scope = if (conversation == null) emptyArray() else arrayOf<Any>(conversation, now)
@@ -197,7 +202,7 @@ class PushService(
     private suspend fun sendTo(userIds: List<UUID>, message: PushMessage) {
         if (userIds.isEmpty()) return
         val targets = database.readOnly { repository.targets(it, provider.name, userIds, time.now(),
-            message.data["conversationId"]?.let(UUID::fromString)) }
+            message.data["conversationId"]?.let(UUID::fromString), message.data["type"]=="call") }
         targets.forEach { target ->
             when (val result = provider.send(target.token, message)) {
                 PushResult.Delivered -> Unit

@@ -4,6 +4,7 @@ import com.mango.core.common.Logger
 import com.mango.core.network.NetworkJson
 import com.mango.core.network.api.AuthApi
 import com.mango.core.network.api.MessagingApi
+import com.mango.core.network.api.NotificationApi
 import com.mango.core.network.api.SyncApi
 import com.mango.core.network.auth.AuthInterceptor
 import com.mango.core.network.auth.TokenAuthenticator
@@ -156,6 +157,11 @@ object NetworkModule {
     @Singleton
     fun provideMessagingApi(@AuthenticatedClient retrofit: Retrofit): MessagingApi =
         retrofit.create(MessagingApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideNotificationApi(@AuthenticatedClient retrofit: Retrofit): NotificationApi =
+        retrofit.create(NotificationApi::class.java)
 
     @Provides @Singleton
     fun provideE2eeApi(@AuthenticatedClient retrofit: Retrofit): com.mango.core.network.e2ee.E2eeApi =

@@ -31,6 +31,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -78,6 +79,48 @@ class PushIntegrationTest : IntegrationTestBase() {
             assertEquals("message", data["type"])
             assertEquals(chat.id.toString(), data["conversationId"])
             assertTrue(data.values.none { "Привет" in it }, "Текст сообщения не уходит провайдеру (ADR-0010)")
+        }
+    }
+
+
+    @Test
+    fun disabledCategoryAndQuietWindowSuppressPushButRetainInbox() {
+        val push = RecordingProvider()
+        withApp(pushProvider = push) { client ->
+            val (anna, boris, chat) = client.pair()
+            val utc = java.time.LocalTime.now(java.time.ZoneOffset.UTC)
+            val minute = utc.hour * 60 + utc.minute
+            suspend fun preferences(chats: Boolean, quiet: Boolean) {
+                val result = client.post("/v1/notifications/settings") {
+                    bearerAuth(boris.tokens.accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject {
+                        put("chats",chats); put("quiet",quiet); put("tasks",true)
+                        put("team",true); put("service",true); put("zone","UTC")
+                        put("from",(minute+1410)%1440); put("to",(minute+30)%1440)
+                    })
+                }
+                assertEquals(HttpStatusCode.OK,result.status)
+            }
+            preferences(chats=false,quiet=false)
+            client.send(anna,chat.id,"Без push")
+            delay(300)
+            assertTrue(push.sent.isEmpty())
+            preferences(chats=true,quiet=true)
+            client.send(anna,chat.id,"Тихие часы")
+            delay(300)
+            assertTrue(push.sent.isEmpty())
+            preferences(chats=true,quiet=false)
+            client.send(anna,chat.id,"После перерыва")
+            awaitPushes(push,1)
+            assertEquals(listOf(boris.pushToken),push.tokens())
+            val page = client.get("/v1/notifications") {
+                bearerAuth(boris.tokens.accessToken)
+            }.body<JsonObject>()
+            assertEquals(3,page.getValue("unread").jsonPrimitive.int)
+            assertTrue(page.getValue("items").jsonArray.none {
+                it.jsonObject.getValue("body").jsonPrimitive.content == "Без push"
+            })
         }
     }
 

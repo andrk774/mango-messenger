@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material3.AlertDialog
@@ -68,6 +69,7 @@ fun ChatsScreen(
     onOpenConversationById: (String) -> Unit,
     modifier: Modifier = Modifier,
     onWelcome: () -> Unit = {},
+    onNotifications: (() -> Unit)? = null,
     startNewChat: Boolean = false,
     viewModel: ChatsViewModel = hiltViewModel(),
 ) {
@@ -113,6 +115,11 @@ fun ChatsScreen(
                     else -> null
                 },
                 actions = {
+                    if (onNotifications != null) {
+                        androidx.compose.material3.IconButton(onClick = onNotifications) {
+                            Icon(Icons.Outlined.Notifications, "Уведомления")
+                        }
+                    }
                     com.mango.messenger.ui.stories.StoriesEntry(compact = true)
                     if(aiReady) androidx.compose.material3.IconButton(onClick={showAI=true}){Icon(androidx.compose.material.icons.Icons.Outlined.AutoAwesome,"ИИ-ассистент",tint=MaterialTheme.colorScheme.primary)}
 

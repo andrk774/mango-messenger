@@ -1379,6 +1379,7 @@ paths:
               required: [muted]
               properties:
                 muted: {type: boolean}
+            example: {muted: true}
       responses:
         '200':
           description: Чат с обновлённым личным полем mutedUntil
@@ -2110,23 +2111,156 @@ paths:
 
   /v1/notifications:
     get:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/NoticeRoutes.kt
       tags: [notifications]
-      summary: Лента уведомлений
+      summary: События пользователя по 30 записей от новых к старым
       parameters:
-        - { name: cursor, in: query, schema: { type: string } }
+        - { name: before, in: query, description: UUID последнего уведомления предыдущей страницы, schema: { type: string, format: uuid } }
+        - { name: unread, in: query, schema: { type: boolean, default: false } }
       responses:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '200':
+          description: Успешный результат
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/Notification' }
-                  nextCursor: { type: string, nullable: true }
-          description: Страница уведомлений
+              schema: { type: object, required: [items, hasMore, unread], properties: { items: { type: array, items: { $ref: '#/components/schemas/Notification' } }, hasMore: { type: boolean }, unread: { type: integer, minimum: 0 } } }
+  /v1/notifications/actions:
+    post:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/NoticeRoutes.kt
+      tags: [notifications]
+      summary: Прочитать или убрать уведомления. Для read и remove укажите id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NoticeAction' }
+            example: { action: read, id: e83257d6-56cb-4b77-96ff-905fdd709748 }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: { type: object, properties: { changed: { type: integer, minimum: 0 } } }
+  /v1/notifications/settings:
+    get:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/NoticeRoutes.kt
+      tags: [notifications]
+      summary: Категории push и тихие часы на всех устройствах
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PushPreferences' }
+    post:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/NoticeRoutes.kt
+      tags: [notifications]
+      summary: Сохранить часовой пояс и границы тихих часов в минутах с полуночи
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PushPreferences' }
+            example: { chats: true, tasks: true, service: true, team: false, quiet: true, from: 1320, to: 480, zone: UTC }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PushPreferences' }
+  /v1/notifications/web-push:
+    get:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/NoticeRoutes.kt
+      tags: [notifications]
+      summary: Подписка текущей сессии и открытый ключ VAPID
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: { type: object, properties: { enabled: { type: boolean }, key: { type: string } } }
+    post:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/NoticeRoutes.kt
+      tags: [notifications]
+      summary: Включить Web Push по endpoint или отключить подписку текущей сессии
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NoticeBinding' }
+            example: { enabled: false }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: { type: object, properties: { enabled: { type: boolean } } }
+  /v1/admin/notifications/preview:
+    post:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/NoticeRoutes.kt
+      tags: [notifications, admin]
+      summary: Подсчитать доступных получателей и подтверждённые адреса
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NoticeAudience' }
+            example: { everyone: false, ids: [e83257d6-56cb-4b77-96ff-905fdd709748] }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { description: Требуются права на управление сервисом }
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: { type: object, properties: { total: { type: integer, minimum: 0 }, verified: { type: integer, minimum: 0 }, mailReady: { type: boolean } } }
+  /v1/admin/notifications:
+    get:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/NoticeRoutes.kt
+      tags: [notifications, admin]
+      summary: Последние 15 своих рассылок без текста и адресов
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { description: Требуются права на управление сервисом }
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/NoticeBatch' } }
+    post:
+      x-implemented: true
+      x-source: backend/app/src/main/kotlin/com/mango/backend/app/NoticeRoutes.kt
+      tags: [notifications, admin]
+      summary: Принять рассылку. Для всей аудитории укажите everyone и confirmAll со значением true и пустой ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NoticeRequest' }
+            example: { requestId: 4eb0be23-fbc2-46af-bf1c-77087695c5a3, everyone: false, confirmAll: false, expected: 1, ids: [e83257d6-56cb-4b77-96ff-905fdd709748], kind: service, body: "Обновление готово", email: false }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { description: Требуются права на управление сервисом }
+        '409': { description: Изменились получатели или с тем же requestId переданы другие данные }
+        '429': { description: Превышена частота запросов }
+        '200':
+          description: Успешный результат
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NoticeBatch' }
 
   /v1/health:
     get:
@@ -6474,15 +6608,73 @@ components:
 
     Notification:
       type: object
+      required: [id, createdAt, kind, read, official, title, body, conversationId, messageId, taskId]
       properties:
         id: { type: string, format: uuid }
-        type:
-          type: string
-          enum: [NEW_MESSAGE, MENTION, TASK_ASSIGNED, TASK_UPDATED,
-                 TASK_COMMENT, TASK_REMINDER, CONVERSATION_EVENT]
-        title: { type: string }
-        body: { type: string, nullable: true }
-        conversationId: { type: string, format: uuid, nullable: true }
-        taskId: { type: string, format: uuid, nullable: true }
-        readAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
+        kind: { type: string }
+        read: { type: boolean }
+        official: { type: boolean }
+        title: { type: string }
+        body: { type: string }
+        conversationId: { type: [string, 'null'], format: uuid }
+        messageId: { type: [string, 'null'], format: uuid }
+        taskId: { type: [string, 'null'], format: uuid }
+    PushPreferences:
+      type: object
+      required: [chats, tasks, team, service, quiet, from, to, zone]
+      properties:
+        chats: { type: boolean }
+        tasks: { type: boolean }
+        team: { type: boolean }
+        service: { type: boolean }
+        quiet: { type: boolean }
+        from: { type: integer, minimum: 0, maximum: 1439 }
+        to: { type: integer, minimum: 0, maximum: 1439 }
+        zone: { type: string, maxLength: 80 }
+    NoticeBatch:
+      type: object
+      required: [id, createdAt, kind, email, stopped, total, saved, skipped, awaiting, omitted, mailed, failed]
+      properties:
+        id: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        kind: { type: string, enum: [service, team] }
+        email: { type: boolean }
+        stopped: { type: boolean }
+        total: { type: integer, minimum: 0 }
+        saved: { type: integer, minimum: 0 }
+        skipped: { type: integer, minimum: 0 }
+        awaiting: { type: integer, minimum: 0 }
+        omitted: { type: integer, minimum: 0 }
+        mailed: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+    NoticeAudience:
+      type: object
+      required: [everyone, ids]
+      properties:
+        everyone: { type: boolean }
+        ids: { type: array, maxItems: 1000, items: { type: string, format: uuid } }
+    NoticeRequest:
+      type: object
+      required: [everyone, ids, requestId, kind, email, body, expected, confirmAll]
+      properties:
+        everyone: { type: boolean }
+        ids: { type: array, maxItems: 1000, items: { type: string, format: uuid } }
+        requestId: { type: string, format: uuid }
+        kind: { type: string, enum: [service, team] }
+        email: { type: boolean }
+        body: { type: string, minLength: 1, maxLength: 4000 }
+        expected: { type: integer, minimum: 0 }
+        confirmAll: { type: boolean }
+    NoticeAction:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [read, readAll, remove, clearRead] }
+        id: { type: string, format: uuid }
+    NoticeBinding:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        endpoint: { type: string, format: uri, maxLength: 2048 }
