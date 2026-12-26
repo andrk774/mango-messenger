@@ -37,6 +37,8 @@ routes['/web/draft-files.css']='web/draft-files.css';
 routes['/web/stories.js']='web/stories.js';
 routes['/web/stories.css']='web/stories.css';
 routes['/web/text-ai.js']='web/text-ai.js';
+routes['/admin/desk.js']='admin/desk.js';
+routes['/admin/desk.css']='admin/desk.css';
 routes['/admin/kubernetes.js']='admin/kubernetes.js';
 for(const name of ['backups','image-ai','text-ai'])routes['/admin/'+name+'.js']='admin/'+name+'.js';
 let failTextAI=true;
@@ -52,6 +54,7 @@ const server = http.createServer((req,res) => {
   res.end(fs.readFileSync(source));
 });
 const user = {id:'10000000-0000-4000-8000-000000000001',displayName:'Тест браузера',username:'browser',email:'browser@example.test'};
+let deskRole = "OWNER";
 const peer = {id:'10000000-0000-4000-8000-000000000002',displayName:'Участник команды',username:'peer'};
 const chat = {id:'20000000-0000-4000-8000-000000000001',title:'Проверка команды',type:'GROUP',unreadCount:0};
 let chatShellFixtures=null;
@@ -126,6 +129,21 @@ async function fixture(route) {
  else if(p==='/v1/admin/me') result={role:'OWNER'};
  else if(p==='/v1/admin/promos'){if(method==='POST'){const promo={...body,id:'promo-fixture',used:0,enabled:true};promos.push(promo);result={id:promo.id};}else result=promos;}
  else if(p.startsWith('/v1/admin/promos/')){promos[0].enabled=body.enabled;result={ok:true};}
+ else if(p==='/v1/admin/desk'){
+  result={role:deskRole,community:{spaces:3,channels:8,forums:2,voice:0}};
+  if(!['MANAGER','MODERATOR'].includes(deskRole)){
+    result.daily=Array.from({length:14},(_,i)=>({date:'2026-11-'+(14+i),users:2,active:1,messages:4+i,tasks:1}));
+  }
+  if(!['ANALYST','BOARD'].includes(deskRole)){
+    result.reports={OPEN:2,REVIEWING:1};result.support={OPEN:1};
+  }
+ }
+ else if(p==='/v1/admin/desk/users'){
+  const match=body.filter==='ALL'&&(!body.q||body.q==='Участник');
+  result={items:match?[{...peer,name:'<img src=x onerror=alert(1)>',email:'peer@example.test',points:0,verified:true,role:'USER',createdAt:new Date().toISOString()}]:[],hasMore:false};
+ }
+ else if(p==='/v1/admin/desk/reports')result={items:[],hasMore:false,counts:{}};
+ else if(p==='/v1/admin/desk/support')result={items:[{id:'ticket-test',userId:peer.id,author:peer.username,subject:'Support <script>',status:'OPEN',updatedAt:'2026-11-27T00:00:00Z'}],hasMore:false,counts:{OPEN:1}};
  else if(p==='/v1/admin/overview') result={users:2,conversations:1,messages:4,tasks:1,database:'ready',environment:'TEST',uptimeSeconds:120,redisConfigured:true,firebaseConfigured:false,freeStorageBytes:20e9,maxUploadMb:100,user_blocks:0,user_reports:0};
  else if(p==='/v1/admin/users') result=[{...peer,name:'<img src=x onerror=alert(1)>',email:'peer@example.test',points:0,verified:true,createdAt:new Date().toISOString()}];
  else if(p==='/v1/admin/kubernetes/external') {if(method==='POST')externalProfiles=body.profiles;result=externalProfiles;}
@@ -167,7 +185,13 @@ async function run() {
     ports.port1.onmessage=async e=>{const q=JSON.parse(e.data);const r=await fetch('/v1'+q.path,{method:q.method,headers:{'Content-Type':'application/json'},body:q.body===undefined?undefined:JSON.stringify(q.body)});ports.port1.postMessage(JSON.stringify({id:q.id,status:r.status,data:await r.json()}));};
     window.dispatchEvent(new MessageEvent('message',{data:'mango-native-admin',origin:'',source:null,ports:[ports.port2]}));
   });
-  await nativePage.locator('#workspace').waitFor({state:'visible'});await nativeContext.close();
+  await nativePage.locator('#workspace').waitFor({state:'visible'});await nativePage.locator('.md-kpis').waitFor();
+  await nativePage.locator('[data-tab=users]').click();
+  await nativePage.locator('.md-filters input').fill('Участник');
+  await nativePage.locator('.md-filters input').press('Enter');
+  await nativePage.locator('.md-open').click();
+  await nativePage.locator('.user-hero').waitFor();
+  await nativeContext.close();
   const context=await browser.newContext({viewport:{width:1365,height:900},reducedMotion:'reduce'});
   await context.route('**/v1/**',fixture);
   const page=await context.newPage();
@@ -434,6 +458,7 @@ async function run() {
     await admin.locator('[name=role]').selectOption('MODERATOR');await admin.locator('[name=reason]').fill('Role acceptance');
     await admin.getByRole('button',{name:'Сохранить роль',exact:true}).click();await admin.locator('#dialog').waitFor({state:'hidden'});
     assert(mutations.some(m=>m.p.endsWith('/role')&&m.body.role==='MODERATOR'));
+    deskRole='ADMIN';
     await page.route('**/v1/admin/me',r=>r.fulfill({status:200,contentType:'application/json',body:'{"role":"ADMIN"}'}));
     await admin.reload();await admin.locator('#workspace').waitFor({state:'visible'});
     assert(await admin.locator('[data-tab=calls]').isVisible());
@@ -442,11 +467,13 @@ async function run() {
     await admin.locator('[data-tab=users]').click();await admin.getByRole('button',{name:'Управлять',exact:true}).click();
     assert(await admin.getByRole('button',{name:'Изменить роль',exact:true}).isDisabled());
     await page.unroute('**/v1/admin/me');
+    deskRole='MODERATOR';
     await page.route('**/v1/admin/me',r=>r.fulfill({status:200,contentType:'application/json',body:'{"role":"MODERATOR"}'}));
     await admin.reload();await admin.locator('#workspace').waitFor({state:'visible'});
     await admin.locator('[data-tab=audit]').click();
     assert(await admin.getByRole('button',{name:'Очистить журнал',exact:true}).isEnabled());
     for(const role of ['ANALYST','BOARD','MANAGER']){
+      deskRole=role;
       await page.unroute('**/v1/admin/me');
       await page.route('**/v1/admin/me',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({role})}));
       await admin.reload();await admin.locator('#workspace').waitFor({state:'visible'});
@@ -473,27 +500,41 @@ async function run() {
   }
   if(process.argv.includes('--admin-only')){
     await page.goto(base+'/admin/');
-    await page.evaluate(()=>{
-      const ports=new MessageChannel();
-      ports.port1.onmessage=async e=>{const q=JSON.parse(e.data);const r=await fetch('/v1'+q.path,{method:q.method,headers:{'Content-Type':'application/json'},body:q.body===undefined?undefined:JSON.stringify(q.body)});ports.port1.postMessage(JSON.stringify({id:q.id,status:r.status,data:await r.json()}));};
-      window.postMessage('mango-native-admin',location.origin,[ports.port2]);
-    });
-    await page.locator('#workspace').waitFor({state:'visible'});
+    await login(page,'#login-form');
+    await page.locator('.md-kpis').waitFor();
+    await page.locator('select[aria-label="Период графика"]').selectOption('7');
+    assert.equal(await page.locator('.md-chart input').getAttribute('max'),'6');
+    await page.locator('[data-series=active]').click();
+    await page.locator('.md-chart input').press('Home');
+    assert.match(await page.locator('.md-chart output').textContent(),/21 ноября/);
+    await page.locator('.md-work').first().click();
+    await page.locator('.md-empty').waitFor();
+    assert.equal(await page.locator('select[aria-label=Статус]').inputValue(),'PENDING');
+    await page.keyboard.press('Control+k');
+    await page.locator('#dialog input').fill('Участник');
+    await page.locator('#dialog input').press('Enter');
+    await page.locator('.md-open').waitFor();
+    assert.equal(await page.locator('#view img').count(),0);
+    await page.setViewportSize({width:360,height:800});await noOverflow(page);
+    await page.locator('.md-menu').click();
+    await page.locator('[data-tab=overview]').click();await page.locator('.md-chart').waitFor();
+    await noOverflow(page);
+    await page.setViewportSize({width:1365,height:900});
     await page.locator('[data-tab=calls]').click();await page.locator('[name=url]').fill('wss://calls.example.test');
     await page.locator('#view form button[type=submit]').click();
     await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('\u043f\u0440\u0438\u043c\u0435\u043d\u0435\u043d\u044b'));
     const callSave=mutations.find(m=>m.p==='/v1/admin/calls');assert.equal(callSave.body.url,'wss://calls.example.test');
     await page.locator('[data-tab=analytics]').click();await page.locator('.analytics-bar').waitFor();
     await page.screenshot({path:path.join(out,'admin-analytics.png'),fullPage:true});
-    await page.locator('[data-tab=support]').click();await page.locator('#view table button').click();
+    await page.locator('[data-tab=support]').click();await page.locator('#view table .md-open').click();
     await page.locator('#dialog [name=body]').fill('Fixture answer');
     const supportReply=page.waitForResponse(r=>r.url().endsWith('/v1/admin/support/ticket-test/reply')&&r.request().method()==='POST');
     await page.locator('#dialog form').first().locator('button[type=submit]').click();await supportReply;
-    await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('\u043f\u0440\u0438\u043c\u0435\u043d\u0435\u043d\u044b'));
+    await page.getByText('Ответ отправлен',{exact:true}).waitFor();
     assert.equal(await page.locator('#dialog img').count(),0);
     assert(mutations.some(m=>m.p==='/v1/admin/support/ticket-test/reply'));
     await page.screenshot({path:path.join(out,'admin-support.png'),fullPage:true});
-    assert.deepEqual(violations,[]);console.log('PASS: native admin channel, role denial, calls settings, analytics, support reply');return;
+    assert.deepEqual(violations,[]);console.log('PASS: native admin channel, desk search, chart, mobile, calls settings, analytics, support reply');return;
   }
   await page.goto(base+'/');await page.getByRole('link',{name:'Войти',exact:true}).waitFor();
   await noOverflow(page);await page.screenshot({path:path.join(out,'homepage-desktop.png'),fullPage:true});
@@ -733,7 +774,7 @@ async function run() {
   await page.setViewportSize({width:1365,height:900});await page.goto(base+'/admin/');
   // The existing browser session must also restore the standalone admin panel.
   await page.goto(base+'/admin/');
-  await page.locator('#workspace').waitFor({state:'visible'});await page.locator('.cards').waitFor();
+  await page.locator('#workspace').waitFor({state:'visible'});await page.locator('.md-kpis').waitFor();
   await page.screenshot({path:path.join(out,'admin-desktop-fixture.png'),fullPage:true});
   await page.locator('[data-tab=users]').click();await page.getByRole('button',{name:'Управлять',exact:true}).click();
   assert.equal(await page.locator('#view img').count(),0);
@@ -770,7 +811,7 @@ async function run() {
   await page.getByText('Статус: подключение не проверено',{exact:true}).waitFor();
   assert.equal(externalProfiles[0].context,'external-mango');
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('textarea')).some(x=>x.value.includes('--context=external-mango --namespace=mango-prod')));
-  await page.locator('[data-tab=overview]').click();await page.locator('.cards').waitFor();
+  await page.locator('[data-tab=overview]').click();await page.locator('.md-kpis').waitFor();
   await page.locator('[data-tab=settings]').click();
   await page.locator('[name=external-name]').first().waitFor();
   assert.equal(await page.locator('[name=external-name]').first().inputValue(),'production');
@@ -782,7 +823,7 @@ async function run() {
   assert.equal(externalProfiles.length,0);
   await page.setViewportSize({width:390,height:844});await noOverflow(page);
   await page.screenshot({path:path.join(out,'kubernetes-settings-mobile-fixture.png'),fullPage:true});
-  await page.locator('[data-tab=overview]').click();await page.locator('.cards').waitFor();
+  await page.locator('[data-tab=overview]').click();await page.locator('.md-kpis').waitFor();
   await page.locator('[data-tab=settings]').click();
   await page.waitForFunction(()=>document.querySelector('[name=context]')?.value==='operator-cluster');
   for(const tab of ['reports','settings','audit']){await page.locator('[data-tab='+tab+']').click();await page.locator('#view').getByText('Загрузка…',{exact:true}).waitFor({state:'hidden'});}

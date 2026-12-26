@@ -15,19 +15,14 @@ internal object CallMetrics {
 }
 
 fun Route.analyticsRoutes(db:Database,admin:AdminService,settings:CallSettingsStore) {
+    adminDeskRoutes(db, admin)
     authenticate(JWT_AUTH) {get("/v1/admin/analytics") {
         val actor=callerIdentity().userId
         val data=db.readOnly{c->
             admin.requireAdmin(c,actor,"analytics")
             buildJsonObject {
                 put("timezone","UTC")
-                put("daily",JsonArray(c.query("""WITH days AS (SELECT generate_series((now() AT TIME ZONE 'UTC')::date-13,(now() AT TIME ZONE 'UTC')::date,interval '1 day')::date AS bucket),
-                    u AS (SELECT (created_at AT TIME ZONE 'UTC')::date AS bucket,count(*) n FROM users WHERE created_at>=now()-interval '14 days' GROUP BY 1),
-                    m AS (SELECT (created_at AT TIME ZONE 'UTC')::date AS bucket,count(*) n,count(DISTINCT sender_id) active FROM messages WHERE created_at>=now()-interval '14 days' GROUP BY 1),
-                    t AS (SELECT (created_at AT TIME ZONE 'UTC')::date AS bucket,count(*) n FROM tasks WHERE created_at>=now()-interval '14 days' GROUP BY 1)
-                    SELECT days.bucket,COALESCE(u.n,0) users,COALESCE(m.n,0) messages,COALESCE(m.active,0) active,COALESCE(t.n,0) tasks FROM days LEFT JOIN u USING(bucket) LEFT JOIN m USING(bucket) LEFT JOIN t USING(bucket) ORDER BY days.bucket"""){r->buildJsonObject{
-                        put("date",r.getString("bucket"));for(k in listOf("users","messages","active","tasks"))put(k,r.getLong(k))
-                    }}))
+                put("daily",c.dailyActivity())
                 put("support",JsonArray(c.query("SELECT status,count(*) n FROM support_tickets GROUP BY status"){r->buildJsonObject{put("status",r.getString(1));put("count",r.getLong(2))}}))
             }
         }
@@ -42,3 +37,28 @@ fun Route.analyticsRoutes(db:Database,admin:AdminService,settings:CallSettingsSt
         })))
     }}
 }
+
+internal fun java.sql.Connection.dailyActivity(): JsonArray = JsonArray(query(
+    """WITH days AS (
+           SELECT generate_series((now() AT TIME ZONE 'UTC')::date-13,
+                  (now() AT TIME ZONE 'UTC')::date,interval '1 day')::date AS bucket
+       ), u AS (
+           SELECT (created_at AT TIME ZONE 'UTC')::date AS bucket, count(*) n
+             FROM users WHERE created_at>=now()-interval '14 days' GROUP BY 1
+       ), m AS (
+           SELECT (created_at AT TIME ZONE 'UTC')::date AS bucket, count(*) n, count(DISTINCT sender_id) active
+             FROM messages WHERE created_at>=now()-interval '14 days' GROUP BY 1
+       ), t AS (
+           SELECT (created_at AT TIME ZONE 'UTC')::date AS bucket, count(*) n
+             FROM tasks WHERE created_at>=now()-interval '14 days' GROUP BY 1
+       )
+       SELECT days.bucket, COALESCE(u.n,0) users, COALESCE(m.n,0) messages,
+              COALESCE(m.active,0) active, COALESCE(t.n,0) tasks
+         FROM days LEFT JOIN u USING(bucket) LEFT JOIN m USING(bucket) LEFT JOIN t USING(bucket)
+        ORDER BY days.bucket"""
+) { r ->
+    buildJsonObject {
+        put("date", r.getString("bucket"))
+        for (key in listOf("users", "messages", "active", "tasks")) put(key, r.getLong(key))
+    }
+})

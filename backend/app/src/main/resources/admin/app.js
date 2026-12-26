@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let access=null, refresh=null, accountId=null, tab='overview', page=0, query='', people=[], noticeTimer, loading=0;
+let access=null, refresh=null, accountId=null, tab='overview', page=0, noticeTimer, loading=0;
 let refreshPromise=null, authEpoch=0, serviceRole='USER';
 let nativeRequest=null;
 const nativeShell=navigator.userAgent.includes('MangoNativeAdmin/1');
@@ -26,20 +26,69 @@ titles.calls=['LiveKit и TURN','Рабочие подключения для н
 titles.analytics=['Аналитика','Активность за последние 14 дней, время UTC.'];
 titles.support=['Обращения в поддержку','Переписка с пользователями и статусы тикетов.'];
 const ticketStatuses={OPEN:'Новое',IN_PROGRESS:'В работе',WAITING_USER:'Ожидает пользователя',CLOSED:'Закрыто'};
-async function supportView(v){
- const data=await api('/admin/support?offset='+page*50);
- v.append(table(['Тема','Статус','Обновлено',''],data.map(t=>[t.subject,ticketStatuses[t.status],date(t.updatedAt),button('Открыть',()=>supportDialog(t))])),pager(data.length));
-}
-async function supportDialog(ticket){
- const body=modal(ticket.subject),list=el('div'),f=el('form'),statusForm=el('form');body.append(list);
- let first=null;
- const load=async older=>{const items=await api('/admin/support/'+ticket.id+(older&&first?'?before='+first:''));const fragment=document.createDocumentFragment();for(const m of items){const p=panel(m.staff?'Поддержка':'Пользователь');p.append(el('p',m.body),el('small',date(m.createdAt)));fragment.append(p);}if(older)list.prepend(fragment);else list.replaceChildren(fragment);first=items[0]?.seq;};
- await load(false);body.prepend(button('Более ранние сообщения',()=>load(true)));
- field(f,'body','Ответ','','textarea').maxLength=5000;
- let replyId=crypto.randomUUID();
- formSubmit(f,'Ответить',async d=>{await api('/admin/support/'+ticket.id+'/reply',{id:replyId,body:d.body});replyId=crypto.randomUUID();f.reset();await load(false);note('Ответ отправлен');});
- select(statusForm,'status','Статус',Object.entries(ticketStatuses),ticket.status);
- formSubmit(statusForm,'Изменить статус',async d=>{await api('/admin/support/'+ticket.id+'/status',d);note('Статус изменён');await render();});body.append(f,statusForm);
+async function supportDialog(ticket) {
+  const body = modal(ticket.subject);
+  const list = el('div', undefined, 'md-thread');
+  const form = el('form'),
+    statusForm = el('form');
+  const earlier = button('Более ранние сообщения', () => load(true));
+  const info = el('p', 'Загрузка…', 'muted');
+  const retry = button('Повторить', () => load(false));
+  const path = '/admin/support/' + ticket.id;
+  const version = authEpoch;
+  const visible = () => version === authEpoch && $('dialog').open && body.isConnected;
+  let first = null,
+    sequence = 0,
+    replyId = crypto.randomUUID();
+  earlier.hidden = retry.hidden = true;
+  body.append(info, retry, earlier, list);
+  async function load(older) {
+    const run = ++sequence;
+    retry.hidden = true;
+    try {
+      const items = await api(path + (older && first ? '?before=' + first : ''));
+      if (!visible() || sequence !== run) return;
+      const fragment = document.createDocumentFragment();
+      for (const message of items) {
+        const item = el('article', undefined, message.staff ? 'md-reply staff' : 'md-reply');
+        item.append(
+          el('small', (message.staff ? 'Поддержка' : 'Пользователь') + ' · ' + date(message.createdAt)),
+          el('p', message.body),
+        );
+        fragment.append(item);
+      }
+      if (older) list.prepend(fragment);
+      else list.replaceChildren(fragment);
+      first = items[0]?.seq;
+      earlier.hidden = items.length < 100;
+      info.hidden = !!list.childElementCount;
+      info.textContent = 'В обращении пока нет сообщений.';
+      if (!older) list.scrollTop = list.scrollHeight;
+    } catch (error) {
+      if (!visible() || sequence !== run) return;
+      info.textContent = 'Не удалось загрузить переписку.';
+      info.hidden = retry.hidden = false;
+    }
+  }
+  field(form, 'body', 'Ответ', '', 'textarea').maxLength = 5000;
+  const choice = select(statusForm, 'status', 'Статус', Object.entries(ticketStatuses), ticket.status);
+  formSubmit(form, 'Ответить', async (data) => {
+    await api(path + '/reply', { id: replyId, body: data.body });
+    if (!visible()) return;
+    replyId = crypto.randomUUID();
+    form.reset();
+    choice.value = 'WAITING_USER';
+    note('Ответ отправлен');
+    await Promise.all([load(false), render()]);
+  });
+  formSubmit(statusForm, 'Изменить статус', async (data) => {
+    await api(path + '/status', data);
+    if (!visible()) return;
+    note('Статус изменён');
+    await render();
+  });
+  body.append(form, statusForm);
+  await load(false);
 }
 async function analyticsView(v){
  const d=await api('/admin/analytics');const c=panel('Звонки');
@@ -91,7 +140,7 @@ async function api(path,body,method,retry=true){
  if(!r.ok){if(r.status===401&&access)signOut();const error=new Error(Object.values(data?.fieldErrors||{}).join('; ')||data?.error?.message||data?.message||'Запрос отклонён ('+r.status+')');error.status=r.status;throw error;}
  return data;
 }
-function signOut(){authEpoch++;access=null;refresh=null;accountId=null;people=[];loading++;$('workspace').hidden=true;$('login-screen').hidden=false;$('view').replaceChildren();$('dialog').close();$('dialog-body').replaceChildren();}
+function signOut(){authEpoch++;access=null;refresh=null;accountId=null;page=0;loading++;desk.reset();$('workspace').hidden=true;$('login-screen').hidden=false;$('view').replaceChildren();$('dialog').close();$('dialog-body').replaceChildren();}
 function table(headers,rows){const wrap=el('div',undefined,'table-wrap'),t=el('table'),head=el('tr');headers.forEach(h=>head.append(el('th',h)));const thead=el('thead');thead.append(head);t.append(thead);const tbody=el('tbody');rows.forEach(row=>{const tr=el('tr');row.forEach(value=>{const td=el('td');td.append(value instanceof Node?value:el('span',value??'—'));tr.append(td);});tbody.append(tr);});t.append(tbody);wrap.append(t);if(!rows.length)wrap.append(el('div','Записей пока нет','empty'));return wrap;}
 function pager(count){const p=el('div',undefined,'pagination');const back=button('Назад',()=>{page--;return render();});back.disabled=page===0;const next=button('Далее',()=>{page++;return render();});next.disabled=count<50;p.append(back,el('span','Страница '+(page+1),'muted'),next);return p;}
 function panel(title){const p=el('section',undefined,'panel');p.append(el('h2',title));return p;}
@@ -188,13 +237,33 @@ window.addEventListener('DOMContentLoaded',async()=>{
  }}
 });
 $('refresh').onclick=()=>render();
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;page=0;render();});
-async function render(){
- if(!access)return;const generation=++loading,activeTab=tab;
- $('page-title').textContent=titles[tab][0];$('page-description').textContent=titles[tab][1];document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
- const view=el('div');$('view').replaceChildren(el('p','Загрузка…','muted'));
- if(activeTab==='settings')$('view').replaceChildren(view);
- try{await ({support:supportView,analytics:analyticsView,calls:callsView,promos:promosView,overview:overviewView,users:usersView,reports:reportsView,smtp:smtpView,settings:settingsView,audit:auditView}[activeTab])(view);if(generation===loading&&access)$('view').replaceChildren(view);}catch(e){if(generation===loading){$('view').replaceChildren(el('p',e.message,'warn'));note(e.message);}}
+async function render() {
+  if (!access || !allowedTabs().includes(tab)) return;
+  const generation = ++loading, activeTab = tab, view = el('div');
+  $('page-title').textContent = titles[tab][0];
+  $('page-description').textContent = titles[tab][1];
+  document.querySelectorAll('[data-tab]').forEach(b => {
+    const current = b.dataset.tab === tab;
+    b.classList.toggle('active', current);
+    b.setAttribute('aria-current', current ? 'page' : 'false');
+  });
+  desk.busy();
+  $('view').replaceChildren(activeTab === 'settings' ? view : el('p', 'Загрузка…', 'muted'));
+  try {
+    const sections = {
+      overview: desk.overview, users: desk.list, reports: desk.list, support: desk.list,
+      analytics: analyticsView, calls: callsView, promos: promosView, smtp: smtpView,
+      settings: settingsView, audit: auditView,
+    };
+    await sections[activeTab](view, generation);
+    if (generation !== loading || !access) return;
+    if (activeTab !== 'settings') $('view').replaceChildren(view);
+    desk.done(true);
+  } catch (e) {
+    if (generation !== loading || !access) return;
+    $('view').replaceChildren(desk.failure(e));
+    desk.done(false);
+  }
 }
 async function promosView(v){
  const items=await api('/admin/promos');
@@ -247,23 +316,11 @@ function setupGuide(v){
  p.append(el('p','Выберите сценарий проверки. Мастер читает параметры без изменения входа, отправки писем и запросов к модели. Сохраните изменения в выбранном разделе и повторите проверку.'),buttons,result);
  v.append(p);
 }
-async function overviewView(v){
- setupGuide(v);
- const d=await api('/admin/overview'),cards=el('div',undefined,'cards');
- for(const [key,label]of [['users','Пользователи'],['conversations','Чаты'],['messages','Сообщения'],['tasks','Задачи']]){const c=el('div',undefined,'card');c.append(el('span',label,'label'),el('span',Number(d[key]).toLocaleString('ru-RU'),'value'));cards.append(c);}v.append(cards);
- const p=panel('Состояние системы'),facts=el('div',undefined,'facts');
- for(const [k,val]of [['Backend','Доступен'],['PostgreSQL',d.database==='ready'?'Готов':'Ошибка'],['Среда',d.environment],['Работает',Math.floor(d.uptimeSeconds/60)+' мин'],['Redis',d.redisConfigured?'Подключение настроено':'Отключён'],['Firebase',d.firebaseConfigured?'Ключ настроен':'Не настроен'],['Свободно на диске',(d.freeStorageBytes/1073741824).toFixed(1)+' ГБ'],['Лимит файла',d.maxUploadMb+' МБ'],['Блокировки',d.user_blocks],['Жалобы, всего',d.user_reports]]){const row=el('div',undefined,'fact');row.append(el('span',k),el('span',val));facts.append(row);}p.append(facts,el('p','Наличие настройки Redis или Firebase не подтверждает доставку сообщений и push.','small muted'));v.append(p);
-}
-async function usersView(v){
- const toolbar=el('form',undefined,'toolbar'),input=el('input');input.type='search';input.placeholder='Поиск по email или username';input.setAttribute('aria-label','Поиск пользователей');input.value=query;const go=el('button','Найти');go.type='submit';toolbar.append(input,go);toolbar.onsubmit=e=>{e.preventDefault();query=input.value;page=0;render();};v.append(toolbar);
- people=await api('/admin/users?q='+encodeURIComponent(query)+'&offset='+page*50);
- v.append(table(['Пользователь','Статус','Баллы','Подписка',''],people.map(u=>{const name=el('div');name.append(el('strong',u.name),el('div',u.email,'muted'),el('div','@'+u.username,'muted'));const state=el('span',u.blockReason?'Заблокирован':u.admin?'Администратор':u.verified?'Активен':'Email не подтверждён','badge'+(u.blockReason?' bad':''));return [name,state,u.points.toLocaleString('ru-RU'),subscription(u.subscriptionUntil),button('Управлять',()=>userDialog(u))];})),pager(people.length));
-}
 function userDialog(u){
  const body=modal('Карточка пользователя');$('dialog').classList.add('user-profile-dialog');
  const hero=el('section',undefined,'user-hero'),avatar=el('div',(u.name||u.username||'?').slice(0,1).toUpperCase(),'user-avatar'),identity=el('div',undefined,'user-identity');
  identity.append(el('h3',u.name),el('p','@'+u.username+' · '+u.email),el('span',{USER:'Пользователь',MODERATOR:'Модератор',ADMIN:'Администратор',OWNER:'Владелец',ANALYST:'Аналитик',BOARD:'Совет директоров',MANAGER:'Менеджер'}[u.role||'USER'],'badge'));
- hero.append(avatar,identity);body.append(hero);
+ hero.append(avatar,identity);body.append(hero,desk.profile(u));
  const stats=el('div',undefined,'user-stats');for(const [label,value]of [['Баллы Mango',Number(u.points).toLocaleString('ru-RU')],['Premium',subscription(u.subscriptionUntil)]]){const card=el('div');card.append(el('span',label),el('strong',value));stats.append(card);}body.append(stats);
  const actions=el('div',undefined,'user-action-grid');
  function action(label,description,kind,fn,disabled=false){
@@ -278,7 +335,7 @@ function userDialog(u){
  action('Изменить роль',serviceRole==='OWNER'?'Права доступа к сервису':'Доступно только владельцу','shield',()=>roleDialog(u),serviceRole!=='OWNER');
  if(!u.admin)action(u.blockReason?'Снять блокировку':'Заблокировать','Управление доступом','block',()=>blockDialog(u));
  body.append(actions);
- const facts=el('div',undefined,'facts user-facts');for(const [k,val]of [['Дата регистрации',date(u.createdAt)],['Статус',u.blockReason?'Заблокирован':u.verified?'Email подтверждён':'Email не подтверждён'],['Причина блокировки',u.blockReason||'Нет']]){const row=el('div',undefined,'fact');row.append(el('span',k),el('span',val));facts.append(row);}body.append(facts);
+ const facts=el('div',undefined,'facts user-facts');for(const [k,val]of [['Статус',u.blockReason?'Заблокирован':u.verified?'Email подтверждён':'Email не подтверждён'],['Причина блокировки',u.blockReason||'Нет']]){const row=el('div',undefined,'fact');row.append(el('span',k),el('span',val));facts.append(row);}body.append(facts);
 }
 function roleDialog(u){const body=modal('Роль сервиса',()=>userDialog(u)),f=el('form');select(f,'role','Права',[['ANALYST','Аналитик'],['BOARD','Совет директоров'],['MANAGER','Менеджер'],['USER','Пользователь'],['MODERATOR','Модератор — жалобы и блокировки'],['ADMIN','Администратор — настройки и балансы'],['OWNER','Владелец — включая назначение ролей']],u.role||'USER');reason(f);formSubmit(f,'Сохранить роль',async d=>{await api('/admin/users/'+u.id+'/role',d);$('dialog').close();if(u.id===accountId){signOut();note('Войдите снова с обновлёнными правами');}else await render();});body.append(f);}
 function identityDialog(u){const body=modal('Изменить имя',()=>userDialog(u)),f=el('form');field(f,'name','Отображаемое имя',u.name).maxLength=64;const username=field(f,'username','Username',u.username);username.pattern='[A-Za-z0-9_]{3,32}';reason(f);formSubmit(f,'Сохранить',async d=>{await api('/admin/users/'+u.id+'/identity',d);$('dialog').close();note('Имя изменено');await render();});body.append(f);}
@@ -288,7 +345,6 @@ function balanceDialog(u){const body=modal('Баллы и срок подпис�
 async function ledgerDialog(u){const body=modal('История баланса',()=>userDialog(u));body.append(el('p','Загрузка…'));const data=await api('/admin/users/'+u.id+'/ledger');body.replaceChildren(el('p',u.email,'muted'),table(['Когда','Баллы','Подписка','Причина'],data.map(x=>[date(x.at),x.oldPoints+' '+x.newPoints,date(x.oldSubscription)+' '+date(x.newSubscription),x.reason])));}
 function reportDialog(u){const body=modal('Зарегистрировать жалобу',()=>userDialog(u)),f=el('form');body.append(el('p','На пользователя '+u.email,'muted'));reason(f);formSubmit(f,'Создать обращение',async d=>{await api('/reports',{targetId:u.id,reason:d.reason});$('dialog').close();note('Жалоба зарегистрирована');});body.append(f);}
 const statuses={OPEN:'Новая',REVIEWING:'На проверке',RESOLVED:'Решена',REJECTED:'Отклонена'};
-async function reportsView(v){const data=await api('/admin/reports?offset='+page*50);v.append(el('p','Новые обращения поступают через API жалоб. Зарегистрировать обращение вручную можно в карточке пользователя.','muted'),table(['Создана','Участники','Причина','Статус',''],data.map(x=>{const ids=el('div');ids.append(el('div','От: '+x.reporter_id,'mono'),el('div','На: '+x.target_id,'mono'));return [date(x.created_at),ids,x.reason,el('span',statuses[x.status],'badge'),button('Рассмотреть',()=>{const body=modal('Рассмотрение жалобы'),f=el('form');body.append(el('p',x.reason));select(f,'status','Статус',Object.entries(statuses),x.status);field(f,'resolution','Решение / комментарий',x.resolution,'textarea');formSubmit(f,'Сохранить решение',async d=>{await api('/admin/reports/'+x.id,d);$('dialog').close();await render();});body.append(f);})];})),pager(data.length));}
 async function generalSettingsView(v){const d=await api('/admin/settings'),p=panel('Основные настройки'),f=el('form');field(f,'serverName','Название сервера',d.serverName).maxLength=100;const l=el('label','Разрешить регистрацию новых пользователей','check'),check=el('input');check.type='checkbox';check.name='registrationOpen';check.checked=d.registrationOpen;l.prepend(check);f.append(l);formSubmit(f,'Сохранить настройки',async data=>{await api('/admin/settings',{serverName:data.serverName,registrationOpen:check.checked});note('Настройки сохранены');});p.append(f);v.append(p,el('p','Адреса БД, Redis, порт HTTP, лимиты файлов и ключи Firebase задаются в конфигурации развёртывания. Панель не запускает команды операционной системы.','muted'));}
 async function settingsView(v){
  // Keep a failed or slow integration from hiding unrelated settings.
@@ -366,3 +422,5 @@ async function auditView(v){
  }
  v.append(toolbar,table(['Когда','Действие','Пользователь','Объект','Подробности'],data.map(x=>[date(x.created_at),x.action,auditUser(x.actor),auditObject(x),x.detail])),pager(data.length));
 }
+
+desk.init();
