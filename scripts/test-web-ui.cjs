@@ -190,6 +190,70 @@ async function run() {
  const base='http://127.0.0.1:'+server.address().port;
  const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'],executablePath:process.env.CHROME_PATH||'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'});
  try {
+  if (process.argv.includes('--installed-reminders-only')) {
+   assert(process.env.MANGO_WEB_TEST_ROOT, 'Load the extracted server JAR assets, not the default checkout');
+   for(const name of ['draft-sync.js','group-page.js','emoji-catalog.js','text-outbox.js']){
+    routes['/web/'+name]='web/'+name;
+   }
+   const room={...chat,title:'Темы',myRole:'OWNER',lastReadSeq:2,unreadCount:3};
+   chatShellFixtures=[room,{id:'direct-1',title:'Диалог',type:'DIRECT',unreadCount:0}];
+   const context=await browser.newContext({viewport:{width:1365,height:900},reducedMotion:'reduce'});
+   await context.route('**/v1/**',async route=>{
+    const p=new URL(route.request().url()).pathname;
+    const reply=json=>route.fulfill({status:200,json});
+    if(p==='/v1/chat-folders')return reply({items:[{id:'work',title:'Группы',rule:'groups',include:[],exclude:[]}]});
+    if(p.endsWith('/topics'))return reply({items:[{id:'updates',title:'Новости'}]});
+    if(p.endsWith('/draft'))return reply({});
+    try{await fixture(route);}catch(e){violations.push(e.message);await route.fulfill({status:404,json:{}});}
+   });
+   const page=await context.newPage();
+   page.setDefaultTimeout(6500);
+   page.on('pageerror',e=>violations.push(e.message));
+   try{
+    await page.goto(base+'/web/');
+    await login(page,'#auth-form');
+    const reminder=page.locator('[data-chat-id="'+room.id+'"] + .chat-reminder');
+    await reminder.waitFor();
+    assert.equal(await page.locator('.chat-reminder').count(),2);
+    await page.locator('.organizer select[aria-label="Личная папка"]').selectOption('work');
+    assert.equal(await page.locator('.chat-item').count(),1);
+    for(const width of [1365,390,320]){
+     await page.setViewportSize({width,height:850});
+     await noOverflow(page);
+     assert(await reminder.evaluate(clock=>{
+      const badge=clock.previousElementSibling.querySelector('.badge').getBoundingClientRect();
+      const button=clock.getBoundingClientRect();
+      return button.width>=44&&button.right<=innerWidth&&button.left>=badge.right;
+     }),'The reminder must not overlap the unread count at '+width+'px');
+    }
+    await reminder.click();
+    await page.locator('.chat-reminder[aria-pressed=true]').waitFor();
+    assert.equal(await page.locator('.chat-item.selected').count(),0);
+    assert.equal(chatReadRequests,0);
+    await page.reload();
+    await page.locator('[data-chat-filter=later]').click();
+    assert.equal(await page.locator('.chat-item').count(),1);
+    assert.equal(await reminder.getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.chat-item .badge').textContent(),'3');
+    await reminder.click();
+    await page.getByText('Напоминаний пока нет',{exact:true}).waitFor();
+    assert.equal(chatReadRequests,0);
+    await page.setViewportSize({width:1365,height:850});
+    await page.locator('[data-chat-filter=all]').click();
+    await page.locator('[data-chat-id="'+room.id+'"]').click();
+    await page.locator('.topic-tools select option[value=updates]').waitFor({state:'attached'});
+    assert(await page.locator('.topic-tools').isVisible());
+    await page.locator('#account').click();
+    assert(await page.locator('#profile-actions').isVisible());
+    assert(await page.evaluate(()=>typeof window.openVoiceChannels==='function'&&typeof window.MangoEffects?.open==='function'));
+    assert.deepEqual(violations,[]);
+    console.log('PASS installed web assets: folders, topic tools, profile menu, clock on 3 viewports, persistence without reading');
+   }finally{
+    if(violations.length) console.error(violations);
+    await context.close();
+   }
+   return;
+  }
   const nativeContext=await browser.newContext({userAgent:'MangoNativeAdmin/1'});
   await nativeContext.route('**/v1/**',fixture);
   const nativePage=await nativeContext.newPage();await nativePage.goto(base+'/admin/');
