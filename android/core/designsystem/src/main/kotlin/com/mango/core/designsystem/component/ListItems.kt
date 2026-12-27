@@ -61,6 +61,8 @@ fun ConversationListItem(
     isMuted: Boolean = false,
     isFavourite: Boolean = false,
     onFavourite: (() -> Unit)? = null,
+    returnLater: Boolean = false,
+    onReturnLater: (() -> Unit)? = null,
     lastMessageSenderPrefix: String? = null,
     deliveryStatus: MessageDeliveryStatus? = null,
     isTyping: Boolean = false,
@@ -79,6 +81,7 @@ fun ConversationListItem(
         append(timeLabel)
         if (unreadCount > 0) append(", $unreadCount непрочитанных")
         if (isMuted) append(", уведомления отключены")
+        if (returnLater) append(", напомнить вернуться к чату")
     }
 
     Row(
@@ -150,6 +153,20 @@ fun ConversationListItem(
         }
 
         Spacer(Modifier.width(8.dp))
+        if (onReturnLater != null) {
+            androidx.compose.material3.IconToggleButton(
+                checked = returnLater,
+                onCheckedChange = { onReturnLater() },
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    Icons.Filled.Schedule,
+                    contentDescription = if (returnLater) "Снять напоминание" else "Вернуться к чату",
+                    modifier = Modifier.size(21.dp),
+                    tint = if (returnLater) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                )
+            }
+        }
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = timeLabel,

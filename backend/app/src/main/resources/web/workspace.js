@@ -53,7 +53,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
 'use strict';
 // Chat presentation. Favourites belong to authenticated memberships and sync through the API.
 (() => {
- const paths={chat:'M21 11a8 8 0 0 1-8 8H7l-4 3V11a9 9 0 1 1 18 0Z',plus:'M12 5v14M5 12h14',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',star:'m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z',phone:'M5 3h4l2 5-3 2a14 14 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2C10 21 3 14 3 5a2 2 0 0 1 2-2Z',video:'M3 5h12v14H3zM15 10l6-4v12l-6-4',people:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M17 4a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4',attach:'m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9',smile:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 14c2 3 6 3 8 0M8 9h.01M16 9h.01',send:'m22 2-7 20-4-9-9-4L22 2ZM11 13 22 2',profile:'M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10',more:'M5 12h.01M12 12h.01M19 12h.01',stories:'M12 3a9 9 0 0 1 9 9M21 16a9 9 0 0 1-7 5M9 21a9 9 0 0 1-6-7M3 9a9 9 0 0 1 5-6M10 8l6 4-6 4V8Z'};
+ const paths={later:'M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z',chat:'M21 11a8 8 0 0 1-8 8H7l-4 3V11a9 9 0 1 1 18 0Z',plus:'M12 5v14M5 12h14',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',star:'m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z',phone:'M5 3h4l2 5-3 2a14 14 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2C10 21 3 14 3 5a2 2 0 0 1 2-2Z',video:'M3 5h12v14H3zM15 10l6-4v12l-6-4',people:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M17 4a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4',attach:'m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9',smile:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 14c2 3 6 3 8 0M8 9h.01M16 9h.01',send:'m22 2-7 20-4-9-9-4L22 2ZM11 13 22 2',profile:'M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10',more:'M5 12h.01M12 12h.01M19 12h.01',stories:'M12 3a9 9 0 0 1 9 9M21 16a9 9 0 0 1-7 5M9 21a9 9 0 0 1-6-7M3 9a9 9 0 0 1 5-6M10 8l6 4-6 4V8Z'};
  function icon(kind){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('fill','none');s.setAttribute('stroke','currentColor');s.setAttribute('stroke-width','1.8');s.setAttribute('stroke-linecap','round');s.setAttribute('stroke-linejoin','round');s.setAttribute('aria-hidden','true');const p=document.createElementNS(s.namespaceURI,'path');p.setAttribute('d',paths[kind]);s.append(p);return s;}
  function iconButton(b,kind,label){if(!b)return;b.replaceChildren(icon(kind));b.title=label;b.setAttribute('aria-label',label);b.classList.add('shell-icon');}
  function avatar(title,url,id){const el=node('span',undefined,'chat-avatar avatar-tone-'+([...String(id||title)].reduce((a,c)=>a+c.codePointAt(0),0)%5));el.setAttribute('aria-hidden','true');el.textContent=(title||'?').trim().split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]).join('').toLocaleUpperCase();if(url){try{const u=new URL(url,location.origin);if((u.origin===location.origin&&['https:','http:'].includes(u.protocol))||(/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(url)&&url.length<500000)){const img=node('img');img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';img.src=u.href;img.onerror=()=>img.remove();el.append(img);}}catch{}}return el;}
@@ -70,8 +70,46 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
   }catch(e){if(me?.id===account&&epoch===session)toast(e.message||'Не удалось сохранить избранное. Попробуйте ещё раз.');}
   finally{favouriteBusy=false;refreshHeader();}
  }
+ // This is a sibling of the chat button. It must never open or read the conversation.
+ const reminderChanges=new Set();
+ function reminderButton(chat){
+  const user=me.id,session=epoch,id=chat.id,key=session+':'+id;
+  const enabled=chat.returnLater===true;
+  const button=btn('',async()=>{
+   if(session!==epoch||me?.id!==user||reminderChanges.has(key))return;
+   reminderChanges.add(key);
+   try{
+    const result=await api('/conversations/'+id+'/return-later',{returnLater:!enabled},'PUT');
+    if(session!==epoch||me?.id!==user)return;
+    if(result.id!==id||!!result.returnLater!==!enabled)throw Error('Сервер не подтвердил изменение напоминания');
+    // A response can be older than a message or a read receipt that arrived while waiting.
+    chats=chats.map(c=>c.id===id?{...c,returnLater:!enabled}:c);
+    if(selected?.id===id)selected.returnLater=!enabled;
+    toast(enabled?'Напоминание снято':'Напоминание видно только вам. Статус прочтения сохранён.');
+   }catch(e){
+    if(session===epoch&&me?.id===user)toast(e.message||'Не удалось сохранить напоминание');
+   }finally{
+    reminderChanges.delete(key);
+    if(session===epoch&&me?.id===user){
+     const focused=document.activeElement===button||document.activeElement===document.body;
+     renderChats();
+     if(focused){
+      const row=[...$('chat-list').querySelectorAll('.chat-row')].find(item=>item.firstElementChild.dataset.chatId===id);
+      (row?.querySelector('.chat-reminder')||filterBar.querySelector('[aria-pressed=true]'))?.focus({preventScroll:true});
+     }
+    }
+   }
+  },'chat-reminder');
+  const label=(enabled?'Снять напоминание':'Вернуться к чату')+' · '+chat.title;
+  button.append(icon('later'));
+  button.setAttribute('aria-label',label);
+  button.title=label;
+  button.disabled=reminderChanges.has(key);
+  button.setAttribute('aria-pressed',String(enabled));
+  return button;
+ }
  const filterBar=node('div',undefined,'chat-filters');filterBar.setAttribute('role','group');filterBar.setAttribute('aria-label','Фильтры чатов');
- for(const [key,label]of [['all','Все'],['unread','Непрочитанные'],['favourites','Избранное'],['groups','Группы']]){const b=btn(label,()=>{filter=key;renderChats();});b.dataset.chatFilter=key;b.setAttribute('aria-pressed',String(key==='all'));filterBar.append(b);}
+ for(const [key,label]of [['all','Все'],['unread','Непрочитанные'],['later','Вернуться'],['favourites','Избранное'],['groups','Группы']]){const b=btn(label,()=>{filter=key;renderChats();});b.dataset.chatFilter=key;b.setAttribute('aria-pressed',String(key==='all'));filterBar.append(b);}
  const hint=node('p','Избранное синхронизируется между вашими устройствами.','chat-filter-hint');hint.hidden=true;
  const importLocal=btn('Перенести избранное из этого браузера',async()=>{
   if(!me||favouriteBusy)return;const account=me.id,session=epoch;favouriteBusy=true;importLocal.disabled=true;
@@ -91,9 +129,10 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
  const favourite=btn('',toggleFavourite);favourite.id='chat-favourite';iconButton(favourite,'star','Добавить чат в избранное');favourite.hidden=true;heading.append(favourite);
  const listButton=btn('',()=>{document.body.classList.remove('chat-open');$('chat-filter').focus();});listButton.id='chat-list-toggle';iconButton(listButton,'chat','Все чаты');heading.prepend(listButton);
  function refreshHeader(){const c=selected&&chats.find(x=>x.id===selected.id)||selected;headerAvatar.replaceChildren();headerAvatar.hidden=!c;favourite.hidden=!c;favourite.disabled=favouriteBusy;if(c){headerAvatar.append(avatar(c.title,c.avatarUrl,c.id));const active=favourites.has(c.id);favourite.setAttribute('aria-pressed',String(active));favourite.title=active?'Убрать чат из избранного':'Добавить чат в избранное';favourite.setAttribute('aria-label',favourite.title);}for(const b of heading.querySelectorAll('#chat-search,.call-actions button'))b.disabled=!c;}
- renderChats=function(){loadFavourites();const list=$('chat-list'),q=$('chat-filter').value.trim().toLocaleLowerCase();list.replaceChildren();const visible=chats.filter(c=>(c.title||'').toLocaleLowerCase().includes(q)&&(filter!=='unread'||c.unreadCount>0)&&(filter!=='favourites'||favourites.has(c.id))&&(filter!=='groups'||c.type==='GROUP'));
-  for(const c of visible){const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':'')+(c.unreadCount?' has-unread':''));b.dataset.chatId=c.id;b.setAttribute('aria-current',String(selected?.id===c.id));const content=node('span',undefined,'chat-item-content'),top=node('span',undefined,'chat-item-top'),bottom=node('span',undefined,'chat-item-bottom');if(c.type==='GROUP')top.append(icon('people'));top.append(node('strong',c.title));const time=timeLabel(c.lastMessage?.createdAt);if(time)top.append(time);const m=c.lastMessage,preview=m?.deletedAt?'Сообщение удалено':m?.body||(m?'Вложение':'Начните разговор');bottom.append(node('span',(m?.senderId===me?.id?'Вы: ':'')+preview,'preview'));if(favourites.has(c.id)){const star=node('span',undefined,'chat-favourite-mark');star.append(icon('star'));star.title='Избранный чат';bottom.append(star);}if(c.unreadCount){const badge=node('span',c.unreadCount>99?'99+':c.unreadCount,'badge');badge.setAttribute('aria-label','Непрочитанных: '+c.unreadCount);bottom.append(badge);}content.append(top,bottom);b.append(avatar(c.title,c.avatarUrl,c.id),content);list.append(b);}
-  if(!visible.length){const box=node('div',undefined,'chat-list-empty');box.append(icon('chat'),node('strong',q?'Ничего не найдено':filter==='favourites'?'Здесь будут избранные чаты':filter==='unread'?'Всё прочитано':filter==='groups'?'Групп пока нет':'Начните разговор'),node('p',q?'Попробуйте другое имя или название.':filter==='favourites'?'Откройте чат и нажмите звезду в его шапке.':'Новый разговор можно начать кнопкой «Новый чат».'));list.append(box);}
+ renderChats=function(){loadFavourites();const list=$('chat-list'),q=$('chat-filter').value.trim().toLocaleLowerCase();list.replaceChildren();const visible=chats.filter(c=>(c.title||'').toLocaleLowerCase().includes(q)&&(filter!=='unread'||c.unreadCount>0)&&(filter!=='later'||c.returnLater)&&(filter!=='favourites'||favourites.has(c.id))&&(filter!=='groups'||c.type==='GROUP'));
+  for(const c of visible){const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':'')+(c.unreadCount?' has-unread':''));b.dataset.chatId=c.id;b.setAttribute('aria-current',String(selected?.id===c.id));const content=node('span',undefined,'chat-item-content'),top=node('span',undefined,'chat-item-top'),bottom=node('span',undefined,'chat-item-bottom');if(c.type==='GROUP')top.append(icon('people'));top.append(node('strong',c.title));const time=timeLabel(c.lastMessage?.createdAt);if(time)top.append(time);const m=c.lastMessage,preview=m?.deletedAt?'Сообщение удалено':m?.body||(m?'Вложение':'Начните разговор');bottom.append(node('span',(m?.senderId===me?.id?'Вы: ':'')+preview,'preview'));if(favourites.has(c.id)){const star=node('span',undefined,'chat-favourite-mark');star.append(icon('star'));star.title='Избранный чат';bottom.append(star);}if(c.unreadCount){const badge=node('span',c.unreadCount>99?'99+':c.unreadCount,'badge');badge.setAttribute('aria-label','Непрочитанных: '+c.unreadCount);bottom.append(badge);}content.append(top,bottom);b.append(avatar(c.title,c.avatarUrl,c.id),content);
+   const row=node('div',undefined,'chat-row');row.append(b,reminderButton(c));list.append(row);}
+  if(!visible.length){const box=node('div',undefined,'chat-list-empty');box.append(icon('chat'),node('strong',q?'Ничего не найдено':filter==='favourites'?'Здесь будут избранные чаты':filter==='unread'?'Всё прочитано':filter==='later'?'Напоминаний пока нет':filter==='groups'?'Групп пока нет':'Начните разговор'),node('p',q?'Попробуйте другое имя или название.':filter==='later'?'Нажмите на часы рядом с чатом. Отметку увидите только вы. Статус прочтения сохранится.':filter==='favourites'?'Откройте чат и нажмите звезду в его шапке.':'Новый разговор можно начать кнопкой «Новый чат».'));list.append(box);}
   for(const b of filterBar.children)b.setAttribute('aria-pressed',String(b.dataset.chatFilter===filter));hint.hidden=filter!=='favourites';importLocal.hidden=filter!=='favourites'||!localFavourites().length;refreshHeader();
   const account=$('account');iconButton(account,'profile','Профиль: '+(me?.displayName||'Аккаунт'));
   const menuIdentity=document.querySelector('.rail-account-identity');if(menuIdentity)menuIdentity.replaceChildren(node('strong',me?.displayName||'Аккаунт'),node('span',me?.username?'@'+me.username:'','small muted'));

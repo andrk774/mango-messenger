@@ -30,13 +30,14 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 enum class ChatFilter(val label: String) {
-    ALL("Все"), UNREAD("Непрочитанные"), FAVOURITES("Избранное"), GROUPS("Группы")
+    ALL("Все"), UNREAD("Непрочитанные"), RETURN_LATER("Вернуться"), FAVOURITES("Избранное"), GROUPS("Группы")
 }
 
 internal fun List<Conversation>.matchingFilter(filter: ChatFilter): List<Conversation> = filter { c ->
     when (filter) {
         ChatFilter.ALL -> true
         ChatFilter.UNREAD -> c.unreadCount > 0
+        ChatFilter.RETURN_LATER -> c.returnLater
         ChatFilter.FAVOURITES -> c.isFavourite
         ChatFilter.GROUPS -> c.type == com.mango.core.model.ConversationType.GROUP
     }
@@ -91,8 +92,28 @@ class ChatsViewModel @Inject constructor(
 
     private val filter = MutableStateFlow(ChatFilter.ALL)
     private val favouriteChanges = mutableSetOf<String>()
+    private val reminderChanges = mutableSetOf<ConversationId>()
 
     fun onFilterChange(value: ChatFilter) { filter.value = value }
+
+    fun toggleReturnLater(conversation: Conversation) {
+        val id = conversation.id
+        if (!reminderChanges.add(id)) return
+        viewModelScope.launch {
+            try {
+                val enabled = !conversation.returnLater
+                val result = conversationRepository.setReturnLater(id, enabled)
+                val text = when (result) {
+                    is Outcome.Failure -> result.error.toOnlineOnlyMessage()
+                    is Outcome.Success -> if (enabled) "Напоминание видно только вам. Статус прочтения сохранён."
+                        else "Напоминание снято"
+                }
+                _events.emit(ChatsEvent.Message(text))
+            } finally {
+                reminderChanges.remove(id)
+            }
+        }
+    }
 
     fun toggleFavourite(conversation: Conversation) {
         if (!favouriteChanges.add(conversation.id.value)) return

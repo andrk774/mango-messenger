@@ -60,6 +60,8 @@ const peer = {id:'10000000-0000-4000-8000-000000000002',displayName:'Участ�
 const chat = {id:'20000000-0000-4000-8000-000000000001',title:'Проверка команды',type:'GROUP',unreadCount:0};
 let chatShellFixtures=null;
 const serverFavourites=new Map();
+const serverReminders=new Map();
+let chatReadRequests=0;
 const members = [{userId:user.id,displayName:user.displayName,role:'OWNER'},{userId:peer.id,displayName:peer.displayName,role:'MEMBER'}];
 let messages = [{id:'30000000-0000-4000-8000-000000000001',conversationId:chat.id,senderId:peer.id,senderName:peer.displayName,seq:1,type:'TEXT',body:'Обсудим проект: https://example.test/plan <img src=x onerror=alert(1)>',createdAt:new Date().toISOString(),reactions:[],attachments:[]}];
 let kubernetes={context:'docker-desktop',namespace:'mango-dev',deployment:'backend',service:'backend'};
@@ -98,11 +100,18 @@ async function fixture(route) {
  else if (p.startsWith('/v1/users/me/welcome/')) {const t=welcomeTasks.find(t=>t.kind===p.split('/').pop());t.status=body.status;result=t;}
  else if (p==='/v1/users/me') result=user;
  else if (p==='/v1/users/me/account') result={points:25,subscriptionUntil:null};
- else if (p==='/v1/conversations') result=method==='GET'?{items:(chatShellFixtures||[chat]).map(c=>({...c,isFavourite:serverFavourites.get(user.id)?.has(c.id)||false}))}:chat;
+ else if (p==='/v1/conversations') result=method==='GET'?{items:(chatShellFixtures||[chat]).map(c=>({...c,isFavourite:serverFavourites.get(user.id)?.has(c.id)||false,returnLater:serverReminders.get(user.id)?.has(c.id)||false}))}:chat;
+ else if(p.endsWith('/return-later')&&method==='PUT'){
+  const id=p.split('/')[3],reminders=serverReminders.get(user.id)||new Set();
+  assert.equal(typeof body.returnLater,'boolean');
+  body.returnLater?reminders.add(id):reminders.delete(id);
+  serverReminders.set(user.id,reminders);
+  result={...(chatShellFixtures||[chat]).find(c=>c.id===id),returnLater:body.returnLater};
+ }
  else if(p.endsWith('/favourite')&&method==='PUT'){const id=p.split('/')[3];const favourites=serverFavourites.get(user.id)||new Set();body.favourite?favourites.add(id):favourites.delete(id);serverFavourites.set(user.id,favourites);result={...(chatShellFixtures||[chat]).find(c=>c.id===id),isFavourite:body.favourite};}
  else if (p==='/v1/users/search') result={items:[peer]};
  else if (p.endsWith('/members')) result={items:members};
- else if (p.endsWith('/read')) result={};
+ else if (p.endsWith('/read')) {if(p.startsWith('/v1/conversations/'))chatReadRequests++;result={};}
  else if (p.endsWith('/messages')) {
   if(method==='GET') result={items:messages};
   else {
@@ -405,6 +414,23 @@ async function run() {
     assert.equal(await page.locator('[data-chat-id="direct-3"] img').count(),0);
     assert.equal(await page.locator('[data-chat-id="direct-2"] img').count(),0);
     assert.equal(await page.locator('.chat-item time').count(),5);
+    const readBefore=chatReadRequests;
+    const clock=page.locator('[data-chat-id="direct-1"] + .chat-reminder');
+    await clock.click();
+    await page.locator('.chat-reminder[aria-pressed=true]').waitFor();
+    assert.equal(await page.locator('[data-chat-id="direct-1"] .badge').textContent(),'3');
+    assert.equal(await page.locator('.chat-item.selected').count(),0);
+    assert.equal(chatReadRequests,readBefore);
+    await page.reload();
+    await page.locator('.chat-item').first().waitFor();
+    await page.locator('[data-chat-filter=later]').click();
+    assert.equal(await page.locator('.chat-item').count(),1);
+    assert.equal(await clock.getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('[data-chat-id="direct-1"] .badge').textContent(),'3');
+    await clock.click();
+    await page.getByText('Напоминаний пока нет',{exact:true}).waitFor();
+    assert.equal(await page.locator('.chat-item').count(),0);
+    assert.equal(chatReadRequests,readBefore);
     await page.locator('[data-chat-filter=unread]').click();assert.equal(await page.locator('.chat-item').count(),2);
     await page.locator('[data-chat-filter=groups]').click();assert.equal(await page.locator('.chat-item').count(),3);
     await page.locator('#chat-filter').fill('не существует');await page.getByText('Ничего не найдено',{exact:true}).waitFor();
@@ -479,7 +505,7 @@ async function run() {
     await page.locator('#tab-chats').click();assert(await page.locator('#chats-screen').isVisible());
     await page.locator('.rail-more>summary').click();await page.locator('#logout').click();await page.locator('#auth').waitFor({state:'visible'});
     const originalId=user.id;user.id=peer.id;await login(page,'#auth-form');await page.locator('.chat-item').first().waitFor();await page.locator('[data-chat-filter=favourites]').click();assert.equal(await page.locator('.chat-item').count(),0);user.id=originalId;
-    assert.deepEqual(violations,[]);console.log('PASS chat shell: group info, links, emoji, sticker and GIF drafts, filters, search/empty states, avatars/fallback, safe text, dates, favourite persistence and account isolation, separate tasks/boards, 6 viewport sizes, CSP');return;
+    assert.deepEqual(violations,[]);console.log('PASS chat shell: group info, links, emoji, sticker and GIF drafts, filters, search/empty states, avatars/fallback, safe text, dates, favourite persistence and account isolation, return-later persistence without read receipts, separate tasks/boards, 6 viewport sizes, CSP');return;
   }
   if(process.argv.includes('--reply-tone-only')){
     const requests=[];

@@ -97,6 +97,12 @@ fun Route.messagingRoutes(
                 call.respond(conversations.setMute(caller.userId, pathUuid("conversationId"), body.muted))
             }
 
+            put("/{conversationId}/return-later") {
+                val caller = callerIdentity()
+                val body = call.receive<ReturnLaterRequest>()
+                call.respond(conversations.setReturnLater(caller.userId, pathUuid("conversationId"), body.returnLater))
+            }
+
             put("/{conversationId}/read") {
                 val caller = callerIdentity()
                 val body = call.receive<MarkReadRequest>()

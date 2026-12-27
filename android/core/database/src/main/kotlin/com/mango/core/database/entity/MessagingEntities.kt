@@ -39,6 +39,7 @@ data class ConversationEntity(
     val title: String,
     @ColumnInfo(name = "avatar_url") val avatarUrl: String?,
     @ColumnInfo(name = "is_favourite", defaultValue = "0") val isFavourite: Boolean = false,
+    @ColumnInfo(name = "return_later", defaultValue = "0") val returnLater: Boolean = false,
     @ColumnInfo(name = "e2ee_required", defaultValue = "0") val e2eeRequired: Boolean = false,
     @ColumnInfo(name = "member_count", defaultValue = "0") val memberCount: Int = 0,
     @ColumnInfo(name = "pinned_message_count", defaultValue = "0") val pinnedMessageCount: Int = 0,

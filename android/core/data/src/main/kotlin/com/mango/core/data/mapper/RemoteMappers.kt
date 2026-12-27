@@ -56,6 +56,7 @@ fun ConversationDto.toEntity(): ConversationEntity = ConversationEntity(
     avatarUrl = avatarUrl,
     memberCount = memberCount,
     isFavourite = isFavourite,
+    returnLater = returnLater,
     pinnedMessageCount = 0,
     lastEventSeq = lastEventSeq,
     lastReadSeq = lastReadSeq,

@@ -139,6 +139,9 @@ data class UpdateConversationRequestDto(val title: String)
 data class FavouriteRequestDto(val favourite: Boolean)
 
 @Serializable
+data class ReturnLaterRequestDto(val returnLater: Boolean)
+
+@Serializable
 data class AddMembersRequestDto(val userIds: List<String>)
 
 @Serializable
@@ -219,6 +222,7 @@ data class ConversationDto(
     val createdAt: Instant,
     val updatedAt: Instant,
     val isFavourite: Boolean = false,
+    val returnLater: Boolean = false,
     val e2eeRequired: Boolean = false,
 )
 

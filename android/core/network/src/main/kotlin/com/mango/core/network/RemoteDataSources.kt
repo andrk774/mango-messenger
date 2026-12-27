@@ -105,6 +105,9 @@ class MessagingRemoteDataSource @Inject constructor(private val api: MessagingAp
     suspend fun setFavourite(id: String, favourite: Boolean): Outcome<ConversationDto> =
         apiCall { api.setFavourite(id, com.mango.core.network.dto.FavouriteRequestDto(favourite)) }
 
+    suspend fun setReturnLater(id: String, enabled: Boolean): Outcome<ConversationDto> =
+        apiCall { api.setReturnLater(id, com.mango.core.network.dto.ReturnLaterRequestDto(enabled)) }
+
     suspend fun conversations(limit: Int = 50): Outcome<ConversationsResponseDto> =
         apiCall { api.conversations(limit) }
 

@@ -131,15 +131,32 @@ class ConversationService(
                 ?: throw AppException.Forbidden("Чат недоступен")
         }
 
-    /** A private membership preference; only this account receives the sync event. */
-    suspend fun setFavourite(userId: UUID, conversationId: UUID, favourite: Boolean): ConversationDto {
+    suspend fun setFavourite(userId: UUID, conversationId: UUID, favourite: Boolean): ConversationDto =
+        setPreference(userId, conversationId, Preference.FAVOURITE, favourite)
+
+    suspend fun setReturnLater(userId: UUID, conversationId: UUID, enabled: Boolean): ConversationDto =
+        setPreference(userId, conversationId, Preference.RETURN_LATER, enabled)
+
+    private enum class Preference(val column: String, val value: (ConversationDto) -> Boolean) {
+        FAVOURITE("is_favourite", ConversationDto::isFavourite),
+        RETURN_LATER("return_later", ConversationDto::returnLater),
+    }
+
+    /** Ignore duplicate requests and sync only with this user. Never advance or reset last_read_seq. */
+    private suspend fun setPreference(
+        userId: UUID, conversationId: UUID, preference: Preference, enabled: Boolean,
+    ): ConversationDto {
         val (result, events) = database.transaction { connection ->
             repository.lockConversationForChange(connection, conversationId)
                 ?: throw AppException.Forbidden("Чат недоступен")
             val current = view(connection, userId, conversationId)
-            if (current.isFavourite == favourite) return@transaction current to emptyList<StoredEvent>()
-            connection.prepareStatement("UPDATE conversation_members SET is_favourite=? WHERE conversation_id=? AND user_id=?").use {
-                it.setBoolean(1, favourite); it.setObject(2, conversationId); it.setObject(3, userId)
+            if (preference.value(current) == enabled) return@transaction current to emptyList<StoredEvent>()
+            connection.prepareStatement(
+                "UPDATE conversation_members SET ${preference.column}=? WHERE conversation_id=? AND user_id=? AND left_at IS NULL",
+            ).use {
+                it.setBoolean(1, enabled)
+                it.setObject(2, conversationId)
+                it.setObject(3, userId)
                 if (it.executeUpdate() != 1) throw AppException.Forbidden("Чат недоступен")
             }
             view(connection, userId, conversationId) to eventLog.append(connection,

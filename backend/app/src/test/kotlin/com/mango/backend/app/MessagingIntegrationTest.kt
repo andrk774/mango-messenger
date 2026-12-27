@@ -425,6 +425,59 @@ class MessagingIntegrationTest : IntegrationTestBase() {
     // ──────────────────── прочтение и список ────────────────────
 
     @Test
+    fun `return later survives another login without reading or notifying the peer`() = withApp { client ->
+        val sender = client.newUser("anna@example.com", "anna")
+        val reader = client.newUser("boris@example.com", "boris")
+        val stranger = client.newUser("kate@example.com", "kate")
+        val readerId = client.me(reader).id
+        val chat = client.createDirect(sender, readerId).body<ConversationDto>()
+        val url = "/v1/conversations/${chat.id}"
+        suspend fun set(token: TokenPairResponse, value: Boolean) = client.put("$url/return-later") {
+            bearerAuth(token.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody(com.mango.backend.messaging.ReturnLaterRequest(value))
+        }
+        suspend fun list(token: TokenPairResponse) = client.conversations(token).body<ConversationsResponse>()
+        suspend fun peerReceipt() = client.get("$url/members") { bearerAuth(sender.accessToken) }
+            .body<MembersResponse>().items.single { it.userId == readerId }.lastReadSeq
+        client.send(sender, chat.id, "read", "Первое")
+        client.markRead(reader, chat.id, 1)
+        client.send(sender, chat.id, "unread", "Второе")
+        val before = list(reader)
+        val initial = before.items.single()
+        val peer = list(sender)
+        assertEquals(1L, peerReceipt())
+        assertEquals(1, initial.unreadCount)
+        assertEquals(false, initial.returnLater)
+        assertEquals(HttpStatusCode.Forbidden, set(stranger, true).status)
+        assertEquals(HttpStatusCode.BadRequest, client.put("$url/return-later") {
+            bearerAuth(reader.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody(kotlinx.serialization.json.buildJsonObject {})
+        }.status)
+        val saved = initial.copy(returnLater = true)
+        repeat(2) { assertEquals(saved, set(reader, true).body<ConversationDto>()) }
+        val personal = client.get("/v1/sync?since=${before.lastEventId}") { bearerAuth(reader.accessToken) }
+            .body<SyncResponse>().events
+        assertEquals(listOf("CONVERSATION_UPDATED"), personal.map { it.type })
+        assertEquals(peer, list(sender))
+        assertEquals(1L, peerReceipt())
+        val nextSession = client.post("/v1/auth/login") {
+            contentType(ContentType.Application.Json)
+            setBody(com.mango.backend.auth.LoginRequest("boris@example.com", "ТестовыйПароль-2026"))
+        }.body<TokenPairResponse>()
+        assertEquals(saved, list(nextSession).items.single())
+        assertEquals(initial, set(nextSession, false).body<ConversationDto>())
+        assertEquals(initial, list(reader).items.single())
+        assertEquals(peer, list(sender))
+        assertEquals(1L, peerReceipt())
+        client.markRead(nextSession, chat.id, 2)
+        assertTrue(set(nextSession, true).body<ConversationDto>().returnLater)
+        assertEquals(0, list(nextSession).items.single().unreadCount)
+        assertEquals(2L, peerReceipt())
+    }
+
+    @Test
     fun `непрочитанные считаются и обнуляются отметкой`() = withApp { client ->
         val anna = client.newUser("anna@example.com", "anna")
         val boris = client.newUser("boris@example.com", "boris")

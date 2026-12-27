@@ -58,6 +58,9 @@ data class MarkReadRequest(val seq: Long)
 data class FavouriteRequest(val favourite: Boolean)
 
 @Serializable
+data class ReturnLaterRequest(val returnLater: Boolean)
+
+@Serializable
 data class MuteRequest(val muted: Boolean)
 
 // ──────────────────────────── ответы ────────────────────────────
@@ -153,6 +156,7 @@ data class ConversationDto(
     val createdAt: Instant,
     val updatedAt: Instant,
     val isFavourite: Boolean = false,
+    val returnLater: Boolean = false,
     val e2eeRequired: Boolean = false,
 )
 

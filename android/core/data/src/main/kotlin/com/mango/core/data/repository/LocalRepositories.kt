@@ -83,6 +83,8 @@ class DefaultConversationRepository @Inject constructor(
                     updatedAt = java.time.Instant.ofEpochMilli(it.updatedAt),
                     myRole = it.myRole,
                     isFavourite = it.isFavourite,
+                    returnLater = it.returnLater,
+                    e2eeRequired = it.e2eeRequired,
                 )
             }
         }
@@ -154,6 +156,21 @@ class DefaultConversationRepository @Inject constructor(
             runCatching { conversationDao.setMuted(id.value, mutedUntilMillis) }
                 .fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
         }
+
+    override suspend fun setReturnLater(id: ConversationId, enabled: Boolean): Outcome<Unit> = withContext(dispatchers.io) {
+        val account = userDao.currentUserId() ?: return@withContext Outcome.Failure(AppError.Unauthorized)
+        when (val result = remote.setReturnLater(id.value, enabled)) {
+            is Outcome.Failure -> result
+            is Outcome.Success -> runCatching {
+                database.withTransaction {
+                    if (userDao.currentUserId() == account) {
+                        // The server snapshot can predate local read receipts and unsent drafts.
+                        conversationDao.setReturnLater(id.value, result.value.returnLater)
+                    }
+                }
+            }.fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
+        }
+    }
 
     override suspend fun setFavourite(id: ConversationId, favourite: Boolean): Outcome<Unit> = withContext(dispatchers.io) {
         val account = userDao.currentUserId() ?: return@withContext Outcome.Failure(AppError.Unauthorized)

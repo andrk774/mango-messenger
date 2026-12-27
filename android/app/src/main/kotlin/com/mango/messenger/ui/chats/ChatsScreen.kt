@@ -163,10 +163,15 @@ fun ChatsScreen(
                     icon = Icons.AutoMirrored.Outlined.Chat,
                     title = when (state.filter) {
                         ChatFilter.UNREAD -> "Всё прочитано"
+                        ChatFilter.RETURN_LATER -> "Напоминаний пока нет"
                         ChatFilter.FAVOURITES -> "Избранных чатов пока нет"
                         else -> "Групп пока нет"
                     },
-                    description = if (state.filter == ChatFilter.FAVOURITES) "Нажмите звезду рядом с чатом. Избранное синхронизируется между вашими устройствами." else "Выберите другой фильтр или начните новый разговор.",
+                    description = when (state.filter) {
+                        ChatFilter.FAVOURITES -> "Нажмите звезду рядом с чатом. Избранное синхронизируется между вашими устройствами."
+                        ChatFilter.RETURN_LATER -> "Нажмите на часы рядом с чатом. Отметку увидите только вы. Статус прочтения сохранится."
+                        else -> "Выберите другой фильтр или начните новый разговор."
+                    },
                 ) }
 
                 state.isEmpty && state.searchQuery.isBlank() -> item(key = "empty") { EmptyState(
@@ -187,6 +192,7 @@ fun ChatsScreen(
                     conversations = state.conversations,
                     onConversationClick = onConversationClick,
                     onFavourite = viewModel::toggleFavourite,
+                    onReturnLater = viewModel::toggleReturnLater,
                     clockTick = clockTick,
                 )
             }
@@ -216,6 +222,7 @@ private fun LazyListScope.conversationItems(
     conversations: List<Conversation>,
     onConversationClick: (Conversation) -> Unit,
     onFavourite: (Conversation) -> Unit,
+    onReturnLater: (Conversation) -> Unit,
     clockTick: Long,
 ) {
         items(
@@ -240,6 +247,8 @@ private fun LazyListScope.conversationItems(
                 isMuted = conversation.isMuted,
                 isFavourite = conversation.isFavourite,
                 onFavourite = { onFavourite(conversation) },
+                returnLater = conversation.returnLater,
+                onReturnLater = { onReturnLater(conversation) },
                 deliveryStatus = conversation.lastMessage
                     ?.deliveryStatus
                     ?.takeIf { it.isLocalOnly },

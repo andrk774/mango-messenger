@@ -109,6 +109,9 @@ interface ConversationDao {
     @Query("UPDATE conversations SET muted_until = :mutedUntil WHERE id = :id")
     suspend fun setMuted(id: String, mutedUntil: Long?)
 
+    @Query("UPDATE conversations SET return_later = :enabled WHERE id = :id AND left_at IS NULL")
+    suspend fun setReturnLater(id: String, enabled: Boolean)
+
     @Query("UPDATE conversations SET left_at = :leftAt WHERE id = :id")
     suspend fun markLeft(id: String, leftAt: Long)
 

@@ -262,3 +262,10 @@
 .notes-model pre,.notes-model p{white-space:pre-wrap;overflow-wrap:anywhere}
 .notes-model pre{max-height:190px;overflow:auto;font:inherit}
 .message-menu[open] .message-actions{max-height:min(290px,44vh);overflow:auto}
+.chat-row{position:relative}
+#chat-list .chat-row>.chat-item{padding-inline-end:52px}
+.chat-row>.chat-reminder{position:absolute;inset-inline-end:4px;top:50%;transform:translateY(-50%);width:44px;height:44px;display:grid;place-items:center;padding:0;color:#64786d;border:1px solid transparent;background:transparent;border-radius:50%;box-shadow:none}
+.chat-reminder svg{width:20px;height:20px}
+.chat-row>.chat-reminder:hover{background:#e3f3fc;color:#17669a}
+.chat-row>.chat-reminder[aria-pressed=true]{background:#fff1cd;border-color:#e7c66f;color:#734400}
+.chat-row>.chat-reminder:focus-visible{outline:2px solid #3c8058}

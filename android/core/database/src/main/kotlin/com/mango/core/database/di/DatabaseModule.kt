@@ -28,7 +28,7 @@ object DatabaseModule {
             .openHelperFactory(com.mango.core.database.EncryptedDatabaseFactory(context))
             // WAL: чтение не блокируется записью. Для мессенджера это важно —
             // синхронизация пишет в фоне, пока пользователь скроллит переписку.
-            .addMigrations(MangoDatabase.MIGRATION_1_2, MangoDatabase.MIGRATION_2_3, MangoDatabase.MIGRATION_3_4)
+            .addMigrations(MangoDatabase.MIGRATION_1_2, MangoDatabase.MIGRATION_2_3, MangoDatabase.MIGRATION_3_4, MangoDatabase.MIGRATION_4_5)
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             // Деструктивная миграция НЕ включается намеренно: локальная база
             // может содержать неотправленные сообщения и задачи.

@@ -627,6 +627,7 @@ class MessagingRepository {
             memberCount = rs.getInt("member_count"),
             myRole = rs.getString("my_role"),
             isFavourite = rs.getBoolean("is_favourite"),
+            returnLater = rs.getBoolean("return_later"),
             e2eeRequired = rs.getBoolean("e2ee_required"),
             lastEventSeq = rs.getLong("last_event_seq"),
             lastReadSeq = rs.getLong("last_read_seq"),
@@ -681,7 +682,7 @@ class MessagingRepository {
                 c.id, c.type, c.title, c.avatar_url, c.last_event_seq,
                 c.created_at, c.updated_at,
                 EXISTS(SELECT 1 FROM e2ee_groups eg WHERE eg.conversation_id=c.id) AS e2ee_required,
-                cm.role AS my_role, cm.last_read_seq, cm.muted_until, cm.is_favourite,
+                cm.role AS my_role, cm.last_read_seq, cm.muted_until, cm.is_favourite, cm.return_later,
                 (SELECT count(*) FROM conversation_members x
                   WHERE x.conversation_id = c.id AND x.left_at IS NULL) AS member_count,
                 other.display_name AS other_name,

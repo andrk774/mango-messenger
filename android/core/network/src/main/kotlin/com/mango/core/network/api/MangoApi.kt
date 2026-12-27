@@ -104,6 +104,9 @@ interface MessagingApi {
     @PUT("v1/conversations/{id}/favourite")
     suspend fun setFavourite(@Path("id") id: String, @Body request: com.mango.core.network.dto.FavouriteRequestDto): Response<ConversationDto>
 
+    @PUT("v1/conversations/{id}/return-later")
+    suspend fun setReturnLater(@Path("id") id: String, @Body request: com.mango.core.network.dto.ReturnLaterRequestDto): Response<ConversationDto>
+
     @PUT("v1/messages/{id}/reactions")
     suspend fun react(@Path("id") id: String, @Body request: com.mango.core.network.dto.ReactionRequestDto): Response<MessageDto>
 

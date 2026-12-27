@@ -1388,6 +1388,33 @@ paths:
               schema: { $ref: '#/components/schemas/Conversation' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { description: Нет доступа к чату }
+  /v1/conversations/{conversationId}/return-later:
+    put:
+      x-implemented: true
+      tags: [conversations]
+      summary: Поставить или снять личное напоминание «Вернуться к чату»
+      description: Пометка синхронизируется только между устройствами участника. Она сохраняется после повторного входа и не меняет статус прочтения.
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [returnLater]
+              properties:
+                returnLater: {type: boolean}
+            example: {returnLater: true}
+      responses:
+        '200':
+          description: Чат с обновлённым личным полем returnLater
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { description: Нет доступа к чату }
   /v1/conversations/{conversationId}/read:
     put:
       x-implemented: true
@@ -6398,6 +6425,7 @@ components:
         lastReadSeq: { type: integer, format: int64 }
         unreadCount: { type: integer }
         mutedUntil: { type: string, format: date-time, nullable: true }
+        returnLater: { type: boolean, default: false, description: Личное напоминание участника }
         lastMessage:
           oneOf:
             - $ref: '#/components/schemas/Message'
