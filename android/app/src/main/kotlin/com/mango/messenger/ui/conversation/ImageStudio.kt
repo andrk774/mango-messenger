@@ -29,7 +29,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 
 @Composable
-internal fun ImageStudio(generate:suspend (String,String)->String, save:suspend (String,String,String)->Unit,available:suspend()->Boolean,onClose:()->Unit) {
+internal fun ImageStudio(generate:suspend (String,String)->String, save:suspend (String,String,String)->Unit,available:suspend()->Boolean,onClose:()->Unit,onAnimate:((File)->Unit)?=null) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var prompt by rememberSaveable {mutableStateOf("")}
@@ -98,6 +98,9 @@ internal fun ImageStudio(generate:suspend (String,String)->String, save:suspend 
                     }
                 },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF2688EB),contentColor=Color.White)){Text(if(image==null)"Сгенерировать стикер" else "Создать другой вариант")}
                 image?.let {file ->
+                    if(onAnimate!=null)FilledTonalButton(enabled=!busy,onClick={onAnimate(file)},modifier=Modifier.fillMaxWidth()){
+                        Text("Оживить стикер")
+                    }
                     Text("Название стикера",color=muted,style=MaterialTheme.typography.labelLarge)
                     TextField(value=title,onValueChange={if(it.length<=64)title=it},enabled=!busy,
                         singleLine=true,shape=RoundedCornerShape(12.dp),colors=fieldColors,modifier=Modifier.fillMaxWidth().semantics{contentDescription="Название стикера"})

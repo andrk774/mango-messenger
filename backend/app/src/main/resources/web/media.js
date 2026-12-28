@@ -11,7 +11,18 @@ function attachmentView(a,message){
  if(mediaCache.has(a.id))return mediaCache.get(a.id).element;
  const wrap=node('div',undefined,'attachment-preview'),entry={element:wrap,url:null};mediaCache.set(a.id,entry);
  const mime=(a.mimeType||'').split(';')[0].toLowerCase(),isImage=['image/jpeg','image/png','image/webp','image/gif'].includes(mime),isAudio=['audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav'].includes(mime);
- if(isImage||isAudio){
+ const animated=mime==='image/gif' && /^(?:mango-live-[a-z0-9_-]{1,80}|mango-sticker)\.gif$/i.test(a.fileName||'')
+   && a.sizeBytes>0 && a.sizeBytes<=10485760 && window.MangoLive;
+ if(animated){
+  wrap.classList.add('mango-live-message');
+  const player=node('div',undefined,'mango-live-surface');wrap.append(player);
+  entry.stopLive=window.MangoLive.play(player,async()=>{
+    if(mediaCache.get(a.id)!==entry)throw Error();
+    const file=await attachmentBlob(a);
+    if(mediaCache.get(a.id)!==entry||file.size>10485760)throw Error();
+    return file.slice(0,file.size,'image/gif');
+  },a.fileName.includes('-gift-')?'Открытка':'Живой стикер');
+ }else if(isImage||isAudio){
   const media=node(isImage?'img':'audio'),generation=mediaGeneration;
   const current=()=>generation===mediaGeneration&&mediaCache.get(a.id)===entry;
   const status=node('div',undefined,'attachment-status'),label=node('span','Загрузка…');status.setAttribute('role','status');status.append(label);wrap.append(status);
@@ -81,7 +92,7 @@ function previewVoice(blob,duration){const previous=$('voice-preview');previous.
 function resetMedia(){
  window.mangoCloseAttachmentViewer?.();window.mangoClearDraftFiles?.();
  mediaGeneration++;if(recording){recording.cancelled=true;recording.stream?.getTracks().forEach(t=>t.stop());if(recording.recorder?.state==='recording')recording.recorder.stop();clearInterval(recording.timer);recording=null;}
- clearVoice();updateMic();for(const e of mediaCache.values()){e.element.querySelector('audio')?.pause();if(e.url)URL.revokeObjectURL(e.url);}mediaCache.clear();
+ clearVoice();updateMic();for(const e of mediaCache.values()){e.stopLive?.();e.element.querySelector('audio')?.pause();if(e.url)URL.revokeObjectURL(e.url);}mediaCache.clear();
 }
 function updateMic(){const b=$('microphone');b.classList.toggle('recording',!!recording);b.setAttribute('aria-label',recording?'Остановить запись':'Записать голосовое сообщение');b.title=b.getAttribute('aria-label');b.setAttribute('aria-pressed',String(!!recording));$('voice-status').textContent=recording?'Запись… нажмите микрофон для остановки':'';}
 $('microphone').onclick=async()=>{

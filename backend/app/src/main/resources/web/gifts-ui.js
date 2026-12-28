@@ -4,11 +4,41 @@ window.createMangoGifts = function ({api, image, userId, root, notify, recipient
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  let tab=owner?'profile':'catalog',offset=0,version=0,artSequence=0,disposed=false;
  const urls=new Set();
+ const motionKey='mango:gift-motion:'+userId;
+ let motion=window.MangoLive?.mode()||'once';
+ if(!window.MangoLive)try{motion=localStorage.getItem(motionKey)||motion}catch{}
+ function setMotion(){
+   root.dataset.motion=['loop','once'].includes(motion)&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches&&!navigator.connection?.saveData?motion:'save';
+ }
+ function giftMotion(){
+   const menu=el('select',undefined,'gift-motion');
+   menu.setAttribute('aria-label','Анимация подарков');
+   for(const [value,label] of [['loop','Повтор'],['once','Один раз'],['save','Экономия']])menu.add(new Option(label,value));
+   menu.value=motion;setMotion();
+   menu.onchange=()=>{
+     motion=menu.value;
+     if(window.MangoLive)window.MangoLive.setMode(motion);
+     else try{localStorage.setItem(motionKey,motion)}catch{}
+     setMotion();
+   };
+   return menu;
+ }
  function release(){version++;for(const u of urls)URL.revokeObjectURL(u);urls.clear();}
  function button(text,action,cls=''){const b=el('button',text,'gift-button '+cls);b.type='button';b.onclick=async()=>{b.disabled=true;try{await action();}catch(e){notify(e.message);}finally{b.disabled=false;}};return b;}
  function input(parent,title,value='',type='text'){const l=el('label',title,'gift-label'),i=el(type==='textarea'?'textarea':'input');if(type!=='textarea')i.type=type;i.value=value;l.append(i);parent.append(l);return i;}
  function check(parent,title){const l=el('label',undefined,'gift-check'),i=el('input');i.type='checkbox';l.append(i,el('span',title));parent.append(l);return i;}
  function art(item){const box=el('div',undefined,'gift-art gift-art-'+item.art);
+  function replay(){
+   box.classList.remove('gift-replay');void box.offsetWidth;box.classList.add('gift-replay');
+   box.onanimationend=()=>box.classList.remove('gift-replay');
+  }
+  box.addEventListener('click',replay);
+  box.addEventListener('keydown',e=>{if(e.target===box&&['Enter',' '].includes(e.key)){e.preventDefault();replay()}});
+  queueMicrotask(()=>{
+   if(box.isConnected&&!box.closest('button,a')){
+    box.tabIndex=0;box.setAttribute('role','button');box.setAttribute('aria-label','Повторить анимацию подарка');
+   }
+  });
   if(item.art==='ai'){const img=el('img');img.alt=item.name;box.append(img);image(item.designId||item.id).then(blob=>{if(!box.isConnected)return;const url=URL.createObjectURL(blob);urls.add(url);img.src=url;}).catch(()=>{box.replaceChildren(el('span','Изображение недоступно','gift-image-error'));});return box;}
   const paths={mango:'M46 20C13 20 10 82 43 88c33 6 51-35 33-56-8-9-18-10-30-12Z',heart:'M50 84 17 51C-5 23 31 4 50 28 69 4 105 23 83 51Z',star:'m50 8 13 27 30 4-22 22 5 31-26-15-26 15 5-31L7 39l30-4Z',rocket:'M33 67 25 48C39 17 61 9 87 13 90 39 78 62 50 76ZM32 67 15 85l23-6M24 44 9 52l19 7M54 74l-4 17 17-17'};
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 100 100');svg.setAttribute('aria-hidden','true');const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',paths[item.art]||paths.star);const gradientId='gift-paint-'+(++artSequence),defs=document.createElementNS(svg.namespaceURI,'defs'),gradient=document.createElementNS(svg.namespaceURI,'linearGradient');gradient.id=gradientId;gradient.setAttribute('x2','80%');gradient.setAttribute('y2','100%');
@@ -21,7 +51,7 @@ window.createMangoGifts = function ({api, image, userId, root, notify, recipient
   accent('m88 10 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z','#fff9e5');
   box.append(svg);return box;
  }
- function frame(title){release();root.replaceChildren();root.classList.remove('gift-generator');root.classList.add('mango-gifts');const top=el('div',undefined,'gift-heading');top.append(el('span','MANGO · ПОДАРКИ','gift-eyebrow'),el('h2',title));root.append(top);const heading=top.querySelector('h2');heading.tabIndex=-1;heading.focus({preventScroll:true});return top;}
+ function frame(title){release();root.replaceChildren();root.classList.remove('gift-generator');root.classList.add('mango-gifts');const top=el('div',undefined,'gift-heading');top.append(el('span','MANGO · ПОДАРКИ','gift-eyebrow'),el('h2',title));top.append(giftMotion());root.append(top);const heading=top.querySelector('h2');heading.tabIndex=-1;heading.focus({preventScroll:true});return top;}
  function operation(body,success){let request=null,signature='';return async()=>{const data=typeof body==='function'?body():body,now=JSON.stringify(data);if(now!==signature){signature=now;request={...data,id:crypto.randomUUID()};}await api('/gifts/actions',request);notify(success);await render();};}
  function detail(item){frame(item.name);const panel=el('section',undefined,'gift-detail');panel.append(art(item));const info=el('div');info.append(el('span',item.collectible?'Коллекционный · № '+item.serial:'Личный подарок','gift-badge'),el('h3',item.name),el('p','Владелец: '+item.ownerName,'gift-muted'));if(item.senderName)info.append(el('p','От: '+item.senderName,'gift-muted'));if(item.note)info.append(el('blockquote',item.note));const actions=el('div',undefined,'gift-actions');
   if(item.mine){actions.append(button(item.displayed?'Скрыть из профиля':'Показать в профиле',operation({action:'DISPLAY',giftId:item.id,displayed:!item.displayed},'Видимость обновлена')));

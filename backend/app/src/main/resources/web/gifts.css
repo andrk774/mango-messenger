@@ -75,3 +75,14 @@ dialog.gift-modal{width:min(1050px,96vw);max-width:1050px}dialog.gift-modal #mod
 @media(max-width:600px){#modal.image-studio-modal .modal-head,#modal.gift-modal:has(.gift-generator) .modal-head{padding:12px 14px}#modal.image-studio-modal #modal-body,#modal.gift-modal:has(.gift-generator) #modal-body{padding:16px}.sticker-create,.gift-generator form{padding:16px}.sticker-studio input:not([type=file]),.sticker-studio textarea,.gift-generator .gift-label input,.gift-generator .gift-label textarea{font-size:16px}.sticker-ai{padding:20px 0 0}.sticker-library article{width:calc(50% - 7px)}.gift-page .gift-generator{margin:12px auto;padding:16px}}
 @media(prefers-color-scheme:dark){#modal.image-studio-modal,#modal.gift-modal:has(.gift-generator),.gift-page .gift-generator{--generator-accent:#74b3ff;--generator-text:#e7eff7;--generator-muted:#adbdce;--generator-line:#3b4e62;--generator-paper:#243345;--generator-surface:#17232f;--generator-tint:#243c58}.sticker-primary,.gift-generator .gift-primary{background:#287ee6;color:#fff}.gift-generator [role=alert]{background:#482e31;color:#ffb5af}.gift-page:has(.gift-generator){background:#101820}}
 @media(prefers-reduced-motion:reduce){.gift-generator form[aria-busy=true]>[role=status]::before{animation:none}}
+.mango-gifts .gift-heading .gift-motion {max-width:100%;width:auto;padding:7px 12px;border:1px solid #8799ac70;border-radius:12px;color:inherit;background:transparent;margin:8px 0;font-size:14px}
+.mango-gifts .gift-art{cursor:pointer;isolation:isolate}
+.mango-gifts .gift-art:focus-visible{outline:3px solid #8c8df5;outline-offset:2px}
+.mango-gifts .gift-art::after{content:'';position:absolute;inset:0;pointer-events:none;opacity:0;background:linear-gradient(115deg,transparent 28%,#fff9 48%,transparent 67%)}
+.mango-gifts[data-motion=once] .gift-art>:is(svg,img),.mango-gifts[data-motion=loop] .gift-art>:is(svg,img){animation:mg-float 2.9s ease-in-out}
+.mango-gifts[data-motion=once] .gift-art:after,.mango-gifts[data-motion=loop] .gift-art:after{animation:mg-flash 2.9s ease-in-out}
+.mango-gifts[data-motion=loop] .gift-art>:is(svg,img),.mango-gifts[data-motion=loop] .gift-art:after{animation-iteration-count:infinite}
+.mango-gifts[data-motion] .gift-art.gift-replay>:is(svg,img){animation:mg-jump .8s ease-out}
+@keyframes mg-float {0%,70%,100%{translate:0 0;rotate:0deg}25%{translate:0 -6%;rotate:-6deg}52%{rotate:5deg}}
+@keyframes mg-flash {0%,34%{translate:-100% 0;opacity:0}54%{opacity:.7}74%,100%{translate:100% 0;opacity:0}}
+@keyframes mg-jump {0%,100%{scale:1}30%{scale:.84;rotate:-8deg}60%{scale:1.1;rotate:7deg}}

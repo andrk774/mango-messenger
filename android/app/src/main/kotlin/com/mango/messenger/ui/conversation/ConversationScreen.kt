@@ -160,6 +160,8 @@ fun ConversationScreen(
         onCreated={id->taskDraft=null;taskSource=null;onOpenTask(id)},onDismiss={taskDraft=null;taskSource=null}) }
     var showStickers by remember { mutableStateOf(startWithStickers) }
     var showStudio by remember { mutableStateOf(false) }
+    var liveGifts by remember(viewModel) { mutableStateOf<Boolean?>(null) }
+    var liveSource by remember(viewModel) { mutableStateOf<File?>(null) }
     var imageAiReady by remember { mutableStateOf(false) }
     LaunchedEffect(showStickers) {
         imageAiReady=false
@@ -168,7 +170,8 @@ fun ConversationScreen(
         catch(_:Exception){imageAiReady=false}
     }
     if(showStudio) ImageStudio(viewModel::generateImage,viewModel::saveSticker,
-        available=viewModel::imageAiAvailable,onClose={showStudio=false;showStickers=true})
+        available=viewModel::imageAiAvailable,onClose={showStudio=false;showStickers=true},
+        onAnimate={file->liveSource=file;liveGifts=false})
     if (showEmoji) EmojiPicker("Эмоджи", composerEmojis, onPick = {
         viewModel.onComposerChange(state.composerText + it)
     }, onDismiss = { showEmoji = false })
@@ -188,7 +191,16 @@ fun ConversationScreen(
     }
     if (showStickers) PersonalStickerPicker(load=viewModel::personalStickers,image=viewModel::stickerImage,
         save=viewModel::saveSticker,delete=viewModel::deleteSticker,onSend=viewModel::sendUncaptionedAttachment,
-        onDismiss={showStickers=false},onCreate=if(imageAiReady){{showStickers=false;showStudio=true}}else null)
+        onDismiss={showStickers=false},onCreate=if(imageAiReady){{showStickers=false;showStudio=true}}else null,
+        onStudio={gifts->liveSource=null;liveGifts=gifts})
+    liveGifts?.let { gifts ->
+        val file = liveSource
+        LiveStudio(gifts,source=if(file==null)null else ({file.inputStream().use { it.readLiveBytes() }}),
+            onAttach={uri->
+                viewModel.addDraftFiles(listOf(uri))
+                liveSource=null;liveGifts=null;showStudio=false;showStickers=false
+            },onClose={liveSource=null;liveGifts=null})
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -551,6 +563,12 @@ internal fun ImageAttachment(
     ) {
         Box(contentAlignment = Alignment.Center) {
             when {
+                file != null && attachment.mimeType.substringBefore(';').equals("image/gif",true) -> {
+                    val source = requireNotNull(file)
+                    LiveGif(source,Modifier.fillMaxSize(),load={source.inputStream().use { it.readLiveBytes() }}) {
+                        AsyncImage(source,attachment.fileName,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                    }
+                }
                 file != null -> AsyncImage(
                     model = file,
                     contentDescription = attachment.fileName,
