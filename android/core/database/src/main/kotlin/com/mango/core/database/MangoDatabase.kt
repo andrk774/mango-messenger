@@ -67,7 +67,12 @@ abstract class MangoDatabase : RoomDatabase() {
     abstract fun attachmentDao(): com.mango.core.database.dao.AttachmentDao
 
     companion object {
-        const val VERSION = 5
+        const val VERSION = 6
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE attachments ADD COLUMN selection_order INTEGER NOT NULL DEFAULT 0")
+            }
+        }
         val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE conversations ADD COLUMN return_later INTEGER NOT NULL DEFAULT 0")

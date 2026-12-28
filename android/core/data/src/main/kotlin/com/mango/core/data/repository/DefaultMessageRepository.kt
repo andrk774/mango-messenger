@@ -250,7 +250,8 @@ class DefaultMessageRepository @Inject constructor(
                         createdAt = now,
                     ),
                 )
-                for ((attachmentId, imported) in prepared) {
+                for ((position, entry) in prepared.withIndex()) {
+                val (attachmentId, imported) = entry
                 val uploadOpId = idGenerator.newId()
                 attachmentDao.upsert(
                     com.mango.core.database.entity.AttachmentEntity(
@@ -268,6 +269,7 @@ class DefaultMessageRepository @Inject constructor(
                         uploadProgress = 0f,
                         syncStatus = SyncStatus.PENDING,
                         createdAt = now,
+                        selectionOrder = position,
                     ),
                 )
                 outboxDao.enqueue(
