@@ -128,6 +128,13 @@ fun ConversationScreen(
             while (true) { viewModel.refreshEncryptedChat(); kotlinx.coroutines.delay(5000) }
         }
     }
+    var showCloudBox by remember(viewModel, state.currentUserId) { mutableStateOf(false) }
+    if (showCloudBox) CloudBoxShareDialog(
+        draft = state.composerText,
+        busy = state.composerBusy,
+        onAdd = { viewModel.onComposerChange(it); showCloudBox = false },
+        onDismiss = { showCloudBox = false },
+    )
     var showSearch by remember { mutableStateOf(false) }
     var showEmoji by remember { mutableStateOf(false) }
     var textAiReady by remember { mutableStateOf(false) }
@@ -307,6 +314,7 @@ fun ConversationScreen(
                 onEmoji = { showEmoji = true },
                 onVoiceSend = viewModel::sendUncaptionedAttachment,
                 onTools = { showTools = true },
+                onCloudBox = { showCloudBox = true },
             )
         }
         }
@@ -627,6 +635,7 @@ private fun Composer(
     onEmoji: () -> Unit, busy: Boolean, attachmentCount: Int,
     onVoiceSend: suspend (android.net.Uri) -> Boolean,
     onTools: () -> Unit,
+    onCloudBox: () -> Unit,
 ) {
         var attachMenu by remember { mutableStateOf(false) }
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -636,6 +645,7 @@ private fun Composer(
             onMedia = { attachMenu = false; onAttachMedia() },
             onFile = { attachMenu = false; onAttach() },
             onTools = { attachMenu = false; onTools() },
+            onCloudBox = { attachMenu = false; onCloudBox() },
             onDismiss = { attachMenu = false },
         )
         Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=10.dp,vertical=8.dp)) {

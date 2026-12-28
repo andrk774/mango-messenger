@@ -16,8 +16,12 @@ import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +30,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,7 +43,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-/** Only opens system pickers; no access to the whole media library is requested. */
+/** System pickers and an explicit CloudBox link. No background access to media or clipboard. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AttachmentPickerSheet(
@@ -43,6 +52,7 @@ internal fun AttachmentPickerSheet(
     onFile: () -> Unit,
     onTools: () -> Unit,
     onDismiss: () -> Unit,
+    onCloudBox: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val canAdd = selectedCount < 20
@@ -87,6 +97,19 @@ internal fun AttachmentPickerSheet(
             }
             if (!canAdd) Text("Чтобы добавить другой файл, закройте панель и удалите одно из выбранных вложений.",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (onCloudBox != null) {
+                Surface(onClick = onCloudBox, shape = RoundedCornerShape(20.dp), color = colors.surfaceContainerLow) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Outlined.CloudQueue, null, tint = colors.primary)
+                        Column(Modifier.weight(1f)) {
+                            Text("CloudBox", style = MaterialTheme.typography.titleSmall)
+                            Text("Ссылка на файл или папку", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+                    }
+                }
+            }
             Surface(onClick = onTools, shape = RoundedCornerShape(20.dp), color = colors.surfaceContainerLow) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -119,4 +142,49 @@ private fun AttachmentActionCard(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+internal fun CloudBoxShareDialog(
+    draft: String,
+    busy: Boolean,
+    onAdd: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val browser = LocalUriHandler.current
+    var link by remember { mutableStateOf("") }
+    var unavailable by remember { mutableStateOf(false) }
+    val next = cloudBoxDraft(draft, link)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Файл или папка из CloudBox") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Выберите или загрузите файл в CloudBox, нажмите «Поделиться» и скопируйте ссылку. Пароль передайте отдельно.")
+                TextButton(onClick = {
+                    unavailable = runCatching { browser.openUri(CLOUD_BOX_HOME) }.isFailure
+                }) { Text("Открыть CloudBox") }
+                if (unavailable) Text("Откройте cloud.mangoecosystem.ru в браузере.", color = MaterialTheme.colorScheme.error)
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = { link = it },
+                    label = { Text("Ссылка для доступа из CloudBox") },
+                    maxLines = 4,
+                    isError = link.isNotEmpty() && next == null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (link.isNotEmpty() && next == null) {
+                    Text(
+                        if (!isCloudBoxLink(link)) "Нужна ссылка вида https://cloud.mangoecosystem.ru/s/…"
+                        else "Сократите черновик или отправьте ссылку отдельным сообщением.",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && next != null, onClick = { next?.let(onAdd) }) { Text("Добавить в черновик") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }

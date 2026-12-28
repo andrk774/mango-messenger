@@ -1,6 +1,7 @@
 // Servers run in the current product session. No access tokens or SDP in browser storage.
 const icons = {
   hash: 'M10 3 6 21M18 3l-4 18M4 9h17M3 15h17',
+  cloud: 'M7 18H6a4 4 0 1 1 .4-8A6 6 0 0 1 18 9a4.5 4.5 0 1 1 .5 9H17M12 20V10m-4 4 4-4 4 4',
   forum: 'M4 4h16v12H9l-5 4zM8 8h8m-8 4h5',
   voice: 'M3 9v6h4l5 4V5L7 9ZM16 8q4 4 0 8m3-11q7 7 0 14',
   close: 'M6 6l12 12M6 18 18 6',
@@ -66,6 +67,22 @@ function field(name, caption, extra = {}) {
     check ? input : el('span', '', caption),
     check ? caption : input,
   );
+}
+function messageText(text) {
+  if (!window.mangoCloudBox || !text) return el('p', 'copy', text);
+  const body = el('p', 'copy');
+  for (const part of text.split(/(\s+)/)) {
+    if (!window.mangoCloudBox.isLink(part)) {
+      body.append(part);
+      continue;
+    }
+    const link = el('a', 'link', part);
+    link.href = part;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    body.append(link);
+  }
+  return body;
 }
 let instance;
 export async function openSpaces(opt) {
@@ -756,7 +773,7 @@ export async function openSpaces(opt) {
               'root',
               label('@' + (data.root.name || 'Автор')),
               el('h3', '', data.root.title),
-              el('p', 'copy', data.root.body),
+              messageText(data.root.body),
             ),
           );
         if (older)
@@ -840,7 +857,7 @@ export async function openSpaces(opt) {
           );
           if (forum) item.append(btn(m.title, () => channel(x, m.id), 'posttitle'));
           if (data.root?.solved === m.id) item.append(label('✓ Решение'));
-          item.append(el('p', 'copy', m.body));
+          item.append(messageText(m.body));
           if (forum) controls.append(btn('Ответы · ' + m.replies, () => channel(x, m.id), 'link'));
           if (forum && srv.moderate)
             controls.append(btn(m.pinned ? 'Открепить' : 'Закрепить', () => mutate('pin'), 'muted'));
@@ -970,6 +987,13 @@ export async function openSpaces(opt) {
         },
         'write',
       );
+      if (window.mangoCloudBox) {
+        const editable = () => valid() && v === rev && srv.canPost && !srv.muted && !f.querySelector('.primary').disabled;
+        input.before(small('Добавить ссылку из CloudBox', 'cloud', () => {
+          if (input.value.trimStart().startsWith('/')) return notice('Завершите команду перед добавлением ссылки.');
+          window.mangoCloudBox.pick(input, () => editable() && !input.value.trimStart().startsWith('/'), notice);
+        }));
+      }
       f.oninput = () => {
         id = crypto.randomUUID();
         drafts.set(key, { ...Object.fromEntries(new FormData(f)), nonce: id });
