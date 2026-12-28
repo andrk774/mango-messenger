@@ -31,12 +31,12 @@ interface AttachmentDao {
         SELECT a.* FROM attachments a
         INNER JOIN messages m ON m.id = a.message_id
         WHERE m.conversation_id = :conversationId
-        ORDER BY a.created_at, a.id
+        ORDER BY a.message_id, a.selection_order, a.created_at, a.id
         """,
     )
     fun observeForConversation(conversationId: String): Flow<List<AttachmentEntity>>
 
-    @Query("SELECT * FROM attachments WHERE message_id IN (:messageIds) ORDER BY created_at, id")
+    @Query("SELECT * FROM attachments WHERE message_id IN (:messageIds) ORDER BY message_id, selection_order, created_at, id")
     suspend fun forMessages(messageIds: List<String>): List<AttachmentEntity>
 
     /**

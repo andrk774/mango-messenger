@@ -32,7 +32,7 @@ class FavouritesMigrationTest {
             old.execSQL("INSERT INTO messages(id,conversation_id,sender_id,client_msg_id,seq,type,body,delivery_status,sync_status,created_at) VALUES('old','chat','alice','old',1,'TEXT','Existing message','SENT','SYNCED',1)")
             old.version = 1
         }
-        val db = Room.databaseBuilder(context, MangoDatabase::class.java, name).addMigrations(MangoDatabase.MIGRATION_1_2, MangoDatabase.MIGRATION_2_3, MangoDatabase.MIGRATION_3_4, MangoDatabase.MIGRATION_4_5).build()
+        val db = Room.databaseBuilder(context, MangoDatabase::class.java, name).addMigrations(MangoDatabase.MIGRATION_1_2, MangoDatabase.MIGRATION_2_3, MangoDatabase.MIGRATION_3_4, MangoDatabase.MIGRATION_4_5, MangoDatabase.MIGRATION_5_6).build()
         try {
             val chat = db.conversationDao().findById("chat")!!
             assertEquals("Unsent draft", chat.draft)

@@ -79,6 +79,7 @@ fun AttachmentDto.toEntity(messageId: String, existing: AttachmentEntity?, nowMi
         uploadProgress = null,
         syncStatus = SyncStatus.SYNCED,
         createdAt = existing?.createdAt ?: nowMillis,
+        selectionOrder = existing?.selectionOrder ?: 0,
     )
 
 /**
@@ -102,7 +103,7 @@ suspend fun MangoDatabase.storeServerAttachments(message: MessageDto, nowMillis:
     // Собственное сообщение до подтверждения жило под локальным id
     // (= clientMsgId); вложения переезжают вместе с ним.
     if (message.clientMsgId != message.id) dao.moveToMessage(message.clientMsgId, message.id)
-    message.attachments.forEach { dto ->
-        dao.upsert(dto.toEntity(message.id, dao.findById(dto.id), nowMillis))
+    message.attachments.forEachIndexed { index, dto ->
+        dao.upsert(dto.toEntity(message.id, dao.findById(dto.id), nowMillis).copy(selectionOrder = index))
     }
 }

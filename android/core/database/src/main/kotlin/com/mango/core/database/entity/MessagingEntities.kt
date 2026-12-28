@@ -183,4 +183,5 @@ data class AttachmentEntity(
     @ColumnInfo(name = "upload_progress") val uploadProgress: Float?,
     @ColumnInfo(name = "sync_status") val syncStatus: SyncStatus,
     @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "selection_order", defaultValue = "0") val selectionOrder: Int = 0,
 )

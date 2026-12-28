@@ -66,7 +66,7 @@ class ConversationViewModel @Inject constructor(
     private val accountFeatures: com.mango.core.network.AccountFeaturesRemote,
     private val messagingRemote: com.mango.core.network.MessagingRemoteDataSource,
     private val eventApplier: com.mango.core.sync.EventApplier,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val messageRepository: MessageRepository,
     private val conversationRepository: ConversationRepository,
     private val userRepository: UserRepository,
@@ -138,8 +138,12 @@ class ConversationViewModel @Inject constructor(
         }
     }
 
-    private val composerText = MutableStateFlow("")
-    private val draftFiles = MutableStateFlow<List<SelectedAttachment>>(emptyList())
+    private val composerText = MutableStateFlow(savedStateHandle.get<String>("composerText").orEmpty())
+    private val draftFiles = MutableStateFlow(restoreDraftAttachments(savedStateHandle.get<ArrayList<String>>("draftFiles").orEmpty()))
+    private fun persistDraft() {
+        savedStateHandle["composerText"] = composerText.value
+        savedStateHandle["draftFiles"] = ArrayList(draftFiles.value.map { org.json.JSONObject().put("uri", it.uri.toString()).put("name", it.name).put("mime", it.mime).put("size", it.size).toString() })
+    }
     private val composerBusy = MutableStateFlow(false)
     private val reacting = mutableSetOf<String>()
     fun react(message: Message, emoji: String) {
@@ -236,7 +240,7 @@ class ConversationViewModel @Inject constructor(
     }
 
     fun onComposerChange(value: String) {
-        if (!composerBusy.value) composerText.value = value
+        if (!composerBusy.value) { composerText.value = value; persistDraft() }
     }
 
     /**
@@ -259,20 +263,20 @@ class ConversationViewModel @Inject constructor(
                     added.map { uri ->
                         val resolver=applicationContext.contentResolver
                         runCatching { resolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                        val name=resolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
-                            if(it.moveToFirst())it.getString(0) else null
-                        } ?: "Файл"
-                        SelectedAttachment(uri,name,resolver.getType(uri) ?: "application/octet-stream")
+                        val metadata=resolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME,android.provider.OpenableColumns.SIZE),null,null,null)?.use {
+                            if(it.moveToFirst()) (it.getString(0) ?: "Файл") to if(it.isNull(1)) null else it.getLong(1) else null
+                        }
+                        SelectedAttachment(uri,metadata?.first ?: "Файл",resolver.getType(uri) ?: "application/octet-stream",metadata?.second)
                     }
                 }
-                draftFiles.value=draftFiles.value+items
+                draftFiles.value=draftFiles.value+items;persistDraft()
             } catch(e:kotlinx.coroutines.CancellationException){throw e}
             catch(_:Exception){_events.emit(ConversationEvent.Message("Не удалось прочитать выбранные файлы"))}
             finally {composerBusy.value=false}
         }
     }
     fun removeDraftFile(uri:android.net.Uri) {
-        if(!composerBusy.value)draftFiles.value=draftFiles.value.filter {it.uri!=uri}
+        if(!composerBusy.value) { draftFiles.value=draftFiles.value.filter {it.uri!=uri};persistDraft() }
     }
     fun send() {
         if(composerBusy.value)return
@@ -286,7 +290,7 @@ class ConversationViewModel @Inject constructor(
                     else messageRepository.sendAttachments(conversationId,files.map {it.uri},text.takeIf {it.isNotBlank()})
                 when(result) {
                     is Outcome.Success -> {
-                        composerText.value="";draftFiles.value=emptyList()
+                        composerText.value="";draftFiles.value=emptyList();persistDraft()
                         com.mango.core.sync.SyncWorker.enqueueAfterCurrent(androidx.work.WorkManager.getInstance(applicationContext))
                     }
                     is Outcome.Failure -> _events.emit(ConversationEvent.Message(result.error.toUserMessage()))

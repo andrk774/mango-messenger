@@ -114,11 +114,11 @@ fun ConversationScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val context = LocalContext.current
-    var viewedAttachment by remember { mutableStateOf<Attachment?>(null) }
-    viewedAttachment?.let { attachment ->
+    var viewedAttachmentId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    state.messages.flatMap { it.attachments }.firstOrNull { it.id.value == viewedAttachmentId }?.let { attachment ->
         val owner=state.messages.firstOrNull { m -> m.attachments.any {it.id==attachment.id} }
         AttachmentViewer(attachment,state.messages.filterNot {it.isDeleted}.reversed().flatMap {it.attachments}.filter {it.mimeType.startsWith("image/")},owner?.text.orEmpty(),
-            load=viewModel::imageFile,select={viewedAttachment=it},openExternal=viewModel::openAttachment,close={viewedAttachment=null})
+            load=viewModel::imageFile,select={viewedAttachmentId=it.id.value},openExternal=viewModel::openAttachment,close={viewedAttachmentId=null})
     }
     var showEncryption by remember { mutableStateOf(false) }
     if (showEncryption) EncryptionDialog(viewModel, onClose = { showEncryption = false })
@@ -278,7 +278,7 @@ fun ConversationScreen(
                     listState = listState,
                     onRetry = viewModel::retry,
                     onReaction = viewModel::react,
-                    onOpenAttachment = { viewedAttachment=it },
+                    onOpenAttachment = { viewedAttachmentId=it.id.value },
                     loadImage = viewModel::imageFile,
                     autoPhotos = appearance.photoDownload.permits(mediaNetwork,appearance.mediaInRoaming),
                     autoVideos = appearance.videoDownload.permits(mediaNetwork,appearance.mediaInRoaming),
