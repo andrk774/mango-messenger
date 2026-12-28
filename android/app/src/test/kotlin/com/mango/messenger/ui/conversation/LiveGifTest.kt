@@ -38,4 +38,33 @@ class LiveGifTest {
         assertEquals(4, ByteArray(4).inputStream().readLiveBytes(4).size)
         assertTrue(runCatching { ByteArray(5).inputStream().readLiveBytes(4) }.isFailure)
     }
+
+    @Test fun doesNotRestartOnRecompositionOrFocusChange() {
+        val playback = LivePlayback()
+        fun state(visible: Boolean, tap: Boolean = false) = playback.update(visible, "once", false, tap)
+        assertEquals(LivePlayback.Action.KEEP, state(false))
+        assertEquals(LivePlayback.Action.ONCE, state(true))
+        assertEquals(LivePlayback.Action.KEEP, state(true))
+        assertEquals(LivePlayback.Action.STOP, state(false))
+        assertEquals(LivePlayback.Action.STOP, state(true))
+        assertEquals(LivePlayback.Action.ONCE, state(true, tap = true))
+        assertEquals(LivePlayback.Action.ONCE, state(true, tap = true))
+        assertEquals(LivePlayback.Action.STOP, state(false))
+        assertEquals(LivePlayback.Action.KEEP, state(false, tap = true))
+    }
+
+    @Test fun honorsPowerSaverAndManualReplayWhileVisible() {
+        val playback = LivePlayback()
+        fun state(mode: String, limited: Boolean = false, tap: Boolean = false) =
+            playback.update(true, mode, limited, tap)
+        assertEquals(LivePlayback.Action.LOOP, state("loop"))
+        assertEquals(LivePlayback.Action.KEEP, state("loop"))
+        assertEquals(LivePlayback.Action.STOP, state("loop", limited = true))
+        assertEquals(LivePlayback.Action.ONCE, state("loop", limited = true, tap = true))
+        assertEquals(LivePlayback.Action.KEEP, state("save"))
+        assertEquals(LivePlayback.Action.ONCE, state("save", tap = true))
+        assertEquals(LivePlayback.Action.LOOP, state("loop"))
+        assertEquals(LivePlayback.Action.ONCE, state("once"))
+        assertEquals(LivePlayback.Action.STOP, state("save"))
+    }
 }

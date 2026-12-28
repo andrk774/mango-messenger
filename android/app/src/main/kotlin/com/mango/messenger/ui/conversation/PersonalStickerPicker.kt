@@ -97,7 +97,7 @@ internal fun PersonalStickerPicker(
                 OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={picker.launch(arrayOf("image/png","image/jpeg","image/gif"))}){Text(if(selected==null)"Выбрать картинку" else "Выбрать другую картинку")}
                 Text("PNG, JPEG или GIF · до 10 МБ",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 selected?.let{uri->
-                    AsyncImage(uri,"Новый стикер",Modifier.fillMaxWidth().height(140.dp))
+                    StickerPreview(uri, Modifier.fillMaxWidth().height(140.dp))
                     OutlinedTextField(value=title,onValueChange={if(it.length<=64)title=it},enabled=!busy,label={Text("Название стикера")},singleLine=true,modifier=Modifier.fillMaxWidth())
                     Button(modifier=Modifier.fillMaxWidth(),enabled=!busy&&title.trim().isNotEmpty(),onClick={action{
                         val encoded=withContext(Dispatchers.IO){
@@ -117,12 +117,26 @@ internal fun PersonalStickerPicker(
     removing?.let{item->AlertDialog(onDismissRequest={if(!busy)removing=null},title={Text("Удалить стикер?")},text={Text("«${item.title}» исчезнет из набора. Отправленные сообщения сохранятся.")},confirmButton={TextButton(enabled=!busy,onClick={action{delete(item.id);removing=null;items=load()}}){Text("Удалить")}},dismissButton={TextButton(enabled=!busy,onClick={removing=null}){Text("Отмена")}})}
     preview?.let{uri->AlertDialog(onDismissRequest={if(!busy)preview=null},title={Text("Отправить стикер")},text={
         val size=Modifier.fillMaxWidth().height(240.dp)
-        if(uri.lastPathSegment?.endsWith(".gif",true)==true){
-            LiveGif(uri,size,load={requireNotNull(context.contentResolver.openInputStream(uri)).use{it.readLiveBytes()}}){
-                AsyncImage(uri,"Предпросмотр стикера",size)
-            }
-        }else AsyncImage(uri,"Предпросмотр стикера",size)
+        StickerPreview(uri, size)
     },confirmButton={Button(enabled=!busy,onClick={action{if(onSend(uri)){preview=null;onDismiss()}else error("Не удалось отправить стикер")}}){Text("Отправить")}},dismissButton={TextButton(enabled=!busy,onClick={preview=null}){Text("Отмена")}})}
+}
+
+@Composable
+private fun StickerPreview(uri: Uri, size: Modifier) {
+    val resolver = LocalContext.current.contentResolver
+    var gif by remember(uri) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(uri) {
+        gif = uri.lastPathSegment?.endsWith(".gif", true) == true || withContext(Dispatchers.IO) {
+            try { resolver.getType(uri).equals("image/gif", true) } catch (_: RuntimeException) { false }
+        }
+    }
+    when (gif) {
+        true -> LiveGif(uri, size, load = { requireNotNull(resolver.openInputStream(uri)).use { it.readLiveBytes() } }) {
+            Text("Предпросмотр GIF недоступен")
+        }
+        false -> AsyncImage(uri, "Предпросмотр стикера", size)
+        null -> Box(size)
+    }
 }
 
 @Composable private fun StickerThumbnail(id:String,load:suspend(String,Boolean)->PersonalStickerImageDto){

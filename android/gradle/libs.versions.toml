@@ -35,6 +35,8 @@ coroutines = "1.11.0"
 
 # --- media ---
 coil = "3.6.3"
+gifDrawable = "1.2.34"
+animatedVector = "1.2.0"
 firebaseBom = "35.2.0"
 googleServices = "4.6.0"
 
@@ -120,6 +122,9 @@ okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3-junit4", 
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+coil-gif = { module = "io.coil-kt.coil3:coil-gif", version.ref = "coil" }
+gif-drawable = { module = "pl.droidsonroids.gif:android-gif-drawable", version.ref = "gifDrawable" }
+animated-vector = { module = "androidx.vectordrawable:vectordrawable-animated", version.ref = "animatedVector" }
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 
 # --- testing ---

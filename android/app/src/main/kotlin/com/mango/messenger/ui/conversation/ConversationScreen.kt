@@ -563,10 +563,10 @@ internal fun ImageAttachment(
     ) {
         Box(contentAlignment = Alignment.Center) {
             when {
-                file != null && attachment.mimeType.substringBefore(';').equals("image/gif",true) -> {
+                file != null && attachment.isGifAttachment() -> {
                     val source = requireNotNull(file)
                     LiveGif(source,Modifier.fillMaxSize(),load={source.inputStream().use { it.readLiveBytes() }}) {
-                        AsyncImage(source,attachment.fileName,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                        Text("Предпросмотр GIF недоступен", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 file != null -> AsyncImage(

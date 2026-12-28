@@ -34,6 +34,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+internal fun Attachment.isGifAttachment() =
+    mimeType.substringBefore(';').trim().equals("image/gif", true) || fileName.endsWith(".gif", true)
+
 @Composable
 internal fun AttachmentViewer(attachment: Attachment, gallery: List<Attachment>, caption: String,
     load: suspend (Attachment) -> File?, select: (Attachment) -> Unit,
@@ -124,13 +127,19 @@ private fun GalleryImage(attachment: Attachment, load: suspend (Attachment) -> F
         onZoom(scale > 1f)
     }
     Box(Modifier.fillMaxSize().clipToBounds().background(Color.Black).onSizeChanged { size = it; offset = Offset.Zero }, contentAlignment = Alignment.Center) {
+        val imageModifier = Modifier.fillMaxSize().transformable(transform, canPan = { scale > 1f })
+            .pointerInput(attachment.id) { detectTapGestures(onDoubleTap = { if (scale > 1f) reset() else { scale = 2.5f; onZoom(true) } }) }
+            .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
         when {
             error -> TextButton(onClick = { file = null; retry++ }) { Text("Не удалось открыть фото. Повторить") }
             file == null -> CircularProgressIndicator()
-            else -> AsyncImage(file, attachment.fileName,
-                Modifier.fillMaxSize().transformable(transform, canPan = { scale > 1f })
-                    .pointerInput(attachment.id) { detectTapGestures(onDoubleTap = { if (scale > 1f) reset() else { scale = 2.5f; onZoom(true) } }) }
-                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
+            attachment.isGifAttachment() -> {
+                val source = requireNotNull(file)
+                LiveGif(source, imageModifier, load = { source.inputStream().use { it.readLiveBytes() } }) {
+                    Text("Предпросмотр GIF недоступен", color = Color.White)
+                }
+            }
+            else -> AsyncImage(file, attachment.fileName, imageModifier,
                 contentScale = ContentScale.Fit, onError = { error = true })
         }
         if (scale > 1f) TextButton(onClick = { reset() }, modifier = Modifier.align(Alignment.TopEnd)) { Text("Сбросить масштаб") }

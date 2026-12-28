@@ -86,10 +86,14 @@ androidComponents {
 android {
     namespace = "com.mango.messenger"
 
+    // Only LiveGif may start an animation. Keep ordinary AsyncImage (including thumbnails)
+    // static. The Coil network fetcher uses its own, separate service provider entry.
+    packaging.resources.excludes += "META-INF/services/coil3.util.DecoderServiceLoaderTarget"
+
     defaultConfig {
         applicationId = "com.mango.messenger"
-        versionCode = 13
-        versionName = "0.1.5-e2ee-preview.8"
+        versionCode = 18
+        versionName = "0.1.6-preview.2"
 
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         buildConfigField("String", "SERVER_FALLBACK_IP", "\"$serverFallbackIp\"")
@@ -149,6 +153,9 @@ dependencies {
     // Показ картинок-вложений из локальных файлов. Сетевой модуль Coil
     // не нужен: файлы скачивает слой данных по подписанной ссылке.
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
+    implementation(libs.gif.drawable)
+    implementation(libs.animated.vector)
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
