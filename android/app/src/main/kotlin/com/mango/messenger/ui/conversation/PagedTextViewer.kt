@@ -23,6 +23,7 @@ internal fun PagedTextViewer(file: File, id: String) {
     var error by remember(id) { mutableStateOf<String?>(null) }
     var searching by remember(id) { mutableStateOf(false) }
     var searchJob by remember(id) { mutableStateOf<Job?>(null) }
+    var searchGeneration by remember(id) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     LaunchedEffect(file, position) {
@@ -33,23 +34,24 @@ internal fun PagedTextViewer(file: File, id: String) {
         catch (_: Exception) { error = "Не удалось прочитать текст. Можно сохранить оригинал или открыть в другом приложении." }
     }
     fun move(target: Long, record: Boolean = true) {
-        searchJob?.cancel(); searching = false
+        searchGeneration++; searchJob?.cancel(); searching = false
         if (record && target != position) history = ArrayList((history + position).takeLast(200))
         position = target; scope.launch { scroll.scrollTo(0) }
     }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.padding(12.dp)) {
-            OutlinedTextField(query, onValueChange = { searchJob?.cancel(); searching = false; query = it.take(512) }, label = { Text("Поиск в файле") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(query, onValueChange = { searchGeneration++; searchJob?.cancel(); searching = false; query = it.take(512) }, label = { Text("Поиск в файле") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(enabled = query.isNotEmpty() && !searching, onClick = {
                     searching = true; error = null
+                    val generation = ++searchGeneration
                     searchJob = scope.launch {
                         try {
                             val found = withContext(Dispatchers.IO) { val job = currentCoroutineContext(); findTextMatch(file, query, position + if (page?.text?.startsWith(query, true) == true) 1 else 0, checkActive = { job.ensureActive() }) }
                             if (found == null) error = "Дальше совпадений нет" else { history = ArrayList((history + position).takeLast(200)); position = found; scroll.scrollTo(0) }
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { error = "Поиск недоступен для этого файла" }
-                        finally { searching = false }
+                        finally { if (generation == searchGeneration) searching = false }
                     }
                 }) { Text(if (searching) "Поиск…" else "Найти дальше") }
                 TextButton(onClick = { history = arrayListOf(); move(0, record = false) }) { Text("В начало") }

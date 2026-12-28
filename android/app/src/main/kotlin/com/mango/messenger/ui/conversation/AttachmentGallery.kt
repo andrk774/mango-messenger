@@ -48,15 +48,22 @@ internal fun AttachmentViewer(attachment: Attachment, gallery: List<Attachment>,
     val scope = rememberCoroutineScope()
     val current = photos[pager.currentPage.coerceIn(photos.indices)]
     val context = LocalContext.current
-    var saveSource by remember { mutableStateOf<File?>(null) }
+    var saveAttachmentId by rememberSaveable { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     val save = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("image/*")) { uri ->
-        val source = saveSource; saveSource = null
-        if (uri != null && source != null) scope.launch {
-            try { withContext(Dispatchers.IO) { requireNotNull(context.contentResolver.openOutputStream(uri)).use { out -> source.inputStream().use { it.copyTo(out) } } } }
+        val selectedId = saveAttachmentId; saveAttachmentId = null
+        if (uri != null && selectedId != null) scope.launch {
+            saving = true
+            try {
+                val selected = photos.firstOrNull { it.id.value == selectedId }
+                    ?: error("Attachment no longer available")
+                val source = load(selected) ?: error("Attachment unavailable")
+                withContext(Dispatchers.IO) { requireNotNull(context.contentResolver.openOutputStream(uri)).use { out -> source.inputStream().use { it.copyTo(out) } } }
+            }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { saveError = "Не удалось сохранить фотографию" }
+            finally { saving = false }
         }
     }
     LaunchedEffect(pager.settledPage) { zoomed = false; select(photos[pager.settledPage]) }
@@ -80,7 +87,7 @@ internal fun AttachmentViewer(attachment: Attachment, gallery: List<Attachment>,
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(enabled = !saving, onClick = { scope.launch {
                         saving = true; saveError = null
-                        try { saveSource = load(current); if (saveSource != null) save.launch(current.fileName) else saveError = "Не удалось загрузить фотографию" }
+                        try { if (load(current) != null) { saveAttachmentId = current.id.value; save.launch(current.fileName) } else saveError = "Не удалось загрузить фотографию" }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { saveError = "Не удалось загрузить фотографию" }
                         finally { saving = false }
