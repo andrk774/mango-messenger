@@ -31,3 +31,139 @@
  #chats-screen .compose-row #cloudbox-chat { color:#87d4ff; background:#173954 }
  #chats-screen .compose-row #cloudbox-chat:hover { color:#e7f7ff; background:#20567e }
 }
+
+/* Chat controls keep their hit targets and focus outlines still as the glyphs move. */
+#chats-screen .conversation {position:relative}
+#chats-screen .draft-files > strong {color:var(--mx-ink,#2c435a);margin:0 0 3px}
+#chats-screen .draft-file-card {background:var(--mx-input,#edf4fa);border:1px solid var(--mx-line,#d6e3ec);color:var(--mx-ink,#214869)}
+#chats-screen .draft-file-symbol {font-size:13px;letter-spacing:.05em;font-weight:700}
+#chats-screen .draft-file-name {font-size:12px;background:#10283be6}
+#chats-screen .draft-file-remove {display:grid;place-items:center;border:0;box-shadow:0 1px 6px #10283b30;font-size:21px;line-height:1}
+#chats-screen .draft-file-remove:focus-visible {outline:3px solid #0077b6}
+.draft-drop {
+ display:none;position:absolute;inset:10px;z-index:25;pointer-events:none;
+ align-content:center;justify-items:center;text-align:center;gap:6px;padding:12px;
+ background:color-mix(in srgb,var(--mx-paper,#fff) 95%,transparent);
+ color:var(--mx-action,#186698);border:2px dashed currentColor;border-radius:20px;
+}
+.draft-drop span {font-size:14px;color:var(--mx-ink,#354b5d)}
+.draft-drag .draft-drop {display:grid}
+#toast,#toast.visible {
+ display:flex;align-items:center;gap:10px;pointer-events:none;
+ bottom:calc(108px + env(safe-area-inset-bottom));width:max-content;max-width:min(92vw,440px);
+ border-radius:18px;box-shadow:0 6px 28px #10293b36;background:#263a52;color:#fff;
+ font-size:14px;font-weight:550;line-height:1.4;overflow-wrap:anywhere;padding:12px 18px;
+}
+#toast:not(.visible) {opacity:0;visibility:hidden;translate:0 6px}
+#toast[data-state=sent] {background:#116755}
+#toast[data-state=queued] {background:#695126}
+#toast[data-state=error] {background:#983a47}
+#toast[data-state=busy] {background:#185581}
+#toast:not([data-state=info])::before {
+ content:"";flex:none;display:grid;place-items:center;width:18px;height:18px;
+ border-radius:50%;border:1.5px solid;line-height:1;font-weight:700;
+}
+#toast[data-state=busy]::before {border-width:2px;border-color:#ffffff65;border-top-color:white}
+#toast[data-state=sent]::before {content:"✓"}
+#toast[data-state=queued]::before {content:"⋯"}
+#toast[data-state=error]::before {content:"!"}
+#chats-screen .message-menu .message-actions {
+ right:auto;width:min(244px,80vw);flex-flow:column nowrap;overflow:auto;
+ overscroll-behavior:contain;scrollbar-width:thin;border-radius:16px;
+ background:var(--mx-paper,#fff);border-color:var(--mx-line,#dbe6ef);
+}
+#chats-screen .message-menu .message-actions>* {flex:none}
+#chats-screen .message-menu .message-actions>button {min-height:39px;color:var(--mx-ink,#233c53);border-radius:9px}
+#chats-screen .message-menu .mx-quick {
+ display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;
+ border-bottom:1px solid var(--mx-line,#dee9f1);padding:6px 0 5px;
+}
+#chats-screen .message-menu .mx-quick button span {display:block;pointer-events:none}
+#chats-screen .message-menu .mx-quick button {
+ min-width:0;min-height:44px;font-size:23px;padding:0;text-align:center;line-height:1;
+ border-radius:14px;touch-action:manipulation;
+}
+#chats-screen .message-menu button:is(:hover,:focus-visible,[aria-pressed=true]),
+#chats-screen #messages .message-reactions button[aria-pressed=true] {background:var(--mx-soft,#e5f3ff);color:var(--mx-action,#145988)}
+#chats-screen :is(.mx-quick,.message-reactions) button[aria-pressed=true] {box-shadow:inset 0 0 0 1.5px var(--mx-action,#197db8)}
+#chats-screen :is(.mx-quick,.desk-symbols,.mx-emoji) button:focus-visible,
+:is(.emoji-grid,.mango-emoji-grid) button:focus-visible {outline:2px solid var(--mx-action,#1275af);outline-offset:-2px}
+#modal .emoji-grid {grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:2px}
+#modal .emoji-grid button {min-width:0;padding:1px;min-height:44px;border:0}
+#modal .mango-emoji-grid small {grid-column:1/-1}
+#chats-screen .desk-symbols button[hidden] {display:none}
+@media (pointer:coarse) {
+ #chats-screen .draft-file-remove {height:36px;width:36px}
+ #chats-screen .desk-symbols button {min-height:44px}
+}
+@media (max-height:550px) {
+ .draft-files {padding:3px}
+ .draft-file-card {height:76px;flex-basis:90px}
+}
+@keyframes chat-enter {
+ from {opacity:0;translate:0 var(--chat-offset);scale:var(--chat-scale)}
+ to {opacity:1;translate:0 0;scale:1}
+}
+@keyframes chat-spin {to{rotate:1turn}}
+@media (prefers-reduced-motion:no-preference) {
+ html {--chat-speed:185ms;--chat-offset:7px;--chat-scale:.955;--chat-zoom:1.38;--chat-near:1.12}
+ html[data-motion-level=soft] {--chat-speed:105ms;--chat-offset:2px;--chat-scale:.99;--chat-zoom:1.1;--chat-near:1.03}
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=menu])
+ :is(.message-menu[open] .message-actions,.desk-more[open] .desk-actions,.mx-overflow:not([hidden]),.rail-more-menu:not([hidden])) {
+  transform-origin:top right;animation:chat-enter var(--chat-speed) ease-out;
+ }
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=toasts]) #toast {
+  transition:opacity var(--chat-speed),translate var(--chat-speed),visibility var(--chat-speed),background-color var(--chat-speed);
+ }
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=toasts]) #toast.visible span {animation:chat-enter var(--chat-speed) ease-out}
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=toasts]) #toast[data-state=busy].visible::before {animation:chat-spin 850ms linear infinite}
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=attachments])
+ :is(.draft-file-card,.draft-drag .draft-drop) {animation:chat-enter var(--chat-speed) ease-out}
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=emoji])
+ :is(.desk-picker:not([hidden]),.mx-side:has(.mx-emoji),.mango-emoji-grid:not(.reaction-grid)),
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=reactions]) .reaction-grid {animation:chat-enter var(--chat-speed) ease-out}
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=emoji])
+ :is(.desk-symbols,.mx-emoji,.mango-emoji-grid:not(.reaction-grid)) button,
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=reactions])
+ :is(.mx-quick button span,.message-reactions button,.reaction-grid button) {transition:scale var(--chat-speed) cubic-bezier(.2,.7,.2,1.35),background-color var(--chat-speed)}
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=emoji])
+ :is(.desk-symbols,.mx-emoji,.mango-emoji-grid:not(.reaction-grid)) button:is(:hover,:focus-visible,:active),
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=reactions])
+ :is(.reaction-grid button:is(:hover,:active,:focus-visible),.message-reactions button:is(:hover,:active,:focus-visible),.mx-quick button:has(+ button:is(:hover,:focus-visible,:active)) span,.mx-quick button:is(:hover,:focus-visible,:active) + button span) {
+  scale:var(--chat-near);
+ }
+ html:not(.mfx-paused,[data-motion-level=off],[data-motion-off~=reactions]) .mx-quick button:is(:hover,:focus-visible,:active) span {
+  scale:var(--chat-zoom);position:relative;z-index:1;
+ }
+}
+
+/* Per-account motion controls. Keep native checkbox semantics and focus. */
+mango-motion-options {
+  display:block; min-width:0; width:100%; margin:12px 0;
+  --mx-color:var(--fx-green,var(--malachite,var(--accent,#2771dc)));
+  --mx-tint:color-mix(in srgb,var(--mx-color) 12%,transparent);
+  --mx-edge:color-mix(in srgb,currentColor 16%,transparent);
+  font:500 14px/1.45 system-ui,sans-serif; text-align:left; color:inherit;
+}
+mango-motion-options * {box-sizing:border-box}
+mango-motion-options details {background:transparent; border:1px solid var(--mx-edge);border-radius:16px;padding:0 14px;margin:0}
+mango-motion-options summary {display:flex;align-items:center;min-height:52px;gap:8px;cursor:pointer;list-style:none}
+mango-motion-options summary::-webkit-details-marker {display:none}
+mango-motion-options summary strong {font-size:14px;overflow-wrap:anywhere}
+mango-motion-options summary small {font-size:12px;font-weight:650;margin-left:auto;white-space:nowrap;opacity:.86}
+mango-motion-options summary::after {content:"";height:7px;width:7px;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg);margin:-3px 3px 0 4px}
+mango-motion-options details[open] summary::after {transform:rotate(225deg);margin-top:4px}
+mango-motion-options .mx-modes {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:3px;gap:2px;border-radius:12px;background:var(--mx-tint)}
+mango-motion-options .mx-modes button {margin:0;display:block;min-width:0;min-height:40px;padding:5px 2px;border:0;box-shadow:none;border-radius:10px;color:inherit;cursor:pointer;background:transparent;font:600 13px/1.3 system-ui;overflow-wrap:anywhere}
+mango-motion-options .mx-modes button[aria-pressed=true] {background:#205fb6;color:white}
+mango-motion-options .mx-choices label {display:flex;flex-flow:row nowrap;justify-content:space-between;align-items:center;gap:8px;min-height:46px;cursor:pointer;margin:0;padding:5px 0;color:inherit;font:inherit;border-bottom:1px solid var(--mx-edge)}
+mango-motion-options .mx-choices input[type=checkbox] {appearance:none;display:block;position:relative;flex:none;width:38px;min-width:38px;height:23px;min-height:23px;padding:0;border:0;background:#768294;box-shadow:none;border-radius:18px;margin:0;cursor:pointer}
+mango-motion-options .mx-choices input[type=checkbox]::after {content:"";position:absolute;left:3px;top:3px;background:#fff;box-shadow:0 1px 3px #0003;width:17px;height:17px;border-radius:50%}
+mango-motion-options .mx-choices input[type=checkbox]:checked {background:#205fb6}
+mango-motion-options .mx-choices input[type=checkbox]:checked::after {transform:translateX(15px)}
+mango-motion-options small[role=status] {display:block;margin:10px 0 14px;font:400 12px/1.45 system-ui;opacity:.85;overflow-wrap:anywhere}
+mango-motion-options :focus-visible {outline:2px solid currentColor;outline-offset:2px}
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-motion-level=off]) mango-motion-options .mx-choices input::after {transition:transform .15s ease}
+}
+@media (forced-colors:active) {mango-motion-options .mx-choices input[type=checkbox]{appearance:auto}mango-motion-options button[aria-pressed=true]{outline:2px solid Highlight}}

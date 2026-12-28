@@ -149,7 +149,7 @@
  window.mangoE2ee={client,protectedChat,settings,
   async messages(chat){const c=await client();try{await c.sync(chat.id);}catch(e){const local=await c.messages(chat.id);if(!local.length)throw e;toast('Синхронизация защищённого чата прервана. Показана сохранённая история.');}return c.messages(chat.id);},
   async attachment(a){const c=await client();return c.attachment(a.groupId,a.id);},
-  async send(chat,pending){const c=await client();const result=pending.files.length?await c.sendMedia(chat.id,pending.id,pending.body,pending.files,pending.replyToId):await c.send(chat.id,pending.id,pending.body,pending.replyToId);if(result.queued)toast('Сообщение сохранено на устройстве. Зашифрованная отправка повторится при восстановлении связи.');},
+  async send(chat,pending){const c=await client();const result=pending.files.length?await c.sendMedia(chat.id,pending.id,pending.body,pending.files,pending.replyToId):await c.send(chat.id,pending.id,pending.body,pending.replyToId);if(result.queued)toast('Сообщение сохранено на устройстве. Зашифрованная отправка повторится при восстановлении связи.','queued');else if(pending.files.length)toast('Сообщение отправлено','sent');},
   clear(){const prior=current;current=null;owner=null;prior?.then(c=>c.close()).catch(()=>{});}
  };
  const button=btn('',settings,'shell-icon');button.id='e2ee-settings';button.title='Защита переписки';button.setAttribute('aria-label','Защита переписки и устройства');

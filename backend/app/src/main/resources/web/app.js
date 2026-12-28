@@ -1,4 +1,159 @@
 'use strict';
+
+// Motion preferences are stored locally for each signed-in profile.
+(() => {
+    const features = [["reactions", "Реакции на сообщения", "Reactions"], ["toasts", "Смена статуса", "Status changes"], ["menu", "Открытие меню", "Menus"], ["emoji", "Выбор эмодзи", "Emoji picker"], ["attachments", "Появление вложений", "Attachments"]];
+    const heading = ["Эффекты чатов", "Chat effects"];
+    const levels = ["full", "soft", "off"];
+    const root = document.documentElement;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    let key = "", allowed = true, intensity = "full";
+    let skipped = new Set();
+    let temporary = false;
+    function read() {
+        intensity = "full";
+        skipped.clear();
+        temporary = false;
+        try {
+            const stored = key && JSON.parse(localStorage.getItem(key) || "null");
+            if (stored && levels.includes(stored.intensity))
+                intensity = stored.intensity;
+            if (Array.isArray(stored?.off)) {
+                for (const [name] of features)
+                    if (stored.off.includes(name))
+                        skipped.add(name);
+            }
+        }
+        catch {
+            temporary = true;
+        }
+    }
+    function level() {
+        return !allowed || reduced.matches ? "off" : intensity;
+    }
+    const enabled = (name) => level() !== "off" && !skipped.has(name);
+    function apply() {
+        root.dataset.motionLevel = level();
+        root.dataset.motionOff = features.filter(([name]) => !enabled(name)).map(([name]) => name).join(" ");
+        window.dispatchEvent(new Event("mango:motion-change"));
+    }
+    function save() {
+        temporary = !key;
+        try {
+            if (key)
+                localStorage.setItem(key, JSON.stringify({ intensity, off: [...skipped] }));
+        }
+        catch {
+            temporary = true;
+        }
+        apply();
+    }
+    window.mangoMotion = {
+        enabled,
+        get level() { return level(); },
+        sync(owner, active = allowed) {
+            const next = owner == null ? "" : "mango.ui.messenger.v1." + owner;
+            if (key === next && allowed === active)
+                return;
+            if (key !== next) {
+                key = next;
+                read();
+            }
+            allowed = active;
+            apply();
+        },
+        master(active) {
+            if (allowed !== active) {
+                allowed = active;
+                apply();
+            }
+        }
+    };
+    window.addEventListener("storage", event => {
+        if (key && (event.key === key || event.key === null)) {
+            read();
+            apply();
+        }
+    });
+    reduced.addEventListener("change", apply);
+    apply();
+    function el(tag, label = "") {
+        const node = document.createElement(tag);
+        node.textContent = label;
+        return node;
+    }
+    class MotionOptions extends HTMLElement {
+        refresh = () => { };
+        connectedCallback() {
+            const en = this.lang === "en";
+            const text = (ru, english) => en ? english : ru;
+            const box = el("details");
+            box.open = this.hasAttribute("open");
+            const summary = el("summary");
+            const current = el("small");
+            summary.append(el("strong", heading[en ? 1 : 0]), current);
+            const modes = el("div");
+            modes.className = "mx-modes";
+            modes.setAttribute("role", "group");
+            modes.setAttribute("aria-label", text("Движение", "Motion"));
+            const buttons = levels.map((value, i) => {
+                const b = el("button", [text("Полное", "Full"), text("Плавное", "Subtle"), text("Выкл.", "Off")][i]);
+                b.type = "button";
+                b.onclick = () => {
+                    intensity = value;
+                    save();
+                    if (level() !== "off" && typeof b.animate === "function") {
+                        const soft = level() === "soft";
+                        b.animate([{ opacity: .72, transform: soft ? "none" : "scale(.93)" }, { opacity: 1, transform: "none" }], { duration: soft ? 130 : 300, easing: "cubic-bezier(.2,.8,.25,1)" });
+                    }
+                };
+                modes.append(b);
+                return b;
+            });
+            const list = el("div");
+            list.className = "mx-choices";
+            const switches = features.map(([name, ru, english]) => {
+                const label = el("label");
+                const toggle = el("input");
+                toggle.type = "checkbox";
+                toggle.setAttribute("role", "switch");
+                toggle.dataset.effect = name;
+                toggle.onchange = () => {
+                    if (toggle.checked)
+                        skipped.delete(name);
+                    else
+                        skipped.add(name);
+                    save();
+                };
+                label.append(el("span", text(ru, english)), toggle);
+                list.append(label);
+                return toggle;
+            });
+            const hint = el("small");
+            hint.setAttribute("role", "status");
+            box.append(summary, modes, list, hint);
+            this.replaceChildren(box);
+            this.refresh = () => {
+                buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(levels[i] === intensity)));
+                switches.forEach((s, i) => { s.checked = !skipped.has(features[i][0]); });
+                current.textContent = level() === "off" ? text("Выкл.", "Off") : (features.length - skipped.size) + " / " + features.length;
+                const warning = reduced.matches ? text("В системе включено уменьшение движения. ", "Reduced motion is on. ")
+                    : !allowed ? text("Общая анимация отключена. ", "Animations are paused. ") : "";
+                hint.textContent = warning + (temporary ? text("Выбор действует до закрытия страницы.", "Settings apply to this tab only.")
+                    : text("Выбор сохраняется в этом браузере для вашего профиля.", "Saved for your profile in this browser."));
+            };
+            window.addEventListener("mango:motion-change", this.refresh);
+            this.refresh();
+        }
+        disconnectedCallback() {
+            window.removeEventListener("mango:motion-change", this.refresh);
+        }
+    }
+    if (!customElements.get("mango-motion-options"))
+        customElements.define("mango-motion-options", MotionOptions);
+})();
+
+
 function navigationIcon(button,kind,label,count=0){
  const paths={chats:'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9H13a8.5 8.5 0 0 1 8 8v.5Z',welcome:'m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z',tasks:'m3 6 2 2 4-4M12 6h9M3 14l2 2 4-4M12 14h9M12 21h9',boards:'M3 4h18v16H3V4Zm6 0v16m6-16v16M5 8h2m4 0h2m4 0h2M5 12h2m6 0h-2'};
  button.replaceChildren();button.classList.add('nav-icon');button.title=label+(count?' · '+count:'');button.setAttribute('aria-label',button.title);
@@ -14,7 +169,23 @@ let historyPage={oldest:null,hasMore:false,loading:false};
 function resetHistoryPage(){historyPage={oldest:null,hasMore:false,loading:false};}
 const statuses={TODO:'Новая',IN_PROGRESS:'В работе',DONE:'Выполнена',CANCELLED:'Отменена'};
 const emojis=['👍','👎','❤️','😂','😮','😢','🙏','🔥','🎉','👏','😍','🥰','😊','😁','😎','🤔','😅','😭','😡','🤯','💯','✅','💪','🤝','👀','🚀','⭐','💔','🤗','🫡'];
-function toast(s){$('toast').textContent=s;$('toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('visible'),6000);}
+function toast(text,state='info'){
+ const box=$('toast');
+ clearTimeout(toastTimer);
+ box.dataset.state=state;
+ box.setAttribute('aria-atomic','true');
+ box.replaceChildren(node('span',text));
+ box.classList.add('visible');
+ toastTimer=setTimeout(()=>box.classList.remove('visible'),state==='sent'?2600:6000);
+}
+function fileProgress(index,count){
+ toast('Загрузка вложений · '+(index+1)+' из '+count,'busy');
+}
+window.addEventListener('spaces-signout',()=>{
+ clearTimeout(toastTimer);
+ $('toast').classList.remove('visible');
+ $('toast').replaceChildren();
+});
 function btn(text,fn,cls){const b=node('button',text,cls);b.type='button';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){toast(e.message);}finally{b.disabled=false;}};return b;}
 function date(s){return s?new Date(s).toLocaleString('ru-RU'):'Без срока';}
 function modal(title){window.mangoDisposeImageStudio?.();window.mangoDisposeGifts?.();const dialog=$('modal');delete dialog.dataset.task;dialog.classList.remove('story-modal');const drawer=title==='Задача'&&screen==='boards';const mode=drawer&&innerWidth>700?'drawer':'modal';if(dialog.open&&dialog.dataset.mode!==mode)dialog.close();dialog.dataset.mode=mode;dialog.classList.toggle('task-drawer',drawer);$('modal-title').textContent=title;$('modal-body').replaceChildren();if(!dialog.open){if(mode==='drawer')dialog.show();else dialog.showModal();}$('modal-title').focus({preventScroll:true});return $('modal-body');}
@@ -32,7 +203,7 @@ async function api(path,body,method,retry=true){
  if(!r.ok){if(r.status===401&&access)logoutLocal();throw Object.assign(Error(Object.values(data?.fieldErrors||{}).join('; ')||data?.message||'Ошибка '+r.status),{status:r.status,code:data?.code});}
  return data;
 }
-function logoutLocal(){window.dispatchEvent(new Event('spaces-signout'));window.mangoClearImageStudio?.();window.mangoE2ee?.clear();window.mangoDismissIncomingCall?.();window.mangoClearTextAI?.();window.mangoCloseAdmin?.();resetMedia();replyDraft=null;renderReply();epoch++;access=null;refresh=null;me=null;selected=null;chats=[];messages.clear();resetHistoryPage();drafts.clear();reads.clear();pending=null;$('app').hidden=true;$('auth').hidden=false;$('modal').close();$('modal-body').replaceChildren();$('messages').replaceChildren();$('chat-list').replaceChildren();$('task-list').replaceChildren();$('message-text').value='';$('attachment').value='';setMode('login');}
+function logoutLocal(){window.mangoMotion.sync();window.dispatchEvent(new Event('spaces-signout'));window.mangoClearImageStudio?.();window.mangoE2ee?.clear();window.mangoDismissIncomingCall?.();window.mangoClearTextAI?.();window.mangoCloseAdmin?.();resetMedia();replyDraft=null;renderReply();epoch++;access=null;refresh=null;me=null;selected=null;chats=[];messages.clear();resetHistoryPage();drafts.clear();reads.clear();pending=null;$('app').hidden=true;$('auth').hidden=false;$('modal').close();$('modal-body').replaceChildren();$('messages').replaceChildren();$('chat-list').replaceChildren();$('task-list').replaceChildren();$('message-text').value='';$('attachment').value='';setMode('login');}
 function setMode(value){mode=value;const f=$('auth-form');$('register-fields').hidden=mode!=='register';$('code-field').hidden=!['verify','reset'].includes(mode);$('password-field').hidden=['verify','forgot'].includes(mode);f.elements.password.required=!['verify','forgot'].includes(mode);f.elements.token.required=['verify','reset'].includes(mode);f.elements.displayName.required=f.elements.username.required=mode==='register';f.elements.password.autocomplete=mode==='login'?'current-password':'new-password';f.elements.password.minLength=mode==='login'?1:8;const titles={login:['С возвращением','Войти'],register:['Начнём знакомство','Создать аккаунт'],verify:['Подтвердите email','Подтвердить'],forgot:['Восстановить доступ','Отправить код'],reset:['Новый пароль','Сохранить пароль']};$('auth-title').textContent=titles[mode][0];$('auth-submit').textContent=titles[mode][1];$('auth-description').textContent=['verify','reset'].includes(mode)?'Введите код из письма от вашего сервера Mango.':'Один аккаунт для телефона и браузера.';$('auth-error').textContent='';}
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
 api('/site').then(site=>{registrationOpen=site.registrationOpen;document.title=site.name+' · Web';document.querySelector('[data-mode="register"]').hidden=!registrationOpen;}).catch(()=>{});
@@ -41,7 +212,7 @@ $('auth-form').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,d=O
  else if(mode==='verify'){await api('/auth/verify-email',{email:d.email,token:d.token});setMode('login');toast('Email подтверждён. Войдите со своим паролем.');}
  else if(mode==='forgot'){await api('/auth/password/forgot',{email:d.email});setMode('reset');}
  else if(mode==='reset'){await api('/auth/password/reset',{email:d.email,token:d.token,newPassword:d.password});f.elements.password.value='';setMode('login');toast('Пароль изменён. Войдите снова.');}
- else{const pair=await api('/auth/login',{email:d.email,password:d.password,device:{platform:'WEB',model:'Mango Web',appVersion:'1'}},'POST',false);access=pair.accessToken;refresh=pair.refreshToken;me=await api('/users/me');f.reset();$('auth').hidden=true;$('app').hidden=false;$('account').textContent=me.displayName;window.mangoCheckAdmin?.();showScreen('chats');startRealtime();await loadChats();}
+ else{const pair=await api('/auth/login',{email:d.email,password:d.password,device:{platform:'WEB',model:'Mango Web',appVersion:'1'}},'POST',false);access=pair.accessToken;refresh=pair.refreshToken;me=await api('/users/me');window.mangoMotion.sync(me.id);f.reset();$('auth').hidden=true;$('app').hidden=false;$('account').textContent=me.displayName;window.mangoCheckAdmin?.();showScreen('chats');startRealtime();await loadChats();}
 }catch(err){$('auth-error').textContent=err.message;}finally{b.disabled=false;}};
 $('logout').onclick=async()=>{if(sending){toast('Дождитесь завершения отправки');return;}try{const session=await api('/auth/session-provider');let target=null;if(session.provider==='mango'||session.provider==='custom'){target=(await api('/auth/oidc/'+session.provider+'/logout',{})).redirect;}else{await api('/auth/logout',{});}try{sessionStorage.setItem('mango-auto-login-attempted','1');}catch{}await window.mangoForgetBrowserSession();logoutLocal();if(target)location.assign(target);}catch{toast('Не удалось завершить сессию на сервере. Проверьте соединение и повторите выход.');}};
 let resolveInitialSession;
@@ -52,7 +223,7 @@ window.addEventListener('DOMContentLoaded',async()=>{
  try{
   const pair=await api('/auth/refresh',{refreshToken:''},'POST',false);
   if(version!==epoch)return;access=pair.accessToken;refresh=pair.refreshToken;
-  me=await api('/users/me');initialState='authenticated';$('auth').hidden=true;$('app').hidden=false;$('account').textContent=me.displayName;
+  me=await api('/users/me');window.mangoMotion.sync(me.id);initialState='authenticated';$('auth').hidden=true;$('app').hidden=false;$('account').textContent=me.displayName;
   window.mangoCheckAdmin?.();showScreen('chats');startRealtime();await loadChats();
  }catch(e){if(e.status===401)initialState='anonymous';if(e.status!==401)toast('Не удалось восстановить вход. Проверьте соединение.');}
  finally{$('auth-submit').disabled=false;resolveInitialSession(initialState);}
@@ -192,12 +363,15 @@ function renderMessages(scroll){
    if(window.meetingNotesEnabled&&!m.encrypted&&!m.historyOrigin&&m.body)actions.append(action('Итоги обсуждения',()=>showMeetingNotes(m)));
    if(!m.historyOrigin)actions.append(action('Ответить',()=>setReply(m)));
    if(own&&!m.historyOrigin&&!m.encrypted&&m.type!=='SYSTEM')actions.append(action('Кто прочитал',()=>showReaders(m)));
-   actions.append(action('Копировать',async()=>{await navigator.clipboard.writeText(m.body||'');toast('Текст скопирован');}));if(!m.encrypted)actions.append(action('＋ Реакция',()=>emojiPicker(e=>react(m,e))),action('В задачу',()=>newTask(m)));
+   actions.append(action('Копировать',async()=>{await navigator.clipboard.writeText(m.body||'');toast('Текст скопирован');}));
+   if(canReact(m))actions.append(action('＋ Реакция',()=>emojiPicker(e=>react(m,e))));
+   if(!m.encrypted)actions.append(action('В задачу',()=>newTask(m)));
    if(m.type!=='SYSTEM'&&!m.encrypted){
     if(own)actions.append(action('Редактировать',()=>editChatMessage(m)));
     if(own||(selected?.type==='GROUP'&&['OWNER','ADMIN'].includes(selected.myRole)))actions.append(action('Удалить',()=>deleteChatMessage(m)));
    }
    if(!m.encrypted&&window.mangoTextAIReady&&m.body)actions.append(action('Перевести с ИИ',()=>window.mangoMessageAI(m,'translate')),action('Предложить ответ с ИИ',()=>window.mangoMessageAI(m,'reply')));
+   quickActions(m,actions,action);
    menu.open=openMenus.has(m.id);menu.append(summary,actions);box.append(menu);
    const reactions=node('div',undefined,'message-reactions'),groups=new Map();for(const r of m.reactions||[]){if(!groups.has(r.emoji))groups.set(r.emoji,[]);groups.get(r.emoji).push(r.userId);}
    for(const [emoji,users]of groups){const b=btn(emoji+' '+users.length,()=>react(m,emoji),users.includes(me.id)?'reacted':'');b.setAttribute('aria-pressed',String(users.includes(me.id)));reactions.append(b);}if(groups.size)box.append(reactions);
@@ -235,25 +409,119 @@ let replyDraft=null;
 function setReply(m){if(sending||pending){toast('Сначала завершите отправку');return;}replyDraft=m;renderReply();$('message-text').focus();}
 function renderReply(){let preview=$('reply-preview');if(!preview){preview=node('div',undefined,'reply-preview');preview.id='reply-preview';$('composer').prepend(preview);}preview.replaceChildren();preview.hidden=!replyDraft;if(replyDraft){const quote=node('div');quote.append(node('strong','Ответ: '+replyDraft.senderName),node('div',replyDraft.body||'Вложение'));preview.append(quote,btn('×',()=>setReply(null)));preview.querySelector('button').setAttribute('aria-label','Отменить ответ');}}
 
-async function react(m,emoji){await api('/messages/'+m.id+'/reactions',{emoji,add:!(m.reactions||[]).some(r=>r.emoji===emoji&&r.userId===me.id)},'PUT');await loadMessages();}
-function emojiPicker(onPick){const body=modal('Выберите эмоджи'),grid=node('div',undefined,'emoji-grid');for(const e of emojis)grid.append(btn(e,async()=>{$('modal').close();await onPick(e);}));body.append(grid);}
-$('emoji').onclick=()=>emojiPicker(e=>{$('message-text').value+=e;updateComposer();});
+function canReact(m){
+ return m&&!m.deletedAt&&!m.pending&&!m.encrypted&&!m.historyOrigin&&!selected?.e2eeRequired&&m.type!=='SYSTEM';
+}
+async function react(message,emoji){
+ const m=messages.get(message.id);
+ if(!canReact(m))return;
+ const add=!(m.reactions||[]).some(r=>r.emoji===emoji&&r.userId===me.id);
+ await api('/messages/'+m.id+'/reactions',{emoji,add},'PUT');
+ await loadMessages();
+}
+function insertEmoji(symbol){
+ const input=$('message-text');
+ if(!selected||sending||pending||input.disabled||input.readOnly)return false;
+ const {selectionStart:start,selectionEnd:end}=input;
+ if(input.value.length+symbol.length-(end-start)>(input.maxLength>0?input.maxLength:8192)){
+  toast('Достигнут лимит сообщения','error');
+  return false;
+ }
+ input.setRangeText(symbol,start,end,'end');
+ input.dispatchEvent(new Event('input',{bubbles:true}));
+ input.focus({preventScroll:true});
+ return true;
+}
+// One Tab stop per picker. Use the rendered column count, including after resizing.
+function emojiNavigation(grid,label,search){
+ grid.setAttribute('role','group');
+ grid.setAttribute('aria-label',label);
+ const items=()=>[...grid.querySelectorAll('button:not([hidden]):not(:disabled)')];
+ function activate(button){
+  const previous=grid.querySelector('button[tabindex="0"]');
+  if(previous)previous.tabIndex=-1;
+  if(button)button.tabIndex=0;
+ }
+ function reset(){
+  const buttons=items();
+  for(const b of buttons)b.tabIndex=-1;
+  activate(buttons[0]);
+ }
+ grid.addEventListener('focusin',e=>{if(e.target.matches('button'))activate(e.target);});
+ grid.addEventListener('keydown',e=>{
+  if(!['ArrowRight','ArrowLeft','ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+  const buttons=items(),index=buttons.indexOf(e.target);
+  if(index<0)return;
+  e.preventDefault();
+  const columns=getComputedStyle(e.target.parentElement).gridTemplateColumns.split(' ').length;
+  const next={ArrowRight:index+1,ArrowLeft:index-1,ArrowUp:index-columns,ArrowDown:index+columns,Home:0,End:buttons.length-1}[e.key];
+  if(next<0&&e.key==='ArrowUp'&&search)search.focus();
+  else if(next>=buttons.length&&e.key==='ArrowDown'&&grid.classList.contains('mx-quick')){
+   grid.nextElementSibling?.focus();
+  }else buttons[Math.max(0,Math.min(next,buttons.length-1))].focus();
+ });
+ search?.addEventListener('keydown',e=>{
+  if(e.key==='ArrowDown'){e.preventDefault();items()[0]?.focus();}
+ });
+ return reset;
+}
+function quickActions(m,actions,action){
+ if(!canReact(m))return;
+ const bar=node('div',undefined,'mx-quick');
+ for(const icon of ['👍','❤️','😂','🔥','👏']){
+  const button=action('',()=>react(m,icon));
+  button.append(node('span',icon));
+  button.setAttribute('aria-label','Реакция '+icon);
+  button.setAttribute('aria-pressed',String((m.reactions||[]).some(x=>x.userId===me.id&&x.emoji===icon)));
+  bar.append(button);
+ }
+ emojiNavigation(bar,'Быстрые реакции')();
+ actions.prepend(bar);
+}
+// Keep the action sheet inside the scrollable history, including for short replies.
+$('messages').addEventListener('toggle',e=>{
+ const menu=e.target;
+ if(!menu.matches('details.message-menu[open]'))return;
+ const actions=menu.querySelector('.message-actions');
+ const bounds=$('messages').getBoundingClientRect(),origin=menu.getBoundingClientRect();
+ const above=origin.top-bounds.top-8,below=bounds.bottom-origin.bottom-8;
+ actions.style.maxHeight=Math.min(380,Math.max(90,above,below))+'px';
+ const top=below>=actions.offsetHeight||below>=above?origin.bottom+4:origin.top-actions.offsetHeight-4;
+ const left=Math.min(bounds.right-actions.offsetWidth-6,Math.max(bounds.left+6,origin.right-actions.offsetWidth));
+ actions.style.left=(left-origin.left)+'px';
+ actions.style.top=(Math.max(top,bounds.top+4)-origin.top)+'px';
+},true);
+function emojiPicker(onPick){
+ const body=modal('Реакция на сообщение'),grid=node('div',undefined,'emoji-grid reaction-grid');
+ for(const e of emojis)grid.append(btn(e,async()=>{$('modal').close();await onPick(e);}));
+ body.append(grid);
+ emojiNavigation(grid,'Реакции')();
+ grid.firstElementChild.focus();
+}
+$('emoji').onclick=()=>emojiPicker(insertEmoji);
 async function download(a,cached){const blob=cached||await attachmentBlob(a),link=node('a');link.href=URL.createObjectURL(blob);link.download=a.fileName;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),10000);}
 $('composer').onsubmit=async e=>{e.preventDefault();if(sending||!selected)return;if(recording){toast('Сначала остановите запись');return;}const text=$('message-text').value.trim(),files=voiceFile?[voiceFile]:[...$('attachment').files];if(!text&&!files.length)return;
  if(files.length>20){toast('Не больше 20 файлов в одном сообщении');return;}if(files.some(f=>f.size>100*1024*1024||f.size===0)){toast('Каждый файл должен быть непустым и не больше 100 МБ');return;}
  if(pending&&(pending.body!==text||pending.files.length!==files.length||pending.files.some((f,i)=>f.file!==files[i]))){toast('Сначала повторите предыдущую отправку без изменения текста или заново откройте чат.');return;}
- if(!pending)pending={id:crypto.randomUUID(),chatId:selected.id,body:text,replyToId:replyDraft?.id||null,files:files.map(file=>({file,id:crypto.randomUUID()}))};sending=true;window.mangoRefreshDraftFiles?.();const b=$('composer').querySelector('button[type="submit"]');b.disabled=true;$('message-text').disabled=true;$('attachment').disabled=true;$('pending-hint').textContent='Отправляем…';try{
+ if(!pending)pending={id:crypto.randomUUID(),chatId:selected.id,body:text,replyToId:replyDraft?.id||null,files:files.map(file=>({file,id:crypto.randomUUID()}))};sending=true;window.mangoRefreshDraftFiles?.();const b=$('composer').querySelector('button[type="submit"]');b.disabled=true;$('message-text').disabled=true;$('attachment').disabled=true;$('pending-hint').textContent='Отправляем…';
+ if(files.length)toast('Подготовка вложений…','busy');
+ try{
  const p=pending,attachmentIds=[],types=[];let type='TEXT';
  if(await protectedChatRequired(selected)){
-  await window.mangoE2ee.send(selected,p);drafts.delete(p.chatId);pending=null;replyDraft=null;renderReply();clearVoice();
+  await window.mangoE2ee.send(selected,p);
+  drafts.delete(p.chatId);pending=null;replyDraft=null;renderReply();clearVoice();
   $('message-text').value='';$('attachment').value='';$('file-name').textContent='';$('pending-hint').textContent='';await loadMessages(true);return;
  }
-for(const [index,item] of p.files.entries()){
+ for(const [index,item] of p.files.entries()){
+ fileProgress(index,p.files.length);
  $('pending-hint').textContent='Загрузка '+(index+1)+' из '+p.files.length+' · '+item.file.name;
  const file=item.file,bytes=await file.arrayBuffer(),digest=await crypto.subtle.digest('SHA-256',bytes),checksum=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');let mime=file.type||'application/octet-stream';if(/\.m4a$/i.test(file.name))mime='audio/mp4';const ticket=await api('/attachments/upload-ticket',{attachmentId:item.id,conversationId:p.chatId,mimeType:mime,sizeBytes:file.size,checksumSha256:checksum,fileName:file.name});if(!ticket.uploaded){const url=new URL(ticket.uploadUrl,location.origin);if(url.origin!==location.origin)throw Error('Внешнее хранилище не настроено');const upload=await fetch(url,{method:'PUT',body:bytes,headers:{'Content-Type':mime},credentials:'omit'});if(!upload.ok)throw Error('Не удалось загрузить файл: '+file.name);}attachmentIds.push(item.id);types.push(mime.startsWith('image/')?'IMAGE':mime.startsWith('video/')?'VIDEO':mime.startsWith('audio/')?'VOICE':'FILE');}
  if(types.length)type=types.every(t=>t===types[0])?types[0]:'FILE';$('pending-hint').textContent='Сохраняем сообщение…';
- await api('/conversations/'+p.chatId+'/messages',{clientMsgId:p.id,type,body:p.body||null,replyToId:p.replyToId,attachmentIds});drafts.delete(p.chatId);pending=null;replyDraft=null;renderReply();clearVoice();$('message-text').value='';$('attachment').value='';$('file-name').textContent='';$('pending-hint').textContent='';await loadMessages(true);await loadChats();
- }catch(err){$('pending-hint').textContent=pending?'Не отправлено. Повторите отправку; текст и файл сохранены до закрытия страницы.':'Сообщение отправлено. Обновление истории повторится автоматически.';toast(err.message);}finally{sending=false;b.disabled=false;$('message-text').disabled=false;$('attachment').disabled=false;updateComposer();}};
+ if(p.files.length)toast('Отправляем сообщение…','busy');
+ await api('/conversations/'+p.chatId+'/messages',{clientMsgId:p.id,type,body:p.body||null,replyToId:p.replyToId,attachmentIds});
+ if(p.files.length)toast('Сообщение отправлено','sent');
+ drafts.delete(p.chatId);pending=null;replyDraft=null;renderReply();clearVoice();$('message-text').value='';$('attachment').value='';$('file-name').textContent='';$('pending-hint').textContent='';await loadMessages(true);await loadChats();
+ }catch(err){$('pending-hint').textContent=pending?'Не отправлено. Повторите отправку; текст и файл сохранены до закрытия страницы.':'Сообщение отправлено. Обновление истории повторится автоматически.';toast(pending?err.message:$('pending-hint').textContent,pending?'error':'info');}finally{sending=false;b.disabled=false;$('message-text').disabled=false;$('attachment').disabled=false;updateComposer();}};
 $('new-chat').onclick=()=>{
  const body=modal('Новый чат'),f=node('form'),chosen=new Map(),results=node('div'),selection=node('div',undefined,'new-chat-selection');
  const session=epoch;let request=0,found=[];

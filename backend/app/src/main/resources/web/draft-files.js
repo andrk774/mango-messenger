@@ -1,46 +1,113 @@
 'use strict';
 (()=>{
  const input=$('attachment'),tray=node('section',undefined,'draft-files');
- tray.setAttribute('aria-label','Выбранные вложения');tray.hidden=true;
+ const heading=node('strong'),list=node('div',undefined,'draft-file-list');
+ const chat=$('composer').closest('.conversation');
+ heading.setAttribute('role','status');
+ tray.setAttribute('aria-label','Выбранные вложения');
+ tray.hidden=true;
+ tray.append(heading,list);
  $('composer').insertBefore(tray,$('composer').querySelector('.compose-row'));
  let entries=[];
  const locked=()=>sending||!!pending;
- function sync(){const transfer=new DataTransfer();for(const x of entries)transfer.items.add(x.file);input.files=transfer.files;}
- function dispose(){for(const x of entries)if(x.url)URL.revokeObjectURL(x.url);entries=[];}
+ function sync(){
+  const transfer=new DataTransfer();
+  for(const entry of entries)transfer.items.add(entry.file);
+  input.files=transfer.files;
+ }
+ function release(entry){
+  if(entry.url)URL.revokeObjectURL(entry.url);
+  entry.card.remove();
+ }
+ function clear(){
+  entries.forEach(release);
+  entries=[];
+  input.value='';
+  render();
+ }
+ // Keep previews, object URLs and keyboard focus stable across chat refreshes.
  function render(){
-  tray.replaceChildren();tray.hidden=!entries.length;$('file-name').textContent='';
-  if(!entries.length)return;
-  tray.append(node('strong','Вложения · '+entries.length+' / 20'));
-  const list=node('div',undefined,'draft-file-list');
-  for(const entry of entries){
-   const card=node('div',undefined,'draft-file-card');
-   if(entry.url){const img=node('img');img.src=entry.url;img.alt=entry.file.name;card.append(img);}
-   else card.append(node('span','Файл','draft-file-symbol'));
-   const name=node('span',entry.file.name,'draft-file-name');name.title=entry.file.name;
-   const remove=btn('×',()=>{
-    if(locked())return;if(entry.url)URL.revokeObjectURL(entry.url);
-    entries=entries.filter(x=>x!==entry);sync();render();updateComposer();
-   },'draft-file-remove');remove.setAttribute('aria-label','Удалить вложение: '+entry.file.name);remove.disabled=locked();
-   card.append(name,remove);list.append(card);
+  tray.hidden=!entries.length;
+  $('file-name').textContent='';
+  const title='Вложения · '+entries.length+' / 20';
+  if(heading.textContent!==title)heading.textContent=title;
+  for(const entry of entries)entry.remove.disabled=locked();
+ }
+ function preview(file){
+  const card=node('div',undefined,'draft-file-card');
+  const url=/^image\/(png|jpeg|gif|webp)$/i.test(file.type)?URL.createObjectURL(file):null;
+  if(url){
+   const img=node('img');img.src=url;img.alt='';card.append(img);
+  }else{
+   const ext=file.name.match(/\.([a-z\d]{1,5})$/i)?.[1];
+   card.append(node('span',ext?ext.toUpperCase():'Файл','draft-file-symbol'));
   }
-  tray.append(list);
+  const name=node('span',file.name,'draft-file-name');name.title=file.name;name.dir='auto';
+  const entry={file,url,card};
+  const remove=btn('×',()=>{
+   if(locked())return;
+   const index=entries.indexOf(entry);
+   if(index<0)return;
+   entries.splice(index,1);
+   release(entry);sync();render();updateComposer();
+   (entries[index]?.remove||entries.at(-1)?.remove||$('message-text')).focus({preventScroll:true});
+  },'draft-file-remove');
+  entry.remove=remove;
+  remove.setAttribute('aria-label','Удалить вложение: '+file.name);
+  card.append(name,remove);
+  return entry;
  }
  window.mangoAddDraftFiles=files=>{
   if(locked())throw Error('Сначала повторите отправку текущего сообщения');
   if(recording||voiceFile)throw Error('Сначала отправьте или отмените запись');
   if(entries.length+files.length>20)throw Error('Можно прикрепить до 20 файлов');
   if(files.some(f=>!f.size||f.size>100*1024*1024))throw Error('Каждый файл должен быть непустым и не больше 100 МБ');
-  entries.push(...files.map(file=>({file,url:/^image\/(png|jpeg|gif|webp)$/i.test(file.type)?URL.createObjectURL(file):null})));
+  const added=files.map(preview);
+  entries.push(...added);
+  list.append(...added.map(entry=>entry.card));
   sync();render();updateComposer();
+  list.scrollLeft=list.scrollWidth;
  };
- window.mangoClearDraftFiles=()=>{dispose();input.value='';render();};
+ window.mangoClearDraftFiles=clear;
  window.mangoRefreshDraftFiles=render;
- input.onchange=()=>{const added=[...input.files];try{window.mangoAddDraftFiles(added);}catch(e){sync();toast(e.message);}updateComposer();};
+ input.onchange=()=>{
+  try{window.mangoAddDraftFiles([...input.files]);}
+  catch(e){sync();toast(e.message,'error');updateComposer();}
+ };
  const original=updateComposer;
- updateComposer=()=>{if(!input.files.length&&entries.length){dispose();render();}else if(entries.length)render();original();};
- window.addEventListener('pagehide',dispose);
+ updateComposer=()=>{
+  if(entries.length){
+   if(!input.files.length)clear();
+   else render();
+  }
+  original();
+ };
+ const overlay=node('div',undefined,'draft-drop');
+ overlay.setAttribute('aria-hidden','true');
+ overlay.append(node('strong','Отпустите файлы, чтобы прикрепить'),node('span','До 20 файлов по 100 МБ'));
+ chat.append(overlay);
+ const accepts=e=>e.dataTransfer?.types.includes('Files')&&selected&&screen==='chats'&&
+  !document.querySelector('dialog[open]')&&$('composer').getClientRects().length;
+ const hide=()=>chat.classList.remove('draft-drag');
+ for(const type of ['dragenter','dragover'])chat.addEventListener(type,e=>{
+  if(!accepts(e))return;
+  e.preventDefault();
+  const available=!locked()&&!recording&&!voiceFile;
+  chat.classList.toggle('draft-drag',available);
+  e.dataTransfer.dropEffect=available?'copy':'none';
+ });
+ chat.addEventListener('dragleave',e=>{if(!chat.contains(e.relatedTarget))hide();});
+ chat.addEventListener('drop',e=>{
+  hide();
+  if(!accepts(e))return;
+  e.preventDefault();
+  try{window.mangoAddDraftFiles([...e.dataTransfer.files]);}
+  catch(error){toast(error.message,'error');}
+ });
+ window.addEventListener('dragend',hide);
+ window.addEventListener('spaces-signout',()=>{hide();clear();});
+ window.addEventListener('pagehide',e=>{if(!e.persisted)clear();});
 })();
-
 // CloudBox keeps its own login, files and sharing permissions. Only a link chosen
 // by the user returns to the original draft. No token or conversation ID leaves Mango.
 (() => {
