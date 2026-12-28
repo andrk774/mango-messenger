@@ -38,6 +38,25 @@ internal fun textAiEndpoint(mode:String,provider:String,gateway:String?):String 
  return if(provider=="yandex")"https://ai.api.cloud.yandex.net/v1" else "https://api.openai.com/v1"
 }
 
+internal fun textAiRequest(
+ mode: String, provider: String, gateway: String?, key: String,
+ actor: UUID, requestId: UUID, payload: String,
+): HttpRequest {
+ val endpoint = textAiEndpoint(mode, provider, gateway)
+ val scheme = if (mode != "gateway" && provider == "yandex") "Api-Key " else "Bearer "
+ val request = HttpRequest.newBuilder(URI("$endpoint/chat/completions"))
+  .timeout(Duration.ofSeconds(90))
+  .header("Authorization", scheme + key)
+  .header("Content-Type", "application/json")
+ // Only the Mango gateway needs internal identities for quotas and deduplication.
+ // Direct requests are deduplicated in ai_text_requests before transmission.
+ if (mode == "gateway") {
+  request.header("X-Mango-User", actor.toString())
+  request.header("Idempotency-Key", requestId.toString())
+ }
+ return request.POST(HttpRequest.BodyPublishers.ofString(payload)).build()
+}
+
 // Route only direct OpenAI HTTPS calls through the operator's existing proxy.
 // Gateway, Yandex and the rest of Messenger do not use this selector.
 internal fun textAiProxySelector(host:String?,port:String?):ProxySelector {
@@ -117,9 +136,7 @@ class TextAiStore internal constructor(private val db:Database,
   if(messageID!=null)selectedText(actor,messageID)
   val payload=buildJsonObject{put("model",d.str("model"));put("max_completion_tokens",if(test)32 else 1200);put("messages",messages)}
   val response=withContext(Dispatchers.IO){
-   val endpoint=textAiEndpoint(d.str("mode"),d.str("provider"),gateway)
-   val scheme=if(d.str("mode")!="gateway"&&d.str("provider")=="yandex")"Api-Key " else "Bearer "
-   val request=HttpRequest.newBuilder(URI(endpoint+"/chat/completions")).timeout(Duration.ofSeconds(90)).header("Authorization",scheme+d.str("key")).header("Content-Type","application/json").header("X-Mango-User",actor.toString()).header("Idempotency-Key",id.toString()).POST(HttpRequest.BodyPublishers.ofString(payload.toString())).build()
+   val request=textAiRequest(d.str("mode"),d.str("provider"),gateway,d.str("key"),actor,id,payload.toString())
    try{val r=client.send(request,HttpResponse.BodyHandlers.ofInputStream());val bytes=r.body().use{it.readNBytes(1000001)};if(r.statusCode()!=200||bytes.size>1000000)throw AppException.Unavailable("Провайдер не ответил: HTTP ${r.statusCode()}");ApiJson.parseToJsonElement(String(bytes,Charsets.UTF_8)).jsonObject["choices"]!!.jsonArray.first().jsonObject["message"]!!.jsonObject.str("content").takeIf{it.isNotBlank()}?:throw AppException.Unavailable("Пустой ответ ИИ")}catch(e:AppException){throw e}catch(_:Exception){throw AppException.Unavailable("ИИ недоступен. Автоматический повтор отключён.")}
   }
   if(messageID!=null)selectedText(actor,messageID)

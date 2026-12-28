@@ -5,9 +5,38 @@ import org.junit.jupiter.api.Test
 import java.net.URI
 import java.net.Proxy
 import java.net.InetSocketAddress
+import java.util.UUID
 import kotlin.test.*
 
 class TextAiTest {
+ @Test fun `direct AI requests never forward account or client request identifiers`(){
+  val actor = UUID.randomUUID()
+  val requestId = UUID.randomUUID()
+  for ((provider, base, scheme) in listOf(
+   Triple("openai", "https://api.openai.com/v1", "Bearer "),
+   Triple("yandex", "https://ai.api.cloud.yandex.net/v1", "Api-Key "),
+  )) {
+   val request = textAiRequest("direct", provider, "http://mango-ai:8091/v1", "fixture", actor, requestId, "{}")
+   assertEquals(URI("$base/chat/completions"), request.uri())
+   assertEquals("POST", request.method())
+   val headers = request.headers()
+   assertEquals(setOf("Authorization", "Content-Type"), headers.map().keys)
+   assertEquals(listOf(scheme + "fixture"), headers.allValues("Authorization"))
+   assertEquals(listOf("application/json"), headers.allValues("Content-Type"))
+  }
+ }
+
+ @Test fun `gateway retains identity and deduplication headers`(){
+  val actor = UUID.randomUUID()
+  val requestId = UUID.randomUUID()
+  val request = textAiRequest("gateway", "yandex", "http://mango-ai:8091/v1/", "fixture", actor, requestId, "{}")
+  assertEquals(URI("http://mango-ai:8091/v1/chat/completions"), request.uri())
+  val headers = request.headers()
+  assertEquals(listOf("Bearer fixture"), headers.allValues("Authorization"))
+  assertEquals(listOf(actor.toString()), headers.allValues("X-Mango-User"))
+  assertEquals(listOf(requestId.toString()), headers.allValues("Idempotency-Key"))
+ }
+
  @Test fun `proxy is limited to direct OpenAI HTTPS and validates configuration`(){
   val selector=textAiProxySelector("ai-proxy.internal","3128")
   val proxy=selector.select(URI("https://api.openai.com/v1/chat/completions")).single()
