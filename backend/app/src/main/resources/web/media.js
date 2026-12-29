@@ -131,3 +131,285 @@ attach.firstChild.remove();attach.prepend(composeIcon('M8 12l6-6a3 3 0 0 1 4 4l-
 sendButton.replaceChildren(composeIcon('M3 3l18 9-18 9 4-9-4-9zm4 9h14'));
 document.addEventListener('click',e=>{for(const menu of document.querySelectorAll('.message-menu[open]'))if(!menu.contains(e.target))menu.open=false;});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')for(const menu of document.querySelectorAll('.message-menu[open]')){menu.open=false;menu.querySelector('summary').focus();}});
+
+// Mango chat extras
+(() => {
+ const dialog=$('modal'),tools=node('div');
+ tools.id='chat-quick-tools';
+ tools.setAttribute('role','group');
+ tools.setAttribute('aria-label','Быстрые действия в чате');
+ composerRow.before(tools);
+ const paths={
+  clip:'M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm13 3 5-3v10l-5-3Z',
+  note:'M3 10v4m4-7v10m5-14v18m5-14v10m4-7v4',
+  calls:'M6 4h3l2 5-3 2a15 15 0 0 0 5 5l2-3 5 2v3a3 3 0 0 1-3 3C10 20 4 14 3 7a3 3 0 0 1 3-3Zm11-1v7m-3-3.5h6',
+  ai:'M11 3c1 7 3 8 9 9-6 1-8 3-9 9-1-6-3-8-9-9 6-1 8-2 9-9ZM19 2v5m-2.5-2.5h5',
+  tone:'M12 3a9 9 0 1 0 0 18c3 0 1-3 2-4 2-2 7 2 7-5a9 9 0 0 0-9-9ZM7.5 11h.01M11 7.5h.01M16 9h.01',
+  more:'M5 12h.1M12 12h.1M19 12h.1'
+ };
+ function action(container,label,icon,fn,aria=label){
+  const button=btn('',fn,'cq-action');
+  button.title=aria;
+  button.setAttribute('aria-label',aria);
+  button.setAttribute('aria-haspopup','dialog');
+  button.append(composeIcon(paths[icon]),node('span',label));
+  container.append(button);
+  return button;
+ }
+ function active(){
+  return !!(me&&selected&&!$('composer').hidden&&!chatSecurity.hidden());
+ }
+ action(tools,'Видео','clip',()=>capture(true),'Записать видеосообщение');
+ action(tools,'Голос','note',()=>capture(false),'Записать аудио с предпросмотром');
+ action(tools,'Звонок','calls',callOptions,'Аудио и видеозвонки');
+ action(tools,'ИИ','ai',aiOptions,'Ассистент и перевод');
+ action(tools,'Вид','tone',appearance,'Оформление чатов');
+ const more=action(tools,'Ещё','more',()=>{
+  if(active())window.mangoChatToolkit?.();
+ },'Инструменты чата');
+ more.id='chat-toolkit-button';
+ // The full app provides optional tools. Older server bundles still work independently.
+ const refreshTools=()=>{more.hidden=typeof window.mangoChatToolkit!=='function';};
+ refreshTools();
+ document.addEventListener('DOMContentLoaded',refreshTools,{once:true});
+ // Keep the existing authenticated viewer and download flow, with no speculative video fetch.
+ const baseView=attachmentView;
+ attachmentView=function(a,message){
+  const card=baseView(a,message);
+  const ext=/^mango-clip-[0-9]{10,15}\.(webm|mp4)$/.exec(a.fileName||'')?.[1];
+  if(!ext||a.mimeType!=='video/'+ext||card.classList.contains('cq-clip'))return card;
+  const play=card.querySelector('.file-open');
+  if(!play)return card;
+  card.classList.add('cq-clip');
+  play.title=a.fileName;
+  play.replaceChildren(composeIcon('M9 6v12l9-6z'),node('span','Видеосообщение'));
+  return card;
+ };
+ function callOptions(){
+  if(!active())return;
+  const group=selected.type==='GROUP',id=selected.id,session=epoch;
+  const body=modal(group?'Групповой звонок':'Звонок в чате'),panel=node('div',undefined,'cq-panel');
+  body.append(node('p',selected.title,'cq-subtitle'),panel);
+  for(const [kind,token] of [['Аудиозвонок','calls'],['Видеозвонок','clip']]){
+   const target=document.querySelector('.conversation-header .call-actions button[aria-label="'+kind+'"]');
+   if(target)action(panel,kind,token,()=>{
+    if(session!==epoch||selected?.id!==id||!active()||target.disabled)throw Error('Звонок недоступен');
+    target.click();
+   });
+  }
+  if(group&&window.openVoiceChannels)action(panel,'Голосовые каналы','note',()=>{
+   if(session===epoch&&selected?.id===id&&active())window.openVoiceChannels();
+  });
+  body.append(node('p',panel.childElementCount?'Перед подключением проверьте камеру и микрофон на экране звонка.':'Звонки сейчас недоступны.','cq-note'));
+ }
+ async function aiOptions(){
+  if(!active())return;
+  const id=selected.id,session=epoch;
+  const body=modal('Ассистент и перевод'),panel=node('div',undefined,'cq-panel');
+  const current=()=>dialog.open&&panel.isConnected&&active()&&session===epoch&&selected?.id===id;
+  const note=node('p','Проверяем доступность…','cq-note');
+  body.append(note,panel);
+  try{
+   const secure=await protectedChatRequired(selected);
+   if(!current())return;
+   if(secure||selected.e2eeRequired){note.textContent='Для защищённой переписки серверный ИИ отключён.';return;}
+   await window.mangoCheckTextAI?.();
+   if(!current())return;
+   if(!window.mangoTextAIReady){note.textContent='ИИ сейчас недоступен. Проверьте подключение модели на сервере.';return;}
+   note.textContent='Выберите сообщение. Перед передачей текста провайдеру потребуется подтверждение.';
+   const assistant=$('text-ai-entry');
+   if(assistant)action(panel,'Задать вопрос ассистенту','ai',()=>{if(current())assistant.click();});
+   const candidates=[...messages.values()].filter(m=>m.conversationId===id&&!m.encrypted&&!m.historyOrigin&&!m.deletedAt&&m.type!=='SYSTEM'&&m.body?.trim()).sort((a,b)=>b.seq-a.seq).slice(0,20);
+   if(!candidates.length||!window.mangoMessageAI)return;
+   const picker=choose(panel,'message','Недавние сообщения',candidates.map(m=>[m.id,
+    (m.senderName||'Участник')+' · '+(chatSecurity.enabled('hidePreview')?date(m.createdAt):m.body.slice(0,84))
+   ]),candidates[0].id);
+   for(const [op,label] of [['translate','Перевести сообщение'],['reply','Подготовить ответ']]){
+    action(panel,label,'ai',async()=>{
+     if(!current())return;
+     const secure=await protectedChatRequired(selected);
+     if(!current())return;
+     const m=messages.get(picker.value);
+     if(secure||selected.e2eeRequired||!m||m.conversationId!==id||m.encrypted||m.historyOrigin||m.deletedAt||!m.body)throw Error('Сообщение недоступно');
+     await window.mangoMessageAI(m,op);
+    });
+   }
+  }catch{if(current())note.textContent='Не удалось проверить доступность ИИ. Попробуйте позже.';}
+ }
+
+ // A temporary local preview is never uploaded or sent by this recorder.
+ let dismissCapture=null;
+ function capture(video){
+  if(!active()||dismissCapture)return;
+  if(sending||pending||voiceFile||recording){toast('Сначала завершите отправку или запись');return;}
+  const id=selected.id,session=epoch,generation=mediaGeneration;
+  const body=modal(video?'Видеосообщение':'Голосовое сообщение');
+  const panel=node('section',undefined,'cq-capture'),stage=node('div',undefined,'cq-stage');
+  const preview=node(video?'video':'audio'),duration=node('strong','0:00','cq-time');
+  preview.controls=true;preview.hidden=true;preview.playsInline=true;
+  const symbol=composeIcon(paths[video?'clip':'note']);
+  stage.append(symbol,preview);
+  const status=node('p','','cq-note');status.setAttribute('role','status');
+  const actions=node('div',undefined,'cq-buttons');
+  const start=btn('Начать запись',begin,'primary'),stop=btn('Остановить',finish,'cq-stop');
+  const pause=btn('Пауза',togglePause),attach=btn('В черновик',()=>{
+   if(!current()||!file)return;
+   if(!window.mangoAddDraftFiles)throw Error('Вложения пока недоступны');
+   window.mangoAddDraftFiles([file]);
+   close();toast('Запись в черновике. Отправьте её, когда будете готовы.');
+  },'primary');
+  const discard=btn('Отменить',close);
+  pause.hidden=stop.hidden=attach.hidden=true;
+  actions.append(start,pause,stop,attach,discard);
+  panel.append(stage,duration,status,actions);body.append(panel);
+  let stream=null,rec=null,parts=[],file=null,objectURL=null,disposed=false,timer=null,activeMs=0,since=0,bytes=0;
+  const maxSeconds=video?90:300,byteLimit=(video?32:20)*1024*1024;
+  const supported=window.MediaRecorder?.isTypeSupported&&navigator.mediaDevices?.getUserMedia;
+  start.disabled=!supported;
+  status.textContent=supported?(video?'Камера и микрофон · до 1 мин 30 с':'Микрофон · до 5 минут')+'. Перед отправкой можно просмотреть запись.':'Запись недоступна. Используйте HTTPS и браузер с поддержкой записи.';
+  const current=()=>!disposed&&dialog.open&&panel.isConnected&&session===epoch&&generation===mediaGeneration&&selected?.id===id&&active();
+  const changed=new MutationObserver(()=>{if(!current())dispose();});
+  changed.observe(body,{childList:true});
+  const listeners=new AbortController();
+  const on=(source,event,fn)=>source.addEventListener(event,fn,{signal:listeners.signal});
+  on(dialog,'close',dispose);
+  on(window,'spaces-signout',close);
+  on(window,'pagehide',close);
+  on(document,'visibilitychange',()=>{
+   if(document.hidden&&(stream||panel.dataset.state==='waiting'))close();
+   else if(document.hidden)preview.pause();
+  });
+  dismissCapture=close;
+  function release(){
+   clearInterval(timer);timer=null;
+   stream?.getTracks().forEach(track=>track.stop());stream=null;
+   preview.pause();preview.srcObject=null;preview.removeAttribute('src');preview.load();
+   if(objectURL)URL.revokeObjectURL(objectURL);
+   objectURL=null;
+  }
+  function dispose(){
+   if(disposed)return;
+   disposed=true;listeners.abort();changed.disconnect();dismissCapture=null;
+   if(rec?.state==='recording'||rec?.state==='paused')rec.stop();
+   release();parts=[];file=null;
+  }
+  function close(){
+   if(panel.isConnected&&dialog.open)dialog.close();
+   dispose();
+  }
+  function finish(){
+   if(rec?.state==='recording'||rec?.state==='paused')rec.stop();
+   clearInterval(timer);pause.hidden=stop.hidden=true;
+   status.textContent='Готовим запись…';
+  }
+  function togglePause(){
+   if(rec?.state==='recording'){
+    rec.pause();activeMs+=performance.now()-since;
+    stream.getTracks().forEach(track=>{track.enabled=false;});
+    pause.textContent='Продолжить';panel.dataset.state='paused';status.textContent='Запись приостановлена';
+   }else if(rec?.state==='paused'){
+    stream.getTracks().forEach(track=>{track.enabled=true;});
+    since=performance.now();rec.resume();pause.textContent='Пауза';panel.dataset.state='live';status.textContent='Идёт запись';
+   }
+  }
+  function fail(label){
+   release();parts=[];file=null;rec=null;
+   symbol.removeAttribute('hidden');preview.hidden=true;panel.dataset.state='failed';status.textContent=label;
+   pause.hidden=stop.hidden=attach.hidden=true;start.hidden=false;start.textContent='Повторить';
+   discard.textContent='Закрыть';
+  }
+  async function begin(){
+   if(!current())return;
+   release();parts=[];file=null;activeMs=bytes=0;
+   duration.textContent='0:00';panel.dataset.state='waiting';
+   preview.hidden=true;symbol.removeAttribute('hidden');
+   attach.hidden=true;discard.textContent='Отменить';
+   status.textContent='Разрешите доступ в браузере…';
+   const mime=(video?['video/webm;codecs=vp8,opus','video/webm','video/mp4']:['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4']).find(t=>MediaRecorder.isTypeSupported(t));
+   if(!mime){fail('Нет поддерживаемого формата записи');return;}
+   try{
+    const tracks=await navigator.mediaDevices.getUserMedia({audio:true,video:video?{
+     facingMode:{ideal:'user'},width:{ideal:720},height:{ideal:720},frameRate:{ideal:24}
+    }:false});
+    if(!current()||document.hidden){tracks.getTracks().forEach(t=>t.stop());close();return;}
+    stream=tracks;
+    if(video){preview.hidden=false;symbol.setAttribute('hidden','');preview.controls=false;preview.muted=true;preview.srcObject=stream;void preview.play().catch(()=>{});}
+    rec=new MediaRecorder(stream,{mimeType:mime,...(video?{videoBitsPerSecond:1500000}:{audioBitsPerSecond:96000})});
+    const instance=rec;
+    rec.ondataavailable=e=>{
+     if(disposed||rec!==instance||!e.data.size)return;
+     bytes+=e.data.size;
+     if(bytes>byteLimit){finish();return;}
+     parts.push(e.data);
+    };
+    rec.onerror=()=>{if(current()&&rec===instance)fail('Ошибка записи. Проверьте устройство.');};
+    rec.onstop=()=>{
+     if(disposed||rec!==instance)return;
+     if(!current()){close();return;}
+     release();
+     if(!parts.length||bytes>byteLimit){fail(bytes>byteLimit?'Запись слишком большая. Запишите более короткое сообщение.':'Пустая запись. Попробуйте ещё раз.');return;}
+     const type=mime.split(';')[0],suffix=type==='audio/mp4'?'m4a':type.split('/')[1];
+     file=new File(parts,(video?'mango-clip-':'voice-')+Date.now()+'.'+suffix,{type});parts=[];
+     objectURL=URL.createObjectURL(file);preview.muted=false;preview.controls=true;
+     preview.src=objectURL;preview.hidden=false;symbol.setAttribute('hidden','');
+     panel.dataset.state='preview';status.textContent='Проверьте запись. Она ещё не отправлена.';
+     start.hidden=false;start.textContent='Перезаписать';pause.hidden=stop.hidden=true;
+     discard.textContent='Удалить';attach.hidden=false;
+    };
+    pause.hidden=stop.hidden=false;start.hidden=true;pause.textContent='Пауза';
+    rec.start(500);since=performance.now();panel.dataset.state='live';status.textContent='Идёт запись';
+    timer=setInterval(()=>{
+     if(!current()){close();return;}
+     const seconds=Math.floor((activeMs+(rec.state==='recording'?performance.now()-since:0))/1000);
+     duration.textContent=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+     if(seconds>=maxSeconds)finish();
+    },250);
+   }catch(e){
+    if(!disposed)fail(e.name==='NotAllowedError'?'Нет разрешения на запись. Проверьте настройки браузера.':'Не удалось начать запись. Проверьте камеру и микрофон.');
+   }
+  }
+ }
+ // Close a recorder on chat navigation before accepting further device input.
+ const originalReset=resetMedia;
+ resetMedia=function(){dismissCapture?.();return originalReset();};
+
+ const tones={original:'Стандарт',sky:'Облака',dusk:'Сумерки',orchid:'Сирень',plain:'Бумага'};
+ const root=$('chats-screen');
+ const key=()=>me?.id?'mango.chat.look.v1.'+me.id:null;
+ function read(){
+  let prefs={};
+  try{prefs=JSON.parse(localStorage.getItem(key())||'{}')||{};}catch{}
+  root.dataset.cqTone=Object.hasOwn(tones,prefs.tone)?prefs.tone:'original';
+  root.dataset.cqSize=['compact','normal','large'].includes(prefs.size)?prefs.size:'normal';
+ }
+ function save(){
+  try{localStorage.setItem(key(),JSON.stringify({tone:root.dataset.cqTone,size:root.dataset.cqSize}));}
+  catch{toast('Настройки применены до закрытия вкладки');}
+ }
+ function appearance(){
+  if(!active())return;
+  const body=modal('Оформление чатов'),grid=node('div',undefined,'cq-tones');
+  const example=node('div',undefined,'cq-example');
+  example.append(node('span','Как дела?'),node('span','Отлично!'));
+  const draw=()=>{
+   example.dataset.cqTone=root.dataset.cqTone;
+   example.dataset.cqSize=root.dataset.cqSize;
+   for(const item of grid.children)item.setAttribute('aria-pressed',String(item.dataset.cqTone===root.dataset.cqTone));
+  };
+  for(const [tone,name] of Object.entries(tones)){
+   const choice=btn(name,()=>{root.dataset.cqTone=tone;draw();save();});
+   choice.dataset.cqTone=tone;choice.prepend(node('i'));grid.append(choice);
+  }
+  const options=document.createElement('mango-motion-options');
+  options.setAttribute('open','');
+  body.append(example,grid);
+  const size=choose(body,'size','Размер текста',[['compact','Компактный'],['normal','Обычный'],['large','Крупный']],root.dataset.cqSize);
+  size.onchange=()=>{root.dataset.cqSize=size.value;draw();save();};
+  body.append(options,node('p','Оформление сохраняется для вашего профиля в этом браузере.','cq-note'));
+  draw();
+ }
+ window.addEventListener('mango:motion-change',read);
+ window.addEventListener('storage',e=>{if(!e.key||e.key===key())read();});
+ window.addEventListener('spaces-signout',()=>{delete root.dataset.cqTone;delete root.dataset.cqSize;});
+ read();
+})();

@@ -1,5 +1,7 @@
 package com.mango.backend.messaging
 
+import com.mango.backend.common.query
+import com.mango.backend.common.update
 import com.mango.backend.common.ApiJson
 import com.mango.backend.common.AppException
 import com.mango.backend.common.Database
@@ -46,8 +48,11 @@ class MessageService(
         userId: UUID,
         conversationId: UUID,
         request: SendMessageRequest,
+        lifetime: Int? = null,
     ): SendResult {
         val type = request.type.uppercase()
+        if(lifetime!=null && (lifetime !in setOf(60,3600,86400,604800) || type!="TEXT"))
+            throw AppException.BadRequest("Таймер доступен только для текста")
         val body = request.body?.trim()
 
         validate {
@@ -145,6 +150,9 @@ class MessageService(
                 )
             }
 
+            if (lifetime != null) {
+                connection.update("UPDATE messages SET expires_at=? WHERE id=?", now.plusSeconds(lifetime.toLong()), messageId)
+            }
             repository.touchConversation(connection, conversationId, messageId, now)
 
             val message = repository.messageById(connection, messageId)
@@ -267,6 +275,31 @@ class MessageService(
         return message
     }
 
+    suspend fun expireDue() {
+        val events=database.transaction { c ->
+            val now=time.now()
+            val due=c.query("""SELECT id,conversation_id,seq FROM messages
+                WHERE expires_at<=? AND deleted_at IS NULL ORDER BY expires_at
+                LIMIT 100 FOR UPDATE SKIP LOCKED""",now) {
+                Triple(it.getObject(1,UUID::class.java),it.getObject(2,UUID::class.java),it.getLong(3))
+            }
+            if(due.isEmpty()) return@transaction emptyList<StoredEvent>()
+            eventLog.append(c,due.map { (id,chat,seq) ->
+                repository.deleteMessage(c,id,now)
+                redactTimer(c,chat,id)
+                OutgoingEvent(scope=EventScope.CONVERSATION,scopeId=chat,type=EventTypes.MESSAGE_DELETED,
+                    payloadJson=ApiJson.encodeToString(MessageDeletedPayload(conversationId=chat,messageId=id,seq=seq,deletedAt=now)),
+                    recipients=repository.memberIds(c,chat))
+            })
+        }
+        if(events.isNotEmpty())publish(events)
+    }
+    private fun redactTimer(c:java.sql.Connection,chat:UUID,id:UUID){
+        c.update("""UPDATE sync_events SET payload=jsonb_set(payload,'{message,body}','null'::jsonb)
+            WHERE scope_id=? AND payload#>>'{message,id}'=?""",chat,id.toString())
+        c.update("""UPDATE sync_events SET payload=jsonb_set(payload,'{message,replyTo,textSnapshot}','null'::jsonb)
+            WHERE scope_id=? AND payload#>>'{message,replyTo,messageId}'=?""",chat,id.toString())
+    }
     suspend fun delete(userId: UUID, messageId: UUID) {
         val now = time.now()
 
@@ -285,6 +318,7 @@ class MessageService(
             if (existing.deletedAt != null) return@transaction emptyList<StoredEvent>()
 
             repository.deleteMessage(connection, messageId, now)
+            if (existing.expiresAt != null) redactTimer(connection, existing.conversationId, messageId)
 
             eventLog.append(
                 connection,

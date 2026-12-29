@@ -137,6 +137,7 @@ data class MessageDto(
     val attachments: List<AttachmentDto> = emptyList(),
     /** Только для `type = SYSTEM`; `body` у таких сообщений пуст. */
     val system: SystemEventDto? = null,
+    val expiresAt: Instant? = null,
 )
 
 @Serializable

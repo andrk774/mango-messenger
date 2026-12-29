@@ -394,3 +394,14 @@ dialog.privacy-cover::backdrop {background:#102839}
 #chats-screen .chat-filters button:not([aria-pressed=true]):not(:hover){color:#536b7d}
 #chats-screen .chat-filters button:is(:hover,[aria-pressed=true]){color:#146fa8}
 #chat-list .chat-item:not(.selected) .chat-item-bottom .preview:not(.org-draft),#chat-list .chat-item:not(.selected) time{color:#5d7385}
+
+/* Mango toolkit */
+#modal .mt-card{display:grid;gap:6px;padding:14px;border-radius:16px;border:1px solid #c8dbe6;overflow-wrap:anywhere;margin-block:4px}
+#modal .mt-card p{margin-block:4px;white-space:pre-wrap}
+#modal .org-panel form,#modal .mt-card form{display:grid;gap:10px;min-width:0}
+#modal .org-panel :is(label,input,textarea,select,button){max-width:100%;min-width:0}
+#modal .org-panel>.org-panel{margin-block:8px}
+#modal .org-panel>strong{margin-block:8px 4px}
+#modal .mt-card .org-action{justify-content:space-between}
+#modal .mt-profile{margin:8px 0;width:100%}
+.message .mt-expiry{display:block;font-size:.78em;line-height:1.5;opacity:.86;font-variant-numeric:tabular-nums}

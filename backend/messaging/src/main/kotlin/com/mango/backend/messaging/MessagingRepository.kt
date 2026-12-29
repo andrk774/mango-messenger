@@ -580,6 +580,7 @@ class MessagingRepository {
             editedAt = rs.instantOrNull("edited_at"),
             deletedAt = rs.instantOrNull("deleted_at"),
             pinnedAt = rs.instantOrNull("pinned_at"),
+            expiresAt = rs.instantOrNull("expires_at"),
             createdAt = rs.instant("created_at"),
         )
     }
@@ -658,7 +659,7 @@ class MessagingRepository {
         const val MESSAGE_SELECT = """
             SELECT m.id, m.conversation_id, m.sender_id, m.client_msg_id, m.seq,
                    m.type, m.body, m.reply_to_id, m.edited_at, m.deleted_at,
-                   m.pinned_at, m.created_at,
+                   m.pinned_at, m.created_at, m.expires_at,
                    sender.display_name AS sender_name,
                    reply.body         AS reply_body,
                    reply.deleted_at   AS reply_deleted_at,

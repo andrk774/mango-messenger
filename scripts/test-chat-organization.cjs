@@ -129,7 +129,7 @@ async function run(browser,width){
   await page.keyboard.press('Escape');await closed();
   assert.deepEqual(reads,[]);
   // No generated WASM assets in this static fixture. Model a normal, unencrypted conversation.
-  await page.evaluate(()=>{window.mangoE2ee={protectedChat:async()=>false,clear(){}};});
+  await page.evaluate(()=>{window.mangoE2ee={resume:async()=>{},protectedChat:async()=>false,clear(){}};});
   await page.keyboard.press('Control+k');
   assert(await get('#chat-filter').evaluate(e=>e===document.activeElement));
   await get('#chat-filter').fill('Мария');await page.keyboard.press('ArrowDown');

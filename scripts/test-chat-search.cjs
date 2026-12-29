@@ -55,7 +55,7 @@ async function test(browser,width){
   await page.evaluate(()=>{
    window.fixturePrivate=false;
    const local=[{id:'secret-1',conversationId:'b',seq:2,senderName:'Маша',body:'Локальный текст',createdAt:'2026-12-20T10:00:00Z'}];
-   window.mangoE2ee={
+   window.mangoE2ee={resume:async()=>{},
     protectedChat:async()=>window.fixturePrivate,
     messages:async()=>local,client:async()=>({messages:async()=>local})
    };

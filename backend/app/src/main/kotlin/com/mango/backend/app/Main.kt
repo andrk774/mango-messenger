@@ -1,4 +1,7 @@
 package com.mango.backend.app
+
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import com.mango.backend.common.queryOne
 
 import com.mango.backend.common.accountSessionAllowed
@@ -244,6 +247,17 @@ fun Application.mangoModule(
         rateLimiter = rateLimiter,
     )
 
+    if(startBackgroundJobs) launch {
+        while(isActive){
+            kotlinx.coroutines.delay(5000)
+            try { deliverScheduled(database, messageService) }
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){log.warn("Не удалось проверить очередь отложенных сообщений")}
+            try { messageService.expireDue() }
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){log.warn("Не удалось обработать таймеры сообщений")}
+        }
+    }
     val taskService = TaskService(
         database = database,
         repository = TasksRepository(),
@@ -369,6 +383,8 @@ fun Application.mangoModule(
         syncRoutes(syncService)
         messagingRoutes(conversationService, messageService)
         chatFolderRoutes(database)
+        scheduleRoutes(database)
+        chatPollRoutes(database)
         if (e2eeStaging) {
             e2eeRoutes(com.mango.backend.messaging.e2ee.E2eeRelay(database, rateLimiter))
         }

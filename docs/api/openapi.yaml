@@ -1560,6 +1560,289 @@ paths:
 
   # ─────────────────────── messages ───────────────────────
 
+  /v1/conversations/{conversationId}/scheduled:
+    parameters:
+      - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      x-implemented: true
+      tags: [messages]
+      summary: Получить свои отложенные сообщения в чате
+      description: Сервер сортирует записи по времени отправки. Отправленные и отменённые сообщения в список не входят.
+      responses:
+        '200':
+          description: Личная очередь и доступный срок планирования в днях
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, maxDays]
+                properties:
+                  maxDays: { type: integer, const: 30 }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, due, body, state, files]
+                      properties:
+                        id: { type: string, format: uuid }
+                        due: { $ref: '#/components/schemas/ScheduledDue' }
+                        body: { type: string }
+                        state: { type: string, enum: [pending, sending, failed] }
+                        files: { type: integer, minimum: 0, maximum: 20 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: В этом чате требуется сквозное шифрование }
+    post:
+      x-implemented: true
+      tags: [messages]
+      summary: Запланировать отправку сообщения
+      description: |
+        Выберите время в будущем в пределах 30 дней. В очереди пользователя может быть до 100
+        незавершённых операций во всех чатах. Идентификатор операции равен message.clientMsgId.
+        Повтор с тем же идентификатором, чатом, временем и содержимым для записи pending
+        возвращает прежнее подтверждение. Вложения должны принадлежать отправителю, пройти
+        проверку для этого чата и суммарно занимать не более 25 МиБ.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [due, message]
+              properties:
+                due: { $ref: '#/components/schemas/ScheduledDue' }
+                message:
+                  type: object
+                  required: [clientMsgId]
+                  properties:
+                    clientMsgId: { type: string, format: uuid }
+                    type: { type: string, enum: [TEXT, FILE, IMAGE, VIDEO, VOICE], default: TEXT }
+                    body: { type: [string, 'null'], maxLength: 8192 }
+                    replyToId: { type: [string, 'null'], format: uuid }
+                    attachmentIds:
+                      type: array
+                      maxItems: 20
+                      uniqueItems: true
+                      items: { type: string, format: uuid }
+                  if:
+                    required: [type]
+                    properties:
+                      type: { enum: [FILE, IMAGE, VIDEO, VOICE] }
+                  then:
+                    required: [attachmentIds]
+                    properties:
+                      attachmentIds: { minItems: 1 }
+                  else:
+                    required: [body]
+                    properties:
+                      body: { type: string, minLength: 1, pattern: '\S' }
+                      attachmentIds: { maxItems: 0 }
+      responses:
+        '200':
+          description: Сервер подтвердил постановку в очередь
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, due]
+                properties:
+                  id: { type: string, format: uuid }
+                  due: { $ref: '#/components/schemas/ScheduledDue' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Идентификатор занят другой операцией, запись изменилась или требуется сквозное шифрование }
+
+  /v1/conversations/{conversationId}/scheduled/{op}:
+    parameters:
+      - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: op, in: path, required: true, schema: { type: string, format: uuid }, description: Идентификатор операции clientMsgId }
+    put:
+      x-implemented: true
+      tags: [messages]
+      summary: Изменить время своей отложенной отправки
+      description: Только для записи pending. Новое время должно быть в будущем в пределах 30 дней.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScheduledTime' }
+      responses:
+        '200':
+          description: Новое время отправки
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScheduledTime' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Запись недоступна для переноса или требуется сквозное шифрование }
+    delete:
+      x-implemented: true
+      tags: [messages]
+      summary: Отменить свою отложенную отправку
+      description: Владелец может отменить запись pending или failed. Сервер очищает содержимое отменённой записи.
+      responses:
+        '200':
+          description: Отправка отменена
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cancelled]
+                properties:
+                  cancelled: { type: boolean, const: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '409': { description: Отправка уже началась или запись недоступна }
+
+  /v1/conversations/{conversationId}/temporary:
+    post:
+      x-implemented: true
+      tags: [messages]
+      summary: Отправить текст с таймером удаления
+      description: |
+        Сервер рассчитывает expiresAt от времени создания сообщения. Для повтора одной операции
+        используйте тот же clientMsgId. Получатели могут сохранить копию до удаления.
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - name: seconds
+          in: query
+          required: true
+          description: Время до удаления в секундах
+          schema: { type: integer, enum: [60, 3600, 86400, 604800] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientMsgId, body]
+              properties:
+                clientMsgId: { type: string, minLength: 1, maxLength: 64, pattern: '\S' }
+                type: { type: string, const: TEXT, default: TEXT }
+                body: { type: string, minLength: 1, maxLength: 8192, pattern: '\S' }
+                replyToId: { type: [string, 'null'], format: uuid }
+                attachmentIds: { type: array, maxItems: 0, items: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Созданное или ранее принятое сообщение с тем же clientMsgId
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: В этом чате требуется сквозное шифрование }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/conversations/{conversationId}/polls:
+    parameters:
+      - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      x-implemented: true
+      tags: [messages]
+      summary: Посмотреть последние 20 опросов группы
+      description: Доступно участникам группы. Новые опросы идут первыми.
+      responses:
+        '200':
+          description: Вопросы, количество голосов и собственный выбор
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 20
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/GroupPollInput'
+                        - type: object
+                          required: [id, votes, mine]
+                          properties:
+                            id: { type: string, format: uuid }
+                            votes:
+                              type: object
+                              description: Индекс варианта с нуля в виде строки и число голосов. Для вариантов без голосов ключ отсутствует.
+                              additionalProperties: { type: integer, minimum: 1 }
+                            mine:
+                              type: integer
+                              minimum: -1
+                              maximum: 9
+                              description: Индекс выбранного ответа с нуля. Значение -1 означает отсутствие голоса.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: В этом чате требуется сквозное шифрование }
+    post:
+      x-implemented: true
+      tags: [messages]
+      summary: Создать опрос в группе
+      description: Вопрос и ответы не могут быть пустыми. Варианты должны различаться после обрезки пробелов по краям.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupPollInput' }
+      responses:
+        '200':
+          description: Идентификатор нового опроса
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: В этом чате требуется сквозное шифрование }
+
+  /v1/conversations/{conversationId}/polls/{poll}:
+    put:
+      x-implemented: true
+      tags: [messages]
+      summary: Проголосовать в группе или изменить свой голос
+      description: У каждого участника один голос в каждом опросе. Следующий выбор заменяет предыдущий.
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: poll, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [choice]
+              properties:
+                choice:
+                  type: integer
+                  minimum: 0
+                  maximum: 9
+                  description: Индекс существующего варианта в массиве choices, начиная с нуля
+      responses:
+        '200':
+          description: Голос учтён
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean, const: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: В этом чате требуется сквозное шифрование }
+
   /v1/conversations/{conversationId}/messages:
     get:
       x-implemented: true
@@ -6571,6 +6854,29 @@ components:
             - $ref: '#/components/schemas/Message'
             - type: 'null'
 
+    ScheduledDue:
+      type: integer
+      format: int64
+      description: Время отправки в миллисекундах с 1 января 1970 года по UTC
+
+    ScheduledTime:
+      type: object
+      required: [due]
+      properties:
+        due: { $ref: '#/components/schemas/ScheduledDue' }
+
+    GroupPollInput:
+      type: object
+      required: [question, choices]
+      properties:
+        question: { type: string, minLength: 1, maxLength: 200, pattern: '\S' }
+        choices:
+          type: array
+          minItems: 2
+          maxItems: 10
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 80, pattern: '\S' }
+
     Message:
       type: object
       required: [id, conversationId, senderId, clientMsgId, seq, type, createdAt]
@@ -6607,6 +6913,10 @@ components:
               createdAt: { type: string, format: date-time }
         editedAt: { type: string, format: date-time, nullable: true }
         deletedAt: { type: string, format: date-time, nullable: true }
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: Время автоматического удаления сообщения. Для сообщений без таймера поле отсутствует или равно null.
         pinnedAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
 

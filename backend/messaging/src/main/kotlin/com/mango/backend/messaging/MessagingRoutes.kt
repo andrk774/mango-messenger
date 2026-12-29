@@ -143,6 +143,14 @@ fun Route.messagingRoutes(
                 ))
             }
 
+            post("/{conversationId}/temporary") {
+                val lifetime=call.request.queryParameters["seconds"]?.toIntOrNull()
+                    ?: throw AppException.BadRequest("Выберите время удаления")
+                val who=callerIdentity().userId
+                val result=messages.send(who,pathUuid("conversationId"),call.receive<SendMessageRequest>(),lifetime)
+                call.respond(result.message)
+            }
+
             post("/{conversationId}/messages") {
                 val caller = callerIdentity()
                 val body = call.receive<SendMessageRequest>()

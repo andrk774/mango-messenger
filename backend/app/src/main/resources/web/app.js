@@ -526,6 +526,7 @@ function renderMessages(scroll){
    box.append(node('div',name,'sender'));
   }
   if(m.replyTo&&!m.deletedAt){const ref=m.replyTo,quote=node('blockquote',undefined,'message-quote');quote.append(node('strong',ref.senderName||'Ответ'),node('div',ref.isUnavailable?'Сообщение удалено':ref.textSnapshot||'Вложение'));box.append(quote);}
+  if(m.expiresAt&&!m.deletedAt)box.append(node('small','Удалится '+new Date(m.expiresAt).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}),'mt-expiry'));
   const text=m.deletedAt?'Сообщение удалено':m.body||(m.type==='SYSTEM'?'Событие группы':'');if(text)box.append(highlightMentions(linkText(text)));
   if(!m.deletedAt){
    const images=node('div',undefined,'image-album'),other=node('div',undefined,'message-files');
@@ -914,3 +915,217 @@ async function openMessengerSpaces(initial='home'){
  spacesButton.id='spaces-launch';
  $('new-chat').before(spacesButton);
 }
+
+// Mango chat toolkit
+(()=>{
+ const el=(tag,label,cls)=>node(tag,label,cls);
+ const panel=()=>el('section',undefined,'org-panel');
+ const action=(label,run)=>btn(label,run,'org-action');
+ const topic=()=>typeof activeTopic==='string'?activeTopic:'';
+ const isOpen=box=>$('modal').open&&$('modal-body').contains(box);
+ function pane(title,info){
+  const wrap=panel();
+  modal(title).append(wrap);
+  if(info)wrap.append(el('p',info,'org-note'));
+  return wrap;
+ }
+ function session(){
+  const version=epoch,user=me?.id,id=selected?.id,thread=topic();
+  const valid=()=>!!id&&user===me?.id&&version===epoch&&selected?.id===id&&topic()===thread;
+  async function guard(box){
+   if(!valid()||!isOpen(box))throw Error('Чат изменился. Откройте инструменты заново.');
+   const privateChat=await protectedChatRequired(selected);
+   if(!valid()||!isOpen(box))throw Error('Чат изменился. Откройте инструменты заново.');
+   if(privateChat||selected.e2eeRequired)throw Error('Серверные инструменты недоступны в защищённом чате.');
+  }
+  return {id,thread,valid,guard,path:'/conversations/'+encodeURIComponent(id)};
+ }
+ function localTime(t){
+  const d=new Date(t);
+  return new Date(t-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+ }
+ function dueField(form,when){
+  const input=field(form,'due','Время на этом устройстве',localTime(when),'datetime-local');
+  input.min=localTime(Date.now());input.max=localTime(Date.now()+30*86400000);
+  return input;
+ }
+ function parseDue(value){
+  const ms=Date.parse(value);
+  if(!Number.isFinite(ms)||ms<=Date.now()||ms>Date.now()+30*86400000)throw Error('Выберите время в пределах следующих 30 дней.');
+  return ms;
+ }
+ async function composeTimed(sc,temporary){
+  const box=pane(temporary?'Исчезающее сообщение':'Отправить позже',temporary?
+   'Текст удалится из чата по таймеру. Получатели могут сохранить копию.':
+   'Сервер отправит текст по расписанию, даже если вы закроете приложение. Текущий черновик останется в чате.');
+  await sc.guard(box);
+  const form=el('form'),input=field(form,'body','Сообщение','','textarea');
+  input.maxLength=8192;input.rows=4;chatSecurity.prepareInput(input);
+  if(temporary)choose(form,'seconds','Удалить через',[['60','1 минуту'],['3600','1 час'],['86400','1 день'],['604800','7 дней']],'60');
+  else dueField(form,Date.now()+3600000);
+  // Retrying the same operation reuses its id. Never fall back to a regular message.
+  let id=crypto.randomUUID(),busy=false;
+  form.addEventListener('input',()=>{if(!busy)id=crypto.randomUUID();});
+  submit(form,temporary?'Отправить с таймером':'Запланировать',async fields=>{
+   if(busy)return;
+   const text=fields.body.trim();
+   if(!text)throw Error('Введите сообщение');
+   const due=temporary?null:parseDue(fields.due);
+   const message={type:'TEXT',body:text,clientMsgId:id};
+   if(sc.thread)message.topicId=sc.thread;
+   busy=true;form.inert=true;
+   try{
+    await sc.guard(box);
+    if(temporary){
+     const result=await api(sc.path+'/temporary?seconds='+encodeURIComponent(fields.seconds),message);
+     if(!result?.expiresAt||result.conversationId!==sc.id)throw Error('Сервер не подтвердил таймер. Проверьте чат перед повтором.');
+    }else{
+     const result=await api(sc.path+'/scheduled',{due,message});
+     if(result?.id!==id||result?.due!==due)throw Error('Проверьте список отложенных сообщений перед повтором.');
+    }
+    if(!sc.valid()||!isOpen(box))return;
+    $('modal').close();toast(temporary?'Сообщение отправлено с таймером':'Отправка запланирована на '+date(due));
+    if(temporary)void loadMessages(true).catch(()=>{});
+   }finally{form.inert=false;busy=false;}
+  });
+  box.append(form);input.focus();
+ }
+ async function queue(sc){
+  const box=pane('Отложенные','Только ваши сообщения в этом чате.');
+  await sc.guard(box);
+  const path=sc.path+'/scheduled',list=await api(path);
+  if(!isOpen(box)||!sc.valid())return;
+  if(!list.items.length)box.append(el('p','Отложенных сообщений нет.'));
+  for(const entry of list.items){
+   const card=el('article',undefined,'mt-card'),endpoint=path+'/'+encodeURIComponent(entry.id);
+   const state={pending:'Запланировано',sending:'Отправляется',failed:'Не отправлено'}[entry.state];
+   card.append(el('strong',state+' · '+date(entry.due)),el('p',entry.body||'Вложения: '+entry.files));
+   if(entry.state==='pending')card.append(action('Изменить время',()=>{
+    const form=el('form');dueField(form,entry.due);
+    submit(form,'Перенести',async data=>{
+     const due=parseDue(data.due);await sc.guard(box);await api(endpoint,{due},'PUT');
+     if(sc.valid()&&isOpen(box))await queue(sc);
+    });card.replaceChildren(form);
+   }));
+   if(['pending','failed'].includes(entry.state))card.append(action('Отменить отправку',async()=>{
+    if(!confirm('Отменить отправку этого сообщения?'))return;
+    await sc.guard(box);await api(endpoint,undefined,'DELETE');
+    if(sc.valid()&&isOpen(box))await queue(sc);
+   }));
+   box.append(card);
+  }
+  box.append(action('Отправить позже',()=>composeTimed(sc,false)));
+ }
+ async function polls(sc){
+  const box=pane('Опросы','Один голос на участника. Выбор можно изменить.');
+  await sc.guard(box);
+  const path=sc.path+'/polls',data=await api(path);
+  if(!sc.valid()||!isOpen(box))return;
+  box.append(action('Создать опрос',()=>{
+   const form=el('form');
+   field(form,'question','Вопрос').maxLength=200;
+   const input=field(form,'choices','Варианты, по одному в строке','','textarea');
+   input.rows=5;input.maxLength=810;
+   submit(form,'Опубликовать в группе',async data=>{
+    const choices=data.choices.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+    if(!data.question.trim()||choices.length<2||choices.length>10||new Set(choices).size!==choices.length||choices.some(x=>x.length>80))
+     throw Error('Введите вопрос и от 2 до 10 разных вариантов длиной до 80 символов.');
+    await sc.guard(box);await api(path,{question:data.question.trim(),choices});
+    if(sc.valid()&&isOpen(box))await polls(sc);
+   });box.replaceChildren(form);
+  }));
+  for(const poll of data.items){
+   const card=el('article',undefined,'mt-card');card.append(el('strong',poll.question));
+   poll.choices.forEach((value,choice)=>{
+    const b=action(value,async()=>{
+     await sc.guard(box);await api(path+'/'+encodeURIComponent(poll.id),{choice},'PUT');
+     if(sc.valid()&&isOpen(box))await polls(sc);
+    });
+    b.setAttribute('aria-pressed',String(poll.mine===choice));b.append(el('small',poll.votes?.[choice]||0));card.append(b);
+   });
+   box.append(card);
+  }
+ }
+ function addDraft(sc,box,value){
+  const input=$('message-text');
+  if(!sc.valid()||!isOpen(box)||pending||sending||input.disabled||input.readOnly)throw Error('Черновик сейчас недоступен.');
+  const text=(input.value?input.value+'\n':'')+value;
+  if(text.length>(input.maxLength>0?input.maxLength:8192))throw Error('Сократите черновик');
+  input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));
+  $('modal').close();input.focus();
+ }
+ function splitBill(sc){
+  const box=pane('Разделить счёт','Расчёт выполняется на устройстве. Суммы попадут в черновик. Деньги не списываются.');
+  const form=el('form'),amount=field(form,'amount','Сумма в рублях'),people=field(form,'people','Участников','2','number');
+  amount.inputMode='decimal';amount.maxLength=12;people.min='2';people.max='100';people.step='1';
+  submit(form,'Рассчитать и вставить',data=>{
+   const value=data.amount.trim().replace(',','.'),n=Number(data.people);
+   if(!/^\d{1,9}(?:\.\d{1,2})?$/.test(value)||!Number.isInteger(n)||n<2||n>100)throw Error('Проверьте сумму и число участников.');
+   const total=Math.round(Number(value)*100),whole=Math.floor(total/n),extra=total%n;
+   if(whole<1)throw Error('Сумма слишком мала для разделения.');
+   const rub=x=>(x/100).toLocaleString('ru-RU',{style:'currency',currency:'RUB'});
+   const result=extra?(n-extra)+' × '+rub(whole)+' и '+extra+' × '+rub(whole+1):'по '+rub(whole);
+   addDraft(sc,box,'Счёт на '+rub(total)+' для '+n+' чел. — '+result);
+  });box.append(form);
+ }
+ function bot(sc){
+  const box=pane('Бот-помощник','Выберите команду. Бот работает на устройстве и не читает переписку.');
+  box.append(action('/время · местное время',()=>addDraft(sc,box,date(Date.now()))),
+   action('/кубик · бросить кубик',()=>addDraft(sc,box,'На кубике выпало '+(1+Math.floor(Math.random()*6)))),
+   action('/счёт · разделить сумму',()=>splitBill(sc)),
+   action('Настроить бота сообщества',()=>{$('modal').close();return openMessengerSpaces();}));
+ }
+ function profile(user){
+  const box=pane('Публичный профиль','Виден по ссылке после входа в Messenger. Показаны только имя и логин.');
+  const login=user.username,link=location.origin+'/web/#profile='+encodeURIComponent(login);
+  box.append(el('h3',user.displayName),el('bdi','@'+login));
+  const input=field(box,'link','Ссылка на профиль',link,'text',false);input.readOnly=true;
+  box.append(action('Копировать ссылку',async()=>{
+   try{await navigator.clipboard.writeText(link);toast('Ссылка скопирована');}
+   catch{input.select();input.focus();}
+  }));
+  if(user.id!==me.id)box.append(action('Начать переписку',async()=>{
+   const version=epoch,c=await api('/conversations',{type:'DIRECT',memberIds:[user.id],title:null});
+   if(version!==epoch||!isOpen(box))return;
+   $('modal').close();showScreen('chats');await loadChats();
+   if(version===epoch)await openChat(c);
+  }));
+ }
+ let handled='';
+ async function profileFromLink(){
+  const hash=location.hash,version=epoch;
+  if(!me||!hash.startsWith('#profile=')||handled===version+hash)return;
+  handled=version+hash;
+  try{
+   const name=decodeURIComponent(hash.slice(9));
+   if(!/^[a-zA-Z0-9_.-]{2,64}$/.test(name))throw Error();
+   const user=name===me.username?me:(await api('/users/search?q='+encodeURIComponent(name))).items.find(u=>u.username.toLowerCase()===name.toLowerCase());
+   if(!user)throw Error();
+   if(me&&version===epoch&&location.hash===hash&&!$('modal').open)profile(user);
+  }catch{if(me&&version===epoch)toast('Профиль недоступен');}
+ }
+ window.addEventListener('hashchange',()=>{handled='';void profileFromLink();});
+ window.addEventListener('DOMContentLoaded',()=>{
+  const prev=renderChats;
+  renderChats=function(){prev();void profileFromLink();};
+  void profileFromLink();
+  const profileButton=$('account'),original=profileButton.onclick;
+  if(original)profileButton.onclick=async function(event){
+   await original.call(this,event);
+   const card=$('modal-body').querySelector('.account-profile');
+   if(me&&card&&!card.querySelector('.mt-profile')){
+    const b=action('Мой публичный профиль',()=>profile(me));b.classList.add('mt-profile');card.append(b);
+   }
+  };
+ });
+ window.mangoChatToolkit=async()=>{
+  if(!selected||!me)return;
+  const sc=session(),group=selected.type==='GROUP',box=pane('Инструменты чата',selected.title);
+  box.append(action('Мой публичный профиль',()=>profile(me)),action('Каналы и сообщества',()=>{$('modal').close();return openMessengerSpaces();}));
+  const timed=panel();box.append(timed,el('strong','Мини-приложения'),action('Разделить счёт',()=>splitBill(sc)),action('Бот-помощник',()=>bot(sc)));
+  try{await sc.guard(box);}
+  catch{if(isOpen(box))timed.append(el('p','Для этого чата доступны только локальные инструменты.','org-note'));return;}
+  timed.append(action('Отправить позже',()=>composeTimed(sc,false)),action('Отложенные',()=>queue(sc)),action('Исчезающее сообщение',()=>composeTimed(sc,true)));
+  if(group)box.append(action('Опросы',()=>polls(sc)));
+ };
+})();

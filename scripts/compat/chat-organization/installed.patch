@@ -1,0 +1,69 @@
+--- a/MessagingRepository.kt
++++ b/MessagingRepository.kt
+@@ -173,0 +174,4 @@
++    // Keep the original JVM method descriptor for callers outside the rebuilt module.
++    fun conversationsFor(connection: Connection, userId: UUID, limit: Int): List<ConversationDto> =
++        conversationsFor(connection, userId, limit, null)
++
+@@ -411,0 +416,5 @@
++    fun requireTopic(connection: Connection, conversationId: UUID, topicId: UUID) {
++        if (connection.queryOne("SELECT id FROM chat_topics WHERE conversation_id=? AND id=?", conversationId, topicId) { it.uuid("id") } == null)
++            throw com.mango.backend.common.AppException.BadRequest("Тема не найдена в этой группе")
++    }
++
+@@ -422,0 +432 @@
++        topicId: UUID? = null,
+@@ -426,2 +436,2 @@
+-            (id, conversation_id, sender_id, client_msg_id, seq, type, body, reply_to_id, created_at)
+-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
++            (id, conversation_id, sender_id, client_msg_id, seq, type, body, reply_to_id, created_at, topic_id)
++        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+@@ -429 +439 @@
+-        id, conversationId, senderId, clientMsgId, seq, type, body, replyToId, now,
++        id, conversationId, senderId, clientMsgId, seq, type, body, replyToId, now, topicId,
+@@ -449,2 +459,10 @@
+-    ): List<MessageDto> =
+-        withAttachments(connection, historyPage(connection, conversationId, beforeSeq, afterSeq, limit))
++        topicId: UUID? = null,
++    ): List<MessageDto> {
++        val rows = if (topicId == null) historyPage(connection, conversationId, beforeSeq, afterSeq, limit)
++        else {
++            val paging = if (afterSeq != null) "m.seq > ? ORDER BY m.seq ASC" else "m.seq < ? ORDER BY m.seq DESC"
++            connection.query("$MESSAGE_SELECT WHERE m.conversation_id = ? AND m.topic_id = ? AND $paging LIMIT ?",
++                conversationId, topicId, afterSeq ?: beforeSeq ?: Long.MAX_VALUE, limit) { mapMessage(it) }
++        }
++        return withAttachments(connection, rows)
++    }
+@@ -558,0 +577 @@
++            topicId = rs.uuidOrNull("topic_id"),
+@@ -582,0 +602 @@
++            expiresAt = rs.instantOrNull("expires_at"),
+@@ -605,0 +626 @@
++                topicId = rs.uuidOrNull("msg_topic_id"),
+@@ -659 +680 @@
+-            SELECT m.id, m.conversation_id, m.sender_id, m.client_msg_id, m.seq,
++            SELECT m.id, m.topic_id, m.conversation_id, m.sender_id, m.client_msg_id, m.seq,
+@@ -661 +682 @@
+-                   m.pinned_at, m.created_at,
++                   m.pinned_at, m.created_at, m.expires_at,
+@@ -703,0 +725 @@
++                m.topic_id      AS msg_topic_id,
+--- a/MessagingRoutes.kt
++++ b/MessagingRoutes.kt
+@@ -132,0 +133 @@
++                        topicId = params["topicId"]?.let { it.toUuidOrNull() ?: throw AppException.BadRequest("Неверная тема") },
+@@ -145,0 +147,7 @@
++            post("/{conversationId}/temporary") {
++                val lifetime=call.request.queryParameters["seconds"]?.toIntOrNull()
++                    ?: throw AppException.BadRequest("Выберите время удаления")
++                val who=callerIdentity().userId
++                val result=messages.send(who,pathUuid("conversationId"),call.receive<SendMessageRequest>(),lifetime)
++                call.respond(result.message)
++            }
+--- a/ConversationService.kt
++++ b/ConversationService.kt
+@@ -115,0 +116,4 @@
++    // The installed CloudBox connector calls this exact suspend method.
++    suspend fun list(userId: UUID, limit: Int): ConversationsResponse =
++        list(userId, limit, null)
++
