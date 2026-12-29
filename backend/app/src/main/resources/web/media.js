@@ -50,8 +50,8 @@ function attachmentView(a,message){
   }
   void load();
  }
- if(!isImage&&!isAudio){wrap.classList.add('attachment-file');wrap.append(btn(a.fileName||'Открыть файл',()=>window.mangoOpenAttachment(a,message),'file-open'));}
- const save=btn((isAudio?'Скачать аудио':'↓ '+a.fileName)+' · '+(a.sizeBytes/1024).toFixed(0)+' КБ',()=>download(a),'file-link');save.title=a.fileName;if(isImage)save.classList.add('image-download');
+ if(!isImage&&!isAudio){wrap.classList.add('attachment-file');const open=btn('',()=>window.mangoOpenAttachment(a,message),'file-open');fileNameLabel(open,a.fileName);wrap.append(open);}
+ const save=btn((isAudio?'Скачать аудио':'↓ '+visibleFileName(a.fileName))+' · '+(a.sizeBytes/1024).toFixed(0)+' КБ',()=>download(a),'file-link');save.title=visibleFileName(a.fileName);if(isImage)save.classList.add('image-download');
  if(isAudio){save.classList.add('voice-download');save.setAttribute('aria-label','Скачать голосовое сообщение');save.title='Скачать аудио · '+(a.sizeBytes/1024).toFixed(0)+' КБ';save.replaceChildren(composeIcon('M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6'));wrap.querySelector('.voice-actions').append(save);}else wrap.append(save);return wrap;
 }
 function voicePlayer(audio,a,wrap,options={}){

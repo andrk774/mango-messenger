@@ -60,8 +60,8 @@
    name.textContent=m?.senderName||'Участник беседы';avatar.textContent=(name.textContent.trim()[0]||'M').toUpperCase();
    time.textContent=m?.createdAt?date(m.createdAt):'';if(m?.createdAt)time.dateTime=m.createdAt;
    caption.textContent=m?.body||'';caption.hidden=!caption.textContent;
-   filename.textContent=a.fileName||'Вложение';meta.textContent=(a.mimeType||'Файл')+' · '+((a.sizeBytes||0)/1024).toFixed(0)+' КБ';
-   privacy.textContent=a.encrypted?'Зашифрованное вложение. Расшифровывается на этом устройстве.':'';privacy.hidden=!a.encrypted;
+   fileNameLabel(filename,a.fileName);meta.textContent=(a.mimeType||'Файл')+' · '+((a.sizeBytes||0)/1024).toFixed(0)+' КБ';
+   privacy.textContent=a.encrypted?'Расшифровка выполняется на устройстве. Сервер не может проверить исходный файл антивирусом.':'';privacy.hidden=!a.encrypted;
    reply.hidden=!m||!!m.deletedAt||!!m.historyOrigin;title.textContent=selected?.title||'Файлы беседы';count.textContent=photo?(index+1)+' из '+gallery.length:'';
    prev.disabled=next.disabled=false;save.disabled=false;
    if(type==='other'){notice('Для этого формата предпросмотр недоступен. Скачайте файл, чтобы открыть его в приложении.');return;}

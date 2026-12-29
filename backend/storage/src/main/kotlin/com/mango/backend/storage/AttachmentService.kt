@@ -66,6 +66,9 @@ class AttachmentService(
             throw AppException.PayloadTooLarge("Файл больше допустимых ${limit / (1024 * 1024)} МБ")
         }
         val checksum = request.checksumSha256.lowercase()
+        if (request.fileName.substringAfterLast('/').substringAfterLast('\\').length > MAX_FILE_NAME) {
+            throw AppException.Validation(mapOf("fileName" to "Имя файла должно содержать не больше 255 символов"))
+        }
         val fileName = sanitizeFileName(request.fileName)
 
         validate {
@@ -157,38 +160,38 @@ class AttachmentService(
         }
         record.conversationId?.let { conversation -> database.readOnly { requireLegacyUploadAllowed(it, conversation) } }
 
-        val stored = try {
-            withContext(Dispatchers.IO) { storage.write(record.storageKey, content, record.sizeBytes) }
+        try {
+            withContext(Dispatchers.IO) {
+                storage.writeValidated(record.storageKey, content, record.sizeBytes) { stored ->
+                    // Validate this upload's private temporary file. A racing
+                    // invalid retry must never replace or delete an accepted copy.
+                    if (stored.sizeBytes != record.sizeBytes) {
+                        throw AppException.BadRequest("Получено ${stored.sizeBytes} байт из ${record.sizeBytes}")
+                    }
+                    if (stored.sha256Hex != record.checksumSha256) {
+                        throw AppException.BadRequest("Контрольная сумма не совпадает")
+                    }
+                    if (AttachmentPolicy.ruleFor(record.mimeType)?.matches?.invoke(stored.head) != true) {
+                        throw AppException.UnsupportedMediaType("Содержимое файла не соответствует типу ${record.mimeType}")
+                    }
+                }
+            }
         } catch (_: BlobTooLargeException) {
             throw AppException.PayloadTooLarge("Размер больше заявленного")
         } catch (e: AppException.UnsupportedMediaType) {
             database.transaction { repository.markRejected(it, attachmentId) }
-            log.warn("attachment {} rejected by antivirus", attachmentId)
+            log.warn("Attachment rejected by content policy")
             throw e
         }
 
-        // Неполный файл или повреждение в пути — ошибка передачи, а не
-        // подлог: разрешение остаётся действительным, клиент повторит.
-        if (stored.sizeBytes != record.sizeBytes) {
-            discard(record)
-            throw AppException.BadRequest("Получено ${stored.sizeBytes} байт из ${record.sizeBytes}")
+        database.transaction { connection ->
+            if (repository.markClean(connection, attachmentId, now) != 1) {
+                val status = repository.find(connection, attachmentId)
+                if (status?.scanStatus != "CLEAN" || status.deletedAt != null) {
+                    throw AppException.Conflict("Загрузка больше недоступна")
+                }
+            }
         }
-        if (stored.sha256Hex != record.checksumSha256) {
-            discard(record)
-            throw AppException.BadRequest("Контрольная сумма не совпадает")
-        }
-
-        // Содержимое не совпало с заявленным типом — это уже не сбой
-        // сети, и повтор с тем же разрешением не поможет.
-        val rule = AttachmentPolicy.ruleFor(record.mimeType)
-        if (rule == null || !rule.matches(stored.head)) {
-            discard(record)
-            database.transaction { repository.markRejected(it, attachmentId) }
-            log.info("вложение {} отклонено: содержимое не соответствует типу {}", attachmentId, record.mimeType)
-            throw AppException.UnsupportedMediaType("Содержимое файла не соответствует типу ${record.mimeType}")
-        }
-
-        database.transaction { repository.markClean(it, attachmentId, now) }
     }
 
     /** Временная ссылка на скачивание. Права проверяются здесь, а не при скачивании. */
@@ -221,8 +224,11 @@ class AttachmentService(
         val access=downloadUrl(userId,attachmentId)
         if(!access.mimeType.startsWith("audio/")) throw AppException.Validation(mapOf("audio" to "Нужно голосовое сообщение"))
         if(access.sizeBytes>20*1024*1024) throw AppException.Validation(mapOf("audio" to "Для расшифровки файл должен быть не больше 20 МБ"))
-        val record=database.readOnly { repository.find(it,attachmentId) } ?: throw AppException.Forbidden("Вложение недоступно")
-        return withContext(Dispatchers.IO) { storage.open(record.storageKey) } ?: throw AppException.Unavailable("Файл отсутствует")
+        val record = database.readOnly { repository.find(it, attachmentId) }
+        if (record == null || record.scanStatus != "CLEAN" || record.deletedAt != null) {
+            throw AppException.Forbidden("Вложение недоступно")
+        }
+        return verifiedContent(record)
     }
 
     suspend fun open(attachmentId: UUID, expires: Long, signature: String): DownloadableFile {
@@ -233,8 +239,7 @@ class AttachmentService(
         if (record == null || record.deletedAt != null || record.scanStatus != "CLEAN") {
             throw AppException.Forbidden("Вложение недоступно")
         }
-        val stream = withContext(Dispatchers.IO) { storage.open(record.storageKey) }
-            ?: throw AppException.Unavailable("Файл отсутствует в хранилище")
+        val stream = verifiedContent(record)
         return DownloadableFile(
             record = record,
             inline = AttachmentPolicy.ruleFor(record.mimeType)?.inline ?: false,
@@ -279,9 +284,10 @@ class AttachmentService(
         )
     }
 
-    private suspend fun discard(record: AttachmentRecord) {
-        withContext(Dispatchers.IO) { runCatching { storage.delete(record.storageKey) } }
-    }
+    private suspend fun verifiedContent(record: AttachmentRecord): InputStream =
+        withContext(Dispatchers.IO) {
+            storage.openVerified(record.storageKey, record.sizeBytes, record.checksumSha256)
+        } ?: throw AppException.Unavailable("Файл отсутствует в хранилище")
 
     companion object {
         val UPLOAD_TTL: Duration = Duration.ofMinutes(15)
@@ -290,6 +296,7 @@ class AttachmentService(
         const val MAX_PENDING = 50
         const val MAX_DIMENSION = 20_000
         private const val MAX_FILE_NAME = 255
+        private val BIDI_CONTROLS = Regex("[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]")
         private val SHA256_PATTERN = Regex("^[0-9a-f]{64}$")
 
         fun storageKeyOf(id: UUID): String = "att/$id"
@@ -304,7 +311,10 @@ class AttachmentService(
         fun sanitizeFileName(raw: String): String {
             val base = raw.substringAfterLast('/').substringAfterLast('\\')
             val cleaned = base.filterNot { it.isISOControl() || it == '"' }.trim()
-            return cleaned.take(MAX_FILE_NAME).ifEmpty { "file" }
+            val visible = BIDI_CONTROLS.replace(cleaned) { "[U+${it.value.single().code.toString(16).uppercase().padStart(4, '0')}]" }
+            return (if (visible.length > MAX_FILE_NAME) {
+                "…" + visible.takeLast(MAX_FILE_NAME - 1)
+            } else visible).ifEmpty { "file" }
         }
     }
 }

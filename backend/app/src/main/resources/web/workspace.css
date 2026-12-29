@@ -269,3 +269,27 @@
 .chat-row>.chat-reminder:hover{background:#e3f3fc;color:#17669a}
 .chat-row>.chat-reminder[aria-pressed=true]{background:#fff1cd;border-color:#e7c66f;color:#734400}
 .chat-row>.chat-reminder:focus-visible{outline:2px solid #3c8058}
+
+/* Local privacy and explicit review of links and attachment names. */
+dialog.privacy-cover[open] {
+ position:fixed;inset:0;margin:0;width:100vw;max-width:none;height:100dvh;max-height:none;
+ display:grid;place-content:center;justify-items:center;gap:1.5rem;border:0;
+ background:#102839;color:#eef7ff;font-size:1.4rem
+}
+dialog.privacy-cover::backdrop {background:#102839}
+.privacy-cover button {background:#deefff;color:#123653;border:0;border-radius:18px;padding:14px 22px;font-size:1rem}
+.privacy-controls,.link-destination {display:grid;gap:14px;min-width:0;overflow-wrap:anywhere}
+.privacy-controls label {display:flex;align-items:center;gap:12px;cursor:pointer}
+.privacy-controls label input[type=checkbox] {flex:0 0 20px;width:20px;height:20px;min-height:0;margin:0;accent-color:#0573ba}
+.privacy-controls button,.privacy-controls a {min-height:44px;white-space:normal}
+.privacy-controls .link-destination {border-radius:16px;background:#3288e214;padding:16px}
+.link-destination:empty {display:none}
+.link-destination strong {font-size:1.18em;unicode-bidi:isolate}
+.link-destination bdi {font-size:.94em;max-height:7.5em;overflow:auto}
+.link-destination .verified-destination {display:grid;place-items:center;background:#0969a5;color:white;border-radius:14px}
+#messages .body .inspect-chat-link {display:inline;font:inherit;padding:0;min-height:0;background:none;border:none;box-shadow:none;color:inherit;text-decoration:underline;cursor:pointer;white-space:normal;overflow-wrap:anywhere;text-align:start;unicode-bidi:isolate}
+.safe-filename {display:flex;align-items:baseline;min-width:0;max-width:100%;unicode-bidi:isolate}
+.safe-filename bdi {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.safe-filename>span {flex:none}
+.safe-filename .active-extension {font-weight:750;background:#ffdd95;color:#6c2c03;border-radius:4px}
+#chats-screen .attachment-file .file-open.safe-filename {display:flex}

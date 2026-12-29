@@ -42,7 +42,7 @@
    const ext=file.name.match(/\.([a-z\d]{1,5})$/i)?.[1];
    card.append(node('span',ext?ext.toUpperCase():'Файл','draft-file-symbol'));
   }
-  const name=node('span',file.name,'draft-file-name');name.title=file.name;name.dir='auto';
+  const name=node('span',undefined,'draft-file-name');fileNameLabel(name,file.name);
   const entry={file,url,card};
   const remove=btn('×',()=>{
    if(locked())return;
@@ -53,7 +53,7 @@
    (entries[index]?.remove||entries.at(-1)?.remove||$('message-text')).focus({preventScroll:true});
   },'draft-file-remove');
   entry.remove=remove;
-  remove.setAttribute('aria-label','Удалить вложение: '+file.name);
+  remove.setAttribute('aria-label','Удалить вложение: '+visibleFileName(file.name));
   card.append(name,remove);
   return entry;
  }

@@ -13,35 +13,89 @@
  function attach(track,p){if(!['audio','video'].includes(track.kind))return;const tile=participantTile(p),element=track.attach();element.dataset.sid=track.sid||track.mediaStreamTrack?.id; if(track.kind==='video'){element.playsInline=true;tile.querySelectorAll('video,.video-resolution').forEach(e=>e.remove());const badge=document.createElement('span');badge.className='video-resolution';const update=()=>{badge.textContent=(p===room?.localParticipant?'Моя камера':'Получаем')+(element.videoWidth?' · '+element.videoWidth+' × '+element.videoHeight:' · ожидание видео');};element.addEventListener('resize',update);element.addEventListener('loadedmetadata',update);update();tile.append(badge);}if(p===room?.localParticipant)element.muted=true;tile.append(element);}
  function remove(track){track.detach().forEach(e=>{if(track.kind==='video')e.parentElement?.querySelector('.video-resolution')?.remove();e.remove();});}
  function controlLabel(id,text){const b=$(id);b.classList.add('call-control');b.setAttribute('aria-label',text);b.replaceChildren();const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',({mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3 M8 22h8',camera:'M3 5h12v14H3z M15 9l6-3v12l-6-3',leave:'M3 15l1-5q8-6 16 0l1 5-5 1-1-4H9l-1 4z',sound:'M3 9h4l5-5v16l-5-5H3z M16 7q6 5 0 10'})[id]);svg.append(p);b.append(svg,document.createTextNode(text));}
- const share=document.createElement('button');
- share.textContent='Показать экран';
- share.hidden=!navigator.mediaDevices?.getDisplayMedia;
- $('leave').before(share);
+ const share=document.createElement('button'),quiet=document.createElement('button');
+ const audioOption=$('share-audio'),limit=$('share-limit'),options=$('screen-options');
+ share.id='share-screen';share.hidden=!navigator.mediaDevices?.getDisplayMedia;
+ quiet.id='quiet-mode';quiet.textContent='Выключить камеру и микрофон';
+ $('leave').before(share,quiet);
+ let sharing=null,quietBusy=false;
+ function endShare(reason){
+  const session=sharing;
+  if(!session)return;
+  sharing=null;
+  clearTimeout(session.timer);
+  for(const track of session.tracks){
+   // Stop capture synchronously even when the connection is already gone.
+   track.stop();
+   session.participant.unpublishTrack(track).catch(()=>{});
+  }
+  audioOption.checked=false;
+  controls();
+  if(reason)status(reason);
+ }
  share.onclick=async()=>{
+  if(sharing){endShare('Показ завершён');return;}
   const participant=room?.localParticipant;
-  if(!participant)return;
-  share.disabled=true;
-  try{await participant.setScreenShareEnabled(!participant.isScreenShareEnabled,{audio:true});}
-  catch{status('Демонстрация не начата');}
-  finally{share.disabled=false;controls();}
+  if(!participant||joining)return;
+  const session={participant,tracks:[],timer:null};
+  sharing=session;
+  const minutes=Number(limit.value),audio=audioOption.checked;
+  controls();
+  try{
+   const tracks=await LivekitClient.createLocalScreenTracks({
+    audio,video:{displaySurface:'window'},preferCurrentTab:false,
+    systemAudio:audio?'include':'exclude',selfBrowserSurface:'exclude',surfaceSwitching:'exclude'
+   });
+   if(session!==sharing){tracks.forEach(track=>track.stop());return;}
+   session.tracks=tracks.filter(track=>{
+    if(!audio&&track.kind==='audio'){track.stop();return false;}
+    return true;
+   });
+   const video=session.tracks.find(track=>track.kind==='video');
+   if(!video)throw Error('no screen');
+   video.mediaStreamTrack.addEventListener('ended',()=>{
+    if(session===sharing)endShare('Показ завершён');
+   },{once:true});
+   for(const track of session.tracks){
+    await participant.publishTrack(track);
+    if(session!==sharing){await participant.unpublishTrack(track);return;}
+   }
+   if(minutes>0)session.timer=setTimeout(()=>{
+    if(session===sharing)endShare('Время показа истекло. Звонок продолжается.');
+   },minutes*60000);
+   status('Вы показываете экран'+(session.tracks.some(track=>track.kind==='audio')?' со звуком':' без звука'));
+  }catch{if(session===sharing)endShare('Демонстрация не начата');}
+ };
+ quiet.onclick=async()=>{
+  const current=room;
+  if(!current||joining||quietBusy)return;
+  const p=current.localParticipant;
+  quietBusy=true;controls();
+  try{
+   const result=await Promise.allSettled([p.setCameraEnabled(false),p.setMicrophoneEnabled(false)]);
+   if(current===room)status(result.some(item=>item.status==='rejected')||p.isCameraEnabled||p.isMicrophoneEnabled?
+    'Проверьте камеру и микрофон. Не удалось выключить оба устройства.':'Микрофон и камера выключены. Вы слышите участников.');
+  }finally{quietBusy=false;controls();}
  };
  function controls(){
   share.disabled=!room||joining;
-  share.textContent=room?.localParticipant.isScreenShareEnabled?'Завершить показ':'Показать экран';const p=room?.localParticipant;for(const id of ['mic','camera','leave'])$(id).disabled=!room||joining;const mic=!!p?.isMicrophoneEnabled,cam=!!p?.isCameraEnabled;controlLabel('mic',mic?'Выключить микрофон':'Включить микрофон');controlLabel('camera',cam?'Выключить камеру':'Включить камеру');$('mic').setAttribute('aria-pressed',String(mic));$('camera').setAttribute('aria-pressed',String(cam));}
- function stop(){finished=true;joining=false;const old=room;room=null;old?.disconnect(true);$('participants').replaceChildren();$('join').disabled=true;$('sound').hidden=true;controls();status('Звонок завершён. Закройте окно, чтобы вернуться в чат.');}
+  share.setAttribute('aria-pressed',String(!!sharing));
+  options.hidden=share.hidden||!room||joining||!!sharing;
+  quiet.disabled=!room||joining||quietBusy||!(room.localParticipant.isMicrophoneEnabled||room.localParticipant.isCameraEnabled);
+  share.textContent=sharing?'Завершить показ':'Показать экран';const p=room?.localParticipant;for(const id of ['mic','camera','leave'])$(id).disabled=!room||joining||quietBusy;const mic=!!p?.isMicrophoneEnabled,cam=!!p?.isCameraEnabled;controlLabel('mic',mic?'Выключить микрофон':'Включить микрофон');controlLabel('camera',cam?'Выключить камеру':'Включить камеру');$('mic').setAttribute('aria-pressed',String(mic));$('camera').setAttribute('aria-pressed',String(cam));}
+ function stop(){endShare();finished=true;joining=false;const old=room;room=null;old?.disconnect(true);$('participants').replaceChildren();$('join').disabled=true;$('sound').hidden=true;controls();status('Звонок завершён. Закройте окно, чтобы вернуться в чат.');}
  window.startMangoCall=value=>{if(config||finished)return;if(!value||typeof value.token!=='string'||typeof value.url!=='string')return;config=value;$('join').disabled=false;if(value.autoJoin)queueMicrotask(()=>$('join').click());status(value.video?'Видеозвонок':'Аудиозвонок');};
  window.addEventListener('message',e=>{if(e.origin===location.origin&&e.source===parent&&e.data?.type==='mango-call')window.startMangoCall(e.data.config);});
  $('join').onclick=async()=>{if(!config||joining||finished)return;joining=true;$('join').disabled=true;status('Подключаемся…');try{
    const {Room,RoomEvent}=LivekitClient;room=new Room({adaptiveStream:true,dynacast:true,publishDefaults:{simulcast:true,videoEncoding:LivekitClient.VideoPresets.h1080.encoding}});const current=room;
-   room.on(RoomEvent.ParticipantConnected,p=>participantTile(p)).on(RoomEvent.ParticipantDisconnected,p=>document.getElementById('p-'+p.identity)?.remove())
+   room.on(RoomEvent.ParticipantConnected,p=>{if(room!==current)return;endShare('Подключился новый участник. Для продолжения запустите показ снова.');participantTile(p);}).on(RoomEvent.ParticipantDisconnected,p=>document.getElementById('p-'+p.identity)?.remove())
    .on(RoomEvent.TrackSubscribed,(t,publication,p)=>attach(t,p)).on(RoomEvent.TrackUnsubscribed,t=>remove(t))
    .on(RoomEvent.LocalTrackPublished,p=>{if(p.track?.kind==='video')attach(p.track,current.localParticipant);controls();}).on(RoomEvent.LocalTrackUnpublished,p=>{if(p.track)remove(p.track);controls();})
    .on(RoomEvent.ActiveSpeakersChanged,ps=>{document.querySelectorAll('.participant').forEach(e=>e.classList.remove('speaking'));ps.forEach(p=>participantTile(p).classList.add('speaking'));})
-   .on(RoomEvent.Reconnecting,()=>status('Соединение прервано · переподключение…')).on(RoomEvent.Reconnected,()=>status('Соединение восстановлено'))
+   .on(RoomEvent.Reconnecting,()=>{if(room===current){endShare();status('Соединение прервано. Показ экрана остановлен.');}}).on(RoomEvent.Reconnected,()=>status('Соединение восстановлено'))
    .on(RoomEvent.Disconnected,()=>{if(room===current)stop();}).on(RoomEvent.AudioPlaybackStatusChanged,()=>{$('sound').hidden=current.canPlaybackAudio;});
    await room.connect(config.url,config.token,config.iceServers?.length?{rtcConfig:{iceServers:config.iceServers,iceTransportPolicy:config.relayOnly?"relay":"all"}}:{});config.token='';if(finished){current.disconnect(true);return;}participantTile(room.localParticipant);room.remoteParticipants.forEach(participantTile);
-   try{await room.localParticipant.setMicrophoneEnabled(true);if(config.video)await enableCamera(room.localParticipant);status('Вы в звонке');}
-   catch{status('Вы в звонке. Разрешите микрофон или камеру кнопками ниже.');}
+   status('Вы в звонке. Микрофон и камера выключены.');
    $('join').hidden=true;$('notice').textContent='Чтобы выйти из звонка, нажмите «Завершить». Запись звонка не ведётся приложением.';
  }catch{stop();status('Не удалось подключиться. Проверьте сеть и настройки сервера звонков; откройте звонок заново.');}finally{joining=false;controls();}};
  for(const [id,property,method] of [['mic','isMicrophoneEnabled','setMicrophoneEnabled'],['camera','isCameraEnabled','setCameraEnabled']])$(id).onclick=async()=>{const current=room;if(!current||cameraBusy)return;$(id).disabled=true;try{if(id==='camera'&&!current.localParticipant[property])await enableCamera(current.localParticipant);else await current.localParticipant[method](!current.localParticipant[property]);}catch{status('Не удалось включить устройство. Проверьте разрешение браузера.');}finally{controls();}};

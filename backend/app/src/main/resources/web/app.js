@@ -294,7 +294,8 @@ async function loadMessages(scroll=false,before){
   renderMessages(scroll);
   $('connection').dataset.updated='1';$('connection').textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');
   const max=Math.max(0,...data.items.map(m=>m.seq));
-  if(!older&&max>(reads.get(id)||0)&&!document.hidden&&screen==='chats'){
+  if(!older&&max>(reads.get(id)||0)&&!document.hidden&&screen==='chats'&&!chatSecurity.hidden()&&
+     !(chat.type==='DIRECT'&&chatSecurity.enabled('hideReceipts'))){
    await api('/conversations/'+id+'/read',{seq:max},'PUT');
    if(version===epoch&&selected?.id===id&&page===historyPage)reads.set(id,max);
   }
@@ -302,7 +303,146 @@ async function loadMessages(scroll=false,before){
   if(older&&page===historyPage){page.loading=false;const button=$('messages').querySelector('.history-more');if(button)button.disabled=false;}
  }
 }
-function linkText(text){const n=node('div',undefined,'body'),re=/https?:\/\/[^\s<>]+/gi;let last=0;for(const match of (text||'').matchAll(re)){n.append(document.createTextNode(text.slice(last,match.index)));const url=match[0].replace(/[.,;!?]+$/,'');const a=node('a',url);a.href=url;a.target='_blank';a.rel='noopener noreferrer';n.append(a,document.createTextNode(match[0].slice(url.length)));last=match.index+match[0].length;}n.append(document.createTextNode((text||'').slice(last)));return n;}
+// Local checks only. No prefetching, reputation requests or link history.
+const chatSecurity = (() => {
+ const key = () => me?.id ? 'mango.chat.privacy.v1.' + me.id : null;
+ const defaults = { hidePreview:false, hideReceipts:false, shieldOnBlur:false };
+ let owner=null, prefs={...defaults};
+ const read=()=>{
+  owner=key();prefs={...defaults};
+  try {
+   const stored=owner && JSON.parse(localStorage.getItem(owner));
+   for (const field of Object.keys(defaults)) if (stored?.[field]===true) prefs[field]=true;
+  } catch { /* Session-only preferences. */ }
+ };
+ const enabled=field=>{if(owner!==key())read();return prefs[field];};
+ window.addEventListener('storage',e=>{
+  if (me && (!e.key || e.key===key())) { read();renderChats(); }
+ });
+ const cover=node('dialog',undefined,'privacy-cover'),returnButton=btn('Вернуться к переписке',()=>cover.close());
+ cover.setAttribute('aria-label','Экран скрыт');
+ cover.append(node('strong','Mango'),returnButton);
+ cover.addEventListener('cancel',e=>e.preventDefault());
+ document.body.append(cover);
+ function shield(){
+  if(!me||cover.open)return;
+  document.querySelectorAll('audio,video').forEach(media=>media.pause());
+  cover.showModal();
+  // Require an explicit click. Enter from the composer must not uncover messages.
+  cover.tabIndex=-1;cover.focus();
+ }
+ document.addEventListener('keydown',e=>{
+  if(me&&!e.repeat&&e.ctrlKey&&e.shiftKey&&e.code==='Space'){e.preventDefault();shield();}
+ },true);
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&enabled('shieldOnBlur'))shield();
+ });
+ window.addEventListener('spaces-signout',()=>{cover.close();owner=null;prefs={...defaults};});
+ function options(){
+  const body=modal('Конфиденциальность чатов'),settings=node('div',undefined,'privacy-controls');
+  body.append(settings);
+  for(const [name,title] of [
+   ['hidePreview','Скрывать текст в списке чатов'],
+   ['hideReceipts','Не отправлять отметки о прочтении в личных чатах'],
+   ['shieldOnBlur','Скрывать экран при смене вкладки']
+  ]){
+   const label=node('label'),toggle=node('input');toggle.type='checkbox';toggle.checked=enabled(name);toggle.name=name;
+   toggle.onchange=()=>{
+    if(!me||owner!==key())return;
+    prefs[name]=toggle.checked;
+    try{localStorage.setItem(key(),JSON.stringify(prefs));}catch{toast('Настройка действует до перезагрузки страницы');}
+    renderChats();
+   };
+   label.append(toggle,node('span',title));settings.append(label);
+  }
+  const help=node('p','Настройки действуют только в этом браузере. Ctrl + Shift + пробел скрывает экран без выхода из аккаунта. Это не блокировка паролем.','small muted');
+  settings.append(help,btn('Скрыть экран',()=>{$('modal').close();shield();}),
+   btn('Проверить ссылку',()=>inspectLink()),
+   btn('Очистить черновики',()=>{
+    if(sending||recording)return toast('Завершите запись или отправку сообщения');
+    if(!confirm('Удалить неотправленные тексты и выбранные вложения во всех чатах этой вкладки? Отправленные сообщения сохранятся.'))return;
+    drafts.clear();pending=null;replyDraft=null;renderReply();clearVoice();window.mangoClearDraftFiles?.();
+    $('message-text').value='';$('attachment').value='';$('pending-hint').textContent='';updateComposer();
+    $('modal').close();toast('Черновики очищены');
+   }));
+ }
+ return {enabled,options,hidden:()=>cover.open};
+})();
+
+function visibleFileName(name){
+ return String(name||'Вложение').replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,
+  ch=>'[U+'+ch.codePointAt(0).toString(16).toUpperCase().padStart(4,'0')+']');
+}
+function fileNameLabel(el,name){
+ const text=visibleFileName(name),dot=text.lastIndexOf('.');
+ el.title=text;el.dir='ltr';el.classList.add('safe-filename');
+ el.replaceChildren();
+ if(dot<1||dot===text.length-1||(text.length<=10&&text.indexOf('.')===dot)){el.textContent=text;return;}
+ const base=text.slice(0,dot),ending=text.slice(dot);
+ const prefix=node('bdi',base),ext=node('span',ending);
+ if(/\.[a-z0-9]{1,8}$/i.test(base)&&/^\.(exe|msi|scr|com|bat|cmd|ps1|sh|apk|vbs|jar|js|lnk|dmg)$/i.test(ending)){
+  ext.classList.add('active-extension');el.title='Двойное расширение. Фактический формат '+ending+' · '+text;
+ }
+ el.append(prefix,ext);
+}
+function inspectLink(value=''){
+ const body=modal('Проверка ссылки'),panel=node('div',undefined,'privacy-controls');
+ const dest=node('div',undefined,'link-destination');
+ const close=btn('Отмена',()=>$('modal').close());
+ function check(raw){
+  dest.replaceChildren();
+  let target;
+  try{
+   target=new URL(raw);
+   if(!['https:','http:'].includes(target.protocol)||target.password||target.username)throw Error();
+  }catch{
+   dest.append(node('p','Укажите полный HTTP- или HTTPS-адрес без логина и пароля.','error'));return;
+  }
+  const host=node('strong',target.host);host.dir='ltr';
+  const url=node('bdi',target.href);url.dir='ltr';
+  dest.append(node('span',target.origin===location.origin?'Сайт этого мессенджера':'Переход на другой сайт'),host);
+  if(target.hostname.split('.').some(x=>x.startsWith('xn--'))){
+   const original=node('bdi',visibleFileName(raw.split('://').slice(1).join('://').split(/[/?#\\]/)[0]));
+   dest.append(node('span','В домене есть международные символы. Сравните техническое написание выше с исходным.'),original);
+  }
+  if(/^\[|^\d+(?:\.\d+){3}$/.test(target.hostname))dest.append(node('span','Вместо домена указан IP-адрес. Проверьте, куда ведёт ссылка.'));
+  if(target.protocol==='http:')dest.append(node('span','Соединение не защищено. Не вводите пароли и платёжные данные.'));
+  dest.append(node('small','Репутация сайта неизвестна. Проверка адреса выполняется на устройстве без запроса к сайту.'),url);
+  const open=node('a','Открыть сайт ↗','verified-destination');
+  open.href=target.href;open.target='_blank';open.rel='noopener noreferrer';open.referrerPolicy='no-referrer';
+  open.onclick=()=>$('modal').close();
+  const tags=[...target.searchParams.keys()].filter(k=>/^(utm_(source|medium|campaign|content|term|id)|gclid|fbclid|yclid)$/i.test(k));
+  if(tags.length)dest.append(btn('Убрать рекламные метки',()=>{
+   // Preserve original encoding and order of non-tracking parameters.
+   target.search=target.search.slice(1).split('&').filter(pair=>!tags.includes(new URLSearchParams(pair).keys().next().value)).join('&');
+   check(target.href);
+  }));
+  dest.append(open);
+ }
+ if(!value){
+  const input=node('input');input.type='url';input.autocomplete='off';input.spellcheck=false;
+  input.placeholder='https://…';input.setAttribute('aria-label','Адрес сайта');
+  input.oninput=()=>dest.replaceChildren();
+  panel.append(input,btn('Посмотреть адрес',()=>check(input.value.trim())));
+ }else check(value);
+ panel.append(dest,close);body.append(panel);
+}
+function linkText(text){
+ const body=node('div',undefined,'body'),re=/https?:\/\/[^\s<>]+/gi;
+ let last=0;
+ for(const match of (text||'').matchAll(re)){
+  body.append(document.createTextNode(text.slice(last,match.index)));
+  const url=match[0].replace(/[.,;!?]+$/,'');
+  // Only the separate confirmation screen creates a navigable external anchor.
+  const link=btn(visibleFileName(url),()=>inspectLink(url),'inspect-chat-link');
+  link.dir='ltr';link.title='Посмотреть адрес перед переходом';
+  body.append(link,document.createTextNode(match[0].slice(url.length)));
+  last=match.index+match[0].length;
+ }
+ body.append(document.createTextNode((text||'').slice(last)));
+ return body;
+}
+
 // Local extractive notes. No text leaves the browser.
 function meetingNotes(items){
  const decisions=[],tasks=[],other=[];
@@ -394,7 +534,7 @@ function editChatMessage(message){
 }
 function deleteChatMessage(message){
  const chatId=selected?.id,version=epoch,body=modal('Удалить сообщение'),form=node('form');
- body.append(node('p','Сообщение будет удалено для всех участников чата. Отменить это действие нельзя.'));
+ body.append(node('p','Сообщение будет удалено для всех участников чата. Участники могут сохранить скачанные файлы или снимки экрана. Отменить удаление нельзя.'));
  submit(form,'Удалить для всех',async()=>{
   await api('/messages/'+message.id,undefined,'DELETE');
   if(version!==epoch||selected?.id!==chatId||!body.contains(form))return;
@@ -499,7 +639,7 @@ function emojiPicker(onPick){
  grid.firstElementChild.focus();
 }
 $('emoji').onclick=()=>emojiPicker(insertEmoji);
-async function download(a,cached){const blob=cached||await attachmentBlob(a),link=node('a');link.href=URL.createObjectURL(blob);link.download=a.fileName;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),10000);}
+async function download(a,cached){const blob=cached||await attachmentBlob(a),link=node('a');link.href=URL.createObjectURL(blob);link.download=visibleFileName(a.fileName);document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),10000);}
 $('composer').onsubmit=async e=>{e.preventDefault();if(sending||!selected)return;if(recording){toast('Сначала остановите запись');return;}const text=$('message-text').value.trim(),files=voiceFile?[voiceFile]:[...$('attachment').files];if(!text&&!files.length)return;
  if(files.length>20){toast('Не больше 20 файлов в одном сообщении');return;}if(files.some(f=>f.size>100*1024*1024||f.size===0)){toast('Каждый файл должен быть непустым и не больше 100 МБ');return;}
  if(pending&&(pending.body!==text||pending.files.length!==files.length||pending.files.some((f,i)=>f.file!==files[i]))){toast('Сначала повторите предыдущую отправку без изменения текста или заново откройте чат.');return;}
@@ -514,14 +654,28 @@ $('composer').onsubmit=async e=>{e.preventDefault();if(sending||!selected)return
  }
  for(const [index,item] of p.files.entries()){
  fileProgress(index,p.files.length);
- $('pending-hint').textContent='Загрузка '+(index+1)+' из '+p.files.length+' · '+item.file.name;
- const file=item.file,bytes=await file.arrayBuffer(),digest=await crypto.subtle.digest('SHA-256',bytes),checksum=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');let mime=file.type||'application/octet-stream';if(/\.m4a$/i.test(file.name))mime='audio/mp4';const ticket=await api('/attachments/upload-ticket',{attachmentId:item.id,conversationId:p.chatId,mimeType:mime,sizeBytes:file.size,checksumSha256:checksum,fileName:file.name});if(!ticket.uploaded){const url=new URL(ticket.uploadUrl,location.origin);if(url.origin!==location.origin)throw Error('Внешнее хранилище не настроено');const upload=await fetch(url,{method:'PUT',body:bytes,headers:{'Content-Type':mime},credentials:'omit'});if(!upload.ok)throw Error('Не удалось загрузить файл: '+file.name);}attachmentIds.push(item.id);types.push(mime.startsWith('image/')?'IMAGE':mime.startsWith('video/')?'VIDEO':mime.startsWith('audio/')?'VOICE':'FILE');}
+ $('pending-hint').textContent='Загрузка и проверка '+(index+1)+' из '+p.files.length+' · '+visibleFileName(item.file.name);
+ const file=item.file,bytes=await file.arrayBuffer(),digest=await crypto.subtle.digest('SHA-256',bytes),checksum=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');let mime=file.type||'application/octet-stream';if(/\.m4a$/i.test(file.name))mime='audio/mp4';const ticket=await api('/attachments/upload-ticket',{attachmentId:item.id,conversationId:p.chatId,mimeType:mime,sizeBytes:file.size,checksumSha256:checksum,fileName:file.name});if(!ticket.uploaded){const url=new URL(ticket.uploadUrl,location.origin);if(url.origin!==location.origin)throw Error('Внешнее хранилище не настроено');const upload=await fetch(url,{method:'PUT',body:bytes,headers:{'Content-Type':mime},credentials:'omit'});if(!upload.ok){
+  const reason=(await upload.json().catch(()=>null))?.message;
+  const name=visibleFileName(file.name);
+  if(upload.status===503)throw Error('Проверка не завершена. Повторите загрузку позже. '+name);
+  if(upload.status===415){
+   pending=null;
+   throw Object.assign(Error((reason||'Файл не прошёл проверку. Выберите другой файл.')+' · '+name),{blockedUpload:true});
+  }
+  throw Error('Не удалось загрузить файл. '+name);
+ }}attachmentIds.push(item.id);types.push(mime.startsWith('image/')?'IMAGE':mime.startsWith('video/')?'VIDEO':mime.startsWith('audio/')?'VOICE':'FILE');}
  if(types.length)type=types.every(t=>t===types[0])?types[0]:'FILE';$('pending-hint').textContent='Сохраняем сообщение…';
  if(p.files.length)toast('Отправляем сообщение…','busy');
  await api('/conversations/'+p.chatId+'/messages',{clientMsgId:p.id,type,body:p.body||null,replyToId:p.replyToId,attachmentIds});
  if(p.files.length)toast('Сообщение отправлено','sent');
  drafts.delete(p.chatId);pending=null;replyDraft=null;renderReply();clearVoice();$('message-text').value='';$('attachment').value='';$('file-name').textContent='';$('pending-hint').textContent='';await loadMessages(true);await loadChats();
- }catch(err){$('pending-hint').textContent=pending?'Не отправлено. Повторите отправку; текст и файл сохранены до закрытия страницы.':'Сообщение отправлено. Обновление истории повторится автоматически.';toast(pending?err.message:$('pending-hint').textContent,pending?'error':'info');}finally{sending=false;b.disabled=false;$('message-text').disabled=false;$('attachment').disabled=false;updateComposer();}};
+ }catch(err){
+ if(err.blockedUpload){
+  $('pending-hint').textContent='Вложение отклонено. Удалите его или выберите другой файл.';
+  toast(err.message,'error');return;
+ }
+ $('pending-hint').textContent=pending?'Не отправлено. Повторите отправку; текст и файл сохранены до закрытия страницы.':'Сообщение отправлено. Обновление истории повторится автоматически.';toast(pending?err.message:$('pending-hint').textContent,pending?'error':'info');}finally{sending=false;b.disabled=false;$('message-text').disabled=false;$('attachment').disabled=false;updateComposer();}};
 $('new-chat').onclick=()=>{
  const body=modal('Новый чат'),f=node('form'),chosen=new Map(),results=node('div'),selection=node('div',undefined,'new-chat-selection');
  const session=epoch;let request=0,found=[];

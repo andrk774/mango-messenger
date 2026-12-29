@@ -1,9 +1,14 @@
 package com.mango.backend.storage
 
 import com.mango.backend.common.Antivirus
+import com.mango.backend.common.AppException
 
 import java.io.InputStream
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -41,6 +46,14 @@ interface BlobStorage {
      */
     fun write(key: String, input: InputStream, maxBytes: Long): StoredBlob
 
+    /** Проверка заявки до перемещения файла под рабочее имя. */
+    fun writeValidated(
+        key: String, input: InputStream, maxBytes: Long, validate: (StoredBlob) -> Unit,
+    ): StoredBlob
+
+    /** Проверяет содержимое до выдачи первого байта и возвращает тот же открытый объект. */
+    fun openVerified(key: String, sizeBytes: Long, checksum: String?): InputStream?
+
     /** Поток содержимого или `null`, если объекта нет. Закрывает вызывающий. */
     fun open(key: String): InputStream?
 
@@ -63,7 +76,12 @@ class FileSystemBlobStorage @JvmOverloads constructor(
         Files.createDirectories(root)
     }
 
-    override fun write(key: String, input: InputStream, maxBytes: Long): StoredBlob {
+    override fun write(key: String, input: InputStream, maxBytes: Long): StoredBlob =
+        writeValidated(key, input, maxBytes) {}
+
+    override fun writeValidated(
+        key: String, input: InputStream, maxBytes: Long, validate: (StoredBlob) -> Unit,
+    ): StoredBlob {
         val target = resolve(key)
         Files.createDirectories(target.parent)
 
@@ -77,7 +95,7 @@ class FileSystemBlobStorage @JvmOverloads constructor(
         var total = 0L
 
         try {
-            Files.newOutputStream(temp).use { out ->
+            Files.newOutputStream(temp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { out ->
                 val buffer = ByteArray(BUFFER_SIZE)
                 while (true) {
                     val read = input.read(buffer)
@@ -96,19 +114,53 @@ class FileSystemBlobStorage @JvmOverloads constructor(
                     out.write(buffer, 0, read)
                 }
             }
+            val stored = StoredBlob(total, HexFormat.of().formatHex(digest.digest()), head.copyOf(headLength))
+            validate(stored)
             // Private .part file is quarantined until the scanner explicitly
             // accepts it. An error never replaces a previously published blob.
             Files.newInputStream(temp).use { scan(it, total) }
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            return stored
         } finally {
             Files.deleteIfExists(temp)
         }
+    }
 
-        return StoredBlob(
-            sizeBytes = total,
-            sha256Hex = HexFormat.of().formatHex(digest.digest()),
-            head = head.copyOf(headLength),
-        )
+    override fun openVerified(key: String, sizeBytes: Long, checksum: String?): InputStream? {
+        val path = resolve(key)
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return null
+        val channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+        try {
+            val stream = Channels.newInputStream(channel)
+            fun mismatch(): Nothing = throw AppException.Unavailable(
+                "Содержимое файла изменилось. Попросите отправителя загрузить его заново.",
+            )
+            if (channel.size() != sizeBytes) mismatch()
+            if (checksum == null) {
+                // Legacy uploads have no digest to compare. Require a fresh scan
+                // every time. Never backfill a digest without a trusted source.
+                scan(stream, sizeBytes)
+            } else {
+                val hash = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(BUFFER_SIZE)
+                var left = sizeBytes
+                while (left > 0) {
+                    val count = stream.read(buffer, 0, minOf(left, BUFFER_SIZE.toLong()).toInt())
+                    if (count < 1) mismatch()
+                    hash.update(buffer, 0, count)
+                    left -= count
+                }
+                if (!HexFormat.of().formatHex(hash.digest()).equals(checksum, ignoreCase = true)) mismatch()
+            }
+            if (channel.size() != sizeBytes) mismatch()
+            // The store only writes via atomic replacement. Reopening the path
+            // after digest verification would allow switching versions here.
+            channel.position(0)
+            return stream
+        } catch (failure: Throwable) {
+            channel.close()
+            throw failure
+        }
     }
 
     override fun open(key: String): InputStream? {

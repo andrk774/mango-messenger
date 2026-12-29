@@ -5,12 +5,12 @@
  const dismissed=new Set();let incoming=null,sessionEpoch=epoch;
  async function start(withVideo,conversationId=selected?.id,autoJoin=false){if(!conversationId){toast('Сначала выберите чат');return;}const id=conversationId;dismissed.add(id);const version=epoch;const body=modal(withVideo?'Видеозвонок':'Аудиозвонок'),loading=node('p','Проверяем доступ к звонку…');body.append(loading);try{
    const grant=await api('/conversations/'+id+'/call/join',{});if(version!==epoch||!$('modal').open||!loading.isConnected)return;
-   const frame=document.createElement('iframe');frame.title='Звонок Mango';frame.className='call-frame';frame.allow='camera; microphone; autoplay';frame.src='/web/call.html';frame.onload=()=>frame.contentWindow.postMessage({type:'mango-call',config:{...grant,video:withVideo,autoJoin}},location.origin);body.replaceChildren(frame);$('modal').classList.add('call-dialog');
+   const frame=document.createElement('iframe');frame.title='Звонок Mango';frame.className='call-frame';frame.allow='camera; microphone; autoplay; display-capture';frame.src='/web/call.html';frame.onload=()=>frame.contentWindow.postMessage({type:'mango-call',config:{...grant,video:withVideo,autoJoin}},location.origin);body.replaceChildren(frame);$('modal').classList.add('call-dialog');
  }catch(e){if(loading.isConnected)body.replaceChildren(node('p',e.message,'error'));}}
  $('modal').addEventListener('close',()=>{$('modal').classList.remove('call-dialog');$('modal-body').querySelectorAll('.call-frame').forEach(f=>f.remove());});
  const notice=btn('Присоединиться к звонку',()=>start(false),'active-call-notice');notice.hidden=true;document.querySelector('.conversation').prepend(notice);
  const invitation=document.createElement('dialog');invitation.className='incoming-call-dialog';invitation.setAttribute('aria-labelledby','incoming-call-title');
- const heading=node('h2','Звонок в чате');heading.id='incoming-call-title';const caller=node('p',undefined,'incoming-call-name'),hint=node('p','Камера при входе выключена.','muted'),buttons=node('div',undefined,'incoming-call-actions');
+ const heading=node('h2','Звонок в чате');heading.id='incoming-call-title';const caller=node('p',undefined,'incoming-call-name'),hint=node('p','При входе камера и микрофон выключены.','muted'),buttons=node('div',undefined,'incoming-call-actions');
  function closeInvitation(){incoming=null;if(invitation.open)invitation.close();}
  function decline(){if(incoming)dismissed.add(incoming.conversationId);closeInvitation();}
  buttons.append(btn('Отклонить',decline),btn('Принять',async()=>{const call=incoming;if(!call)return;decline();await start(false,call.conversationId,true);},'primary'));
