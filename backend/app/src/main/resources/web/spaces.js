@@ -46,6 +46,32 @@ function pretty(date) {
     minute: '2-digit',
   });
 }
+// Requests are plain text. Reveal invisible direction overrides instead of applying them.
+function plainRequest(text) {
+  return String(text || '').replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu,
+    ch => '[U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + ']');
+}
+const reasons = ['Спам', 'Незнакомый профиль', 'Подозрительная ссылка', 'Похожее имя'];
+function privateReasons(account) {
+  const key = 'mango.inbox.reasons.v1.' + account;
+  const read = () => {
+    if (!account) return [];
+    try {
+      const rows = JSON.parse(localStorage.getItem(key));
+      return Array.isArray(rows) ? rows.filter(x => typeof x?.name === 'string' && reasons.includes(x.reason)).slice(0, 30) : [];
+    } catch { return []; }
+  };
+  return {
+    read,
+    clear: () => localStorage.removeItem(key),
+    add(name, reason) {
+      if (!account || !reasons.includes(reason)) return;
+      const rows = read().filter(x => x.name !== name);
+      rows.unshift({name, reason});
+      localStorage.setItem(key, JSON.stringify(rows.slice(0, 30)));
+    },
+  };
+}
 function field(name, caption, extra = {}) {
   const input = el(extra.options ? 'select' : extra.long ? 'textarea' : 'input');
   if (extra.options)
@@ -127,6 +153,7 @@ export async function openSpaces(opt) {
     rev = 0,
     noticeTimer,
     voice,
+    privateVoice = false,
     feedTimer,
     disposed = false,
     lastNav = '';
@@ -377,50 +404,119 @@ export async function openSpaces(opt) {
     stop();
     srv = ch = null;
     const v = setPage('inbox');
-    head('Запросы', 'Личные сообщения', small('К серверам', 'home', landing));
+    head('Запросы', 'Личные сообщения', small('Обновить запросы', 'mail', requests), small('К серверам', 'home', landing));
     if (!(await loadHome()) || rev !== v) return;
+    const notes = privateReasons(opt.account);
+    const status = el('strong', 'request-policy', home.approval ? 'Согласие включено' : 'Согласие выключено');
+    const preset = field('enabled', 'Запрашивать согласие на новый диалог', {
+      type: 'checkbox', value: home.approval,
+    });
+    const setting = form([preset], 'Сохранить', async ({enabled}) => {
+      const toggle = preset.querySelector('input');
+      toggle.disabled = true;
+      try {
+        await run('approval', {enabled});
+        if (rev !== v) return;
+        home.approval = enabled;
+        status.textContent = enabled ? 'Согласие включено' : 'Согласие выключено';
+        notice('Настройка сохранена');
+      } catch (e) {
+        toggle.checked = home.approval;
+        throw e;
+      } finally { toggle.disabled = false; }
+    }, 'actions');
     const list = box(
       'content',
       title('Запросы на переписку'),
-      hint(
-        'Новые знакомства можно подтверждать вручную. Настройка не меняет уже начатые чаты и ограничения приватности.',
-      ),
-      form(
-        [
-          field('enabled', 'Сначала запрашивать моё согласие на новый диалог', {
-            type: 'checkbox',
-            value: home.approval,
-          }),
-        ],
-        'Сохранить',
-        async (data) => {
-          await run('approval', data);
-          notice('Настройка сохранена');
-        },
-        'actions',
+      box('panel request-settings', status,
+        hint('Включите согласие, чтобы незнакомые люди сначала отправляли сюда короткий текст. Начатые диалоги и принятые знакомства сохраняются.'),
+        setting,
       ),
       el('h3', '', 'Входящие · ' + home.inbox.length),
+      hint('Можно посмотреть текст без отметки о прочтении. Ссылки и вложения не открываются.'),
     );
+    let answering = false;
     for (const x of home.inbox) {
-      const reply = async (yes) => {
-        await run('answer', { name: x.name, yes });
-        await requests();
-        notice(yes ? 'Теперь можно начать личный чат' : 'Запрос скрыт');
-      };
-      list.append(
-        box(
-          'panel',
-          el('strong', '', '@' + x.name),
-          el('p', 'copy', x.note),
-          box(
-            'actions',
-            btn('Принять', () => reply(true), 'primary'),
-            btn('Игнорировать', () => reply(false), 'soft'),
-          ),
-        ),
+      const handle = '@' + plainRequest(x.name);
+      const summary = el('summary', 'intro-head',
+        el('span', 'intro-initial', Array.from(plainRequest(x.name))[0]?.toUpperCase() || '?'),
+        box('grow', el('bdi', '', handle), hint('Личный профиль · ' + pretty(x.created))),
+        el('span', 'intro-toggle', 'Текст'),
       );
+      const card = el('details', 'panel intro', summary);
+      const note = plainRequest(x.note);
+      const review = box('intro-text', el('p', 'copy', note));
+      if (note !== x.note || /(?:https?:|www\.|t\.me\/|[\p{L}\d-]+\.[\p{L}]{2,})/iu.test(note))
+        review.append(hint('В тексте есть адрес или невидимые символы. Не сообщайте коды и пароли.'));
+      if (opt.matches?.(x.name)) {
+        const check = hint('Псевдоним похож на имя из ваших чатов. Сверьте логины.');
+        review.append(check, btn('Сверить с чатами', async () => {
+          const found = await opt.compare(x.name);
+          if (rev !== v || !valid()) return;
+          check.textContent = found.length
+            ? 'В чатах с таким именем (до 5) · ' + found.map(name => '@' + plainRequest(name)).join(', ') +
+              (found.some(name => name.toLowerCase() !== x.name.toLowerCase()) ? '. Есть другой логин.' : '')
+            : 'Не удалось сверить логины.';
+        }, 'link'));
+      }
+      const choice = box('actions');
+      const decide = yes => {
+        const reason = !yes && opt.account && field('reason', 'Причина только в этом браузере', {
+          options: {'': 'Не сохранять', ...Object.fromEntries(reasons.map(r => [r, r]))}, optional: true,
+        });
+        const submit = btn(yes ? 'Разрешить чат' : 'Скрыть запрос', async () => {
+          if (answering || rev !== v || !valid()) return;
+          answering = true;
+          const selectedReason = reason && reason.querySelector('select').value;
+          try {
+            // The existing API addresses a request by login. Check the snapshot again before changing it.
+            const fresh = await run('home');
+            if (rev !== v || !submit.isConnected || !card.open) return;
+            if (!fresh.inbox.some(r => r.name === x.name && r.created === x.created && r.note === x.note)) {
+              await requests();
+              notice('Запрос изменился. Проверьте список заново.');
+              return;
+            }
+            await run('answer', {name: x.name, yes});
+            let result = yes ? 'Теперь можно начать личный чат' : 'Запрос скрыт';
+            if (selectedReason) {
+              try { notes.add(x.name, selectedReason); }
+              catch { result += '. Не удалось сохранить причину в браузере.'; }
+            }
+            if (rev === v) {
+              await requests();
+              notice(result);
+            }
+          } finally { answering = false; }
+        }, yes ? 'primary' : 'danger');
+        choice.replaceChildren(box('intro-decision',
+          el('strong', '', (yes ? 'Открыть доступ к переписке с ' : 'Скрыть запрос от ') + handle + '?'),
+          hint(yes ? 'Собеседник увидит, что вы приняли запрос.' : 'Отправитель не получит уведомления об отказе.'),
+          reason || null, box('actions', submit, btn('Отмена', reset, 'soft'))));
+        choice.querySelector('button:last-child').focus();
+      };
+      const reset = () => {
+        choice.replaceChildren(btn('Принять', () => decide(true), 'primary'), btn('Игнорировать', () => decide(false), 'soft'));
+      };
+      reset();
+      card.ontoggle = () => { if (!card.open) reset(); };
+      card.append(review, choice);
+      list.append(card);
     }
     if (!home.inbox.length) list.append(hint('Пока нет новых запросов.'));
+    const saved = notes.read();
+    if (saved.length) {
+      const journal = el('details', 'panel intro local-reasons',
+        el('summary', '', 'Мои причины отказа · ' + saved.length),
+        hint('До 30 записей в этом браузере. Их может увидеть тот, кто откроет здесь ваш аккаунт.'),
+        ...saved.map(x => box('row', el('bdi', '', '@' + plainRequest(x.name)), hint(x.reason))),
+        btn('Очистить причины', () => {
+          if (!confirm('Удалить все сохранённые причины в этом браузере?')) return;
+          notes.clear();
+          journal.remove();
+        }, 'danger'));
+      list.append(journal);
+    }
     list.append(
       box(
         'panel',
@@ -431,8 +527,12 @@ export async function openSpaces(opt) {
             field('text', 'Представьтесь', { long: true, max: 320 }),
           ],
           'Отправить запрос',
-          async (data) => {
-            await run('request', data);
+          async ({name, text}) => {
+            name = name.trim().replace(/^@+/, '');
+            if (!name || !text.trim() || plainRequest(name) !== name) throw Error('Проверьте логин и текст запроса.');
+            if (!confirm('Передать текст пользователю @' + name + '?\n\n' + plainRequest(text))) return;
+            await run('request', {name, text});
+            if (rev !== v) return;
             await requests();
             notice('Запрос учтён');
           },
@@ -481,6 +581,8 @@ export async function openSpaces(opt) {
         channel(fresh || data.channels[0]);
       } else {
         ch = fresh;
+        const roster = body.querySelector('.room-roster');
+        if (roster && fresh.kind === 'voice') roster.textContent = audience(fresh);
         drawNav();
       }
     } catch (e) {
@@ -920,6 +1022,12 @@ export async function openSpaces(opt) {
       options.append(sel);
     }
     if (x.kind === 'voice') {
+      const relay = field('relay', 'Только через TURN', {type:'checkbox', value:privateVoice});
+      const toggle = relay.querySelector('input');
+      toggle.onchange = () => { privateVoice = toggle.checked; };
+      const audienceInfo = box('voice-preview', el('p', 'room-roster', audience(x)), relay,
+        hint('При прямом подключении участникам может быть виден ваш IP. Выбор действует при следующем входе.'));
+      options.after(audienceInfo);
       const join = btn(
         voice?.channel === x.id ? 'Вы в комнате' : 'Войти в комнату',
         async () => {
@@ -927,7 +1035,22 @@ export async function openSpaces(opt) {
             stage.scrollTop = 0;
             return;
           }
-          await joinVoice(x, v);
+          const latest = await run('state');
+          if (rev !== v || !valid()) return;
+          const current = latest.channels.find(item => item.id === x.id && item.kind === 'voice');
+          if (!current || !latest.speak || latest.muted) throw Error('Вход в комнату сейчас недоступен');
+          if (srv.share !== latest.share) {
+            await sync();
+            notice('Права изменились. Проверьте настройки и войдите заново.');
+            return;
+          }
+          const roster = audienceInfo.querySelector('.room-roster');
+          if (roster.textContent !== audience(current)) {
+            roster.textContent = audience(current);
+            notice('Состав комнаты изменился. Проверьте участников перед входом.');
+            return;
+          }
+          await joinVoice(current, v, toggle.checked);
           if (rev === v && voice) join.querySelector('span').textContent = 'Вы в комнате';
         },
         'primary',
@@ -1058,7 +1181,12 @@ export async function openSpaces(opt) {
     }
   }, 6500);
 
-  async function joinVoice(x, v) {
+  function audience(room) {
+    return room.live.length
+      ? 'В комнате · ' + room.live.length + ' · ' + room.live.map(name => '@' + plainRequest(name)).join(', ')
+      : 'В комнате пока никого нет';
+  }
+  async function joinVoice(x, v, relayRequested) {
     stop();
     const sid = srv.id,
       ch = x.id,
@@ -1073,13 +1201,19 @@ export async function openSpaces(opt) {
       return;
     }
     const iceServers = settings?.ice_servers || data.iceServers || [];
-    const rtc = { iceServers, iceTransportPolicy: data.relayOnly ? 'relay' : 'all' };
+    const relay = data.relayOnly || relayRequested;
+    if (relay && !iceServers.some(s => [s.urls].flat().some(url => /^turns?:/i.test(url)))) {
+      void leave();
+      throw Error('Сервер TURN не настроен. Прямое подключение не выполнялось.');
+    }
+    const rtc = { iceServers, iceTransportPolicy: relay ? 'relay' : 'all' };
     const peers = new Map(),
       tracks = [null, null, null];
     let active = true,
       timer,
       ack = 0,
       failures = 0,
+      screenVersion = 0,
       screenStream,
       localMic,
       lastNames = '',
@@ -1105,8 +1239,9 @@ export async function openSpaces(opt) {
         }
         localMic = stream;
         const track = stream.getAudioTracks()[0];
-        track.onended = offMic;
+        track.onended = () => { if (localMic === stream) offMic(); };
         await replace(0, track);
+        if (!active || localMic !== stream) return;
         mic.querySelector('span').textContent = 'Выключить микрофон';
         mic.classList.add('selected');
       },
@@ -1119,6 +1254,14 @@ export async function openSpaces(opt) {
       mic.querySelector('span').textContent = 'Включить микрофон';
       mic.classList.remove('selected');
     }
+    function changedDevice() {
+      if (!active || !localMic) return;
+      offMic();
+      notice('Список устройств изменился. Микрофон выключен.');
+    }
+    navigator.mediaDevices?.addEventListener?.('devicechange', changedDevice);
+    const audioChoice = field('systemSound', 'Передать звук экрана', {type:'checkbox'});
+    const includeSound = audioChoice.querySelector('input');
     const share = btn(
       'Показать экран',
       async () => {
@@ -1127,31 +1270,40 @@ export async function openSpaces(opt) {
           return;
         }
         if (!navigator.mediaDevices?.getDisplayMedia) throw Error('Демонстрация недоступна в этом браузере');
+        const version = screenVersion, withSound = includeSound.checked;
+        includeSound.checked = false;
         const stream = await navigator.mediaDevices.getDisplayMedia({
-          audio: true,
-          video: { width: { ideal: 1280 }, frameRate: { ideal: 12, max: 24 } },
+          audio: withSound,
+          systemAudio: withSound ? 'include' : 'exclude',
+          video: { displaySurface:'window', width: { ideal: 1280 }, frameRate: { ideal: 12, max: 24 } },
         });
-        if (!active) {
+        if (!active || version !== screenVersion || !stream.getVideoTracks().length) {
           stream.getTracks().forEach((t) => t.stop());
+          if (active) notice('Показ не начался. Проверьте участников и выберите окно заново.');
           return;
         }
         screenStream = stream;
-        const [video] = stream.getVideoTracks(),
-          [sound] = stream.getAudioTracks();
-        video.onended = offScreen;
+        const [video] = stream.getVideoTracks(), sound = withSound && stream.getAudioTracks()[0];
+        for (const t of stream.getAudioTracks()) if (t !== sound) t.stop();
+        includeSound.disabled = true;
+        video.onended = () => { if (screenStream === stream) offScreen(); };
         await Promise.all([replace(1, video), replace(2, sound || null)]);
+        if (!active || screenStream !== stream) return;
         share.querySelector('span').textContent = 'Завершить показ';
         share.classList.add('selected');
         notice(
           sound
             ? 'Идёт показ со звуком'
-            : 'Экран передаётся без звука. Для звука выберите вкладку и разрешите передачу аудио.',
+            : 'Экран передаётся без звука.',
         );
       },
       'soft',
       'screen',
     );
     function offScreen() {
+      ++screenVersion;
+      includeSound.disabled = false;
+      includeSound.checked = false;
       screenStream?.getTracks().forEach((t) => t.stop());
       screenStream = null;
       void replace(1, null);
@@ -1162,6 +1314,7 @@ export async function openSpaces(opt) {
     async function replace(index, track) {
       tracks[index] = track;
       for (const p of peers.values()) {
+        if (tracks[index] !== track) break;
         const trans = p.pc.getTransceivers()[index];
         if (trans) await trans.sender.replaceTrack(track).catch(fail);
       }
@@ -1176,7 +1329,7 @@ export async function openSpaces(opt) {
     );
     sound.hidden = true;
     controls.append(mic);
-    if (srv.share) controls.append(share);
+    if (srv.share) controls.append(share, audioChoice);
     controls.append(
       sound,
       btn(
@@ -1193,6 +1346,7 @@ export async function openSpaces(opt) {
         'row',
         btn(x.name, () => channel(x), 'link', 'voice'),
         names,
+        hint(relay ? 'Только через TURN' : 'Разрешено прямое соединение'),
       ),
       controls,
       screens,
@@ -1213,6 +1367,7 @@ export async function openSpaces(opt) {
       channel: ch,
       stop() {
         active = false;
+        navigator.mediaDevices?.removeEventListener?.('devicechange', changedDevice);
         clearTimeout(timer);
         offMic();
         offScreen();
@@ -1299,6 +1454,12 @@ export async function openSpaces(opt) {
       p.ice = [];
     }
     async function process(data) {
+      // Stop the source before creating a sender for anyone who just joined.
+      if (data.peers.some(p => p.peer !== peer && !peers.has(p.peer))) {
+        const sharing = !!screenStream;
+        offScreen();
+        if (sharing) notice('Новый участник. Показ остановлен. Проверьте состав комнаты перед повторным запуском.');
+      }
       const visible = new Set(data.peers.map((i) => i.peer));
       for (const id of peers.keys()) if (!visible.has(id)) drop(id);
       const line = data.peers
@@ -1356,6 +1517,10 @@ export async function openSpaces(opt) {
         if (active) await process(result);
         failures = 0;
       } catch (e) {
+        if (active && (screenStream || share.disabled)) {
+          offScreen();
+          notice('Состав комнаты недоступен. Показ остановлен.');
+        }
         if (++failures >= 3 || [401, 403].includes(e.status)) {
           if (voice?.channel === ch && active) stop();
           fail(e);
@@ -1371,7 +1536,8 @@ export async function openSpaces(opt) {
     if (opt.community) {
       const result = await run('community', { community: opt.community });
       if (await loadHome()) await enter(result.sid);
-    } else await landing();
+    } else if (opt.initial === 'inbox') await requests();
+    else await landing();
   } catch (e) {
     head('Серверы', opt.name);
     body.append(

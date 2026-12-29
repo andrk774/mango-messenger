@@ -421,6 +421,63 @@ dialog#community-spaces::backdrop {
 .privateSpaceRoot .room {
   overflow: hidden;
 }
+.privateSpaceRoot .voice-preview {
+  margin: 5px 14px;
+  padding: 10px 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  font-size: 14px;
+  border-radius: 12px;
+  background: var(--well);
+  max-height: 36%;
+  overflow: auto;
+}
+.privateSpaceRoot .voice-preview .hint { width: 100%; }
+.privateSpaceRoot .request-policy { color: var(--accent); }
+.privateSpaceRoot .request-settings .actions { justify-content: space-between; }
+.privateSpaceRoot details.panel.intro {
+  display: block;
+  flex: none;
+}
+.privateSpaceRoot .intro summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.privateSpaceRoot .intro > :not(summary) { margin-top: 14px; }
+.privateSpaceRoot .intro-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.privateSpaceRoot .intro-head .grow { flex: 1; }
+.privateSpaceRoot .intro-head .hint { font-weight: 400; }
+.privateSpaceRoot .intro-initial {
+  flex: 0 0 42px;
+  display: grid;
+  place-items: center;
+  height: 42px;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 50%;
+}
+.privateSpaceRoot .intro-toggle {
+  color: var(--accent);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.privateSpaceRoot .intro-toggle::after { content: ' ＋'; }
+.privateSpaceRoot .intro[open] .intro-toggle::after { content: ' −'; }
+.privateSpaceRoot .intro-text, .privateSpaceRoot .intro-decision {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--well);
+}
+.privateSpaceRoot .intro-text .copy { unicode-bidi: plaintext; }
+.privateSpaceRoot .intro-decision { display: grid; gap: 11px; }
 .privateSpaceRoot .tools {
   display: flex;
   gap: 8px;

@@ -110,6 +110,10 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
  }
  const filterBar=node('div',undefined,'chat-filters');filterBar.setAttribute('role','group');filterBar.setAttribute('aria-label','Фильтры чатов');
  for(const [key,label]of [['all','Все'],['unread','Непрочитанные'],['later','Вернуться'],['favourites','Избранное'],['groups','Группы']]){const b=btn(label,()=>{filter=key;renderChats();});b.dataset.chatFilter=key;b.setAttribute('aria-pressed',String(key==='all'));filterBar.append(b);}
+ const inbox=btn('Запросы',()=>openMessengerSpaces('inbox'));
+ inbox.id='chat-requests';
+ inbox.setAttribute('aria-haspopup','dialog');
+ filterBar.firstElementChild.after(inbox);
  const hint=node('p','Избранное синхронизируется между вашими устройствами.','chat-filter-hint');hint.hidden=true;
  const importLocal=btn('Перенести избранное из этого браузера',async()=>{
   if(!me||favouriteBusy)return;const account=me.id,session=epoch;favouriteBusy=true;importLocal.disabled=true;
@@ -133,7 +137,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
   for(const c of visible){const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':'')+(c.unreadCount?' has-unread':''));b.dataset.chatId=c.id;b.setAttribute('aria-current',String(selected?.id===c.id));const content=node('span',undefined,'chat-item-content'),top=node('span',undefined,'chat-item-top'),bottom=node('span',undefined,'chat-item-bottom');if(c.type==='GROUP')top.append(icon('people'));top.append(node('strong',c.title));const time=timeLabel(c.lastMessage?.createdAt);if(time)top.append(time);const m=c.lastMessage,preview=m?.deletedAt?'Сообщение удалено':m?.body||(m?'Вложение':'Начните разговор');if(!chatSecurity.enabled('hidePreview'))bottom.append(node('span',(m?.senderId===me?.id?'Вы: ':'')+preview,'preview'));if(favourites.has(c.id)){const star=node('span',undefined,'chat-favourite-mark');star.append(icon('star'));star.title='Избранный чат';bottom.append(star);}if(c.unreadCount){const badge=node('span',c.unreadCount>99?'99+':c.unreadCount,'badge');badge.setAttribute('aria-label','Непрочитанных: '+c.unreadCount);bottom.append(badge);}content.append(top,bottom);b.append(avatar(c.title,c.avatarUrl,c.id),content);
    const row=node('div',undefined,'chat-row');row.append(b,reminderButton(c));list.append(row);}
   if(!visible.length){const box=node('div',undefined,'chat-list-empty');box.append(icon('chat'),node('strong',q?'Ничего не найдено':filter==='favourites'?'Здесь будут избранные чаты':filter==='unread'?'Всё прочитано':filter==='later'?'Напоминаний пока нет':filter==='groups'?'Групп пока нет':'Начните разговор'),node('p',q?'Попробуйте другое имя или название.':filter==='later'?'Нажмите на часы рядом с чатом. Отметку увидите только вы. Статус прочтения сохранится.':filter==='favourites'?'Откройте чат и нажмите звезду в его шапке.':'Новый разговор можно начать кнопкой «Новый чат».'));list.append(box);}
-  for(const b of filterBar.children)b.setAttribute('aria-pressed',String(b.dataset.chatFilter===filter));hint.hidden=filter!=='favourites';importLocal.hidden=filter!=='favourites'||!localFavourites().length;refreshHeader();
+  for(const b of filterBar.querySelectorAll('[data-chat-filter]'))b.setAttribute('aria-pressed',String(b.dataset.chatFilter===filter));hint.hidden=filter!=='favourites';importLocal.hidden=filter!=='favourites'||!localFavourites().length;refreshHeader();
   const account=$('account');iconButton(account,'profile','Профиль: '+(me?.displayName||'Аккаунт'));
   const menuIdentity=document.querySelector('.rail-account-identity');if(menuIdentity)menuIdentity.replaceChildren(node('strong',me?.displayName||'Аккаунт'),node('span',me?.username?'@'+me.username:'','small muted'));
  };

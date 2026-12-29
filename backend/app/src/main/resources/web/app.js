@@ -356,7 +356,8 @@ const chatSecurity = (() => {
    label.append(toggle,node('span',title));settings.append(label);
   }
   const help=node('p','Настройки действуют только в этом браузере. Ctrl + Shift + пробел скрывает экран без выхода из аккаунта. Это не блокировка паролем.','small muted');
-  settings.append(help,btn('Скрыть экран',()=>{$('modal').close();shield();}),
+  settings.append(help,btn('Запросы и согласие на переписку',()=>{$('modal').close();return openMessengerSpaces('inbox');}),
+   btn('Скрыть экран',()=>{$('modal').close();shield();}),
    btn('Проверить ссылку',()=>inspectLink()),
    btn('Очистить черновики',()=>{
     if(sending||recording)return toast('Завершите запись или отправку сообщения');
@@ -366,7 +367,7 @@ const chatSecurity = (() => {
     $('modal').close();toast('Черновики очищены');
    }));
  }
- return {enabled,options,hidden:()=>cover.open};
+ return {enabled,options,hidden:()=>cover.open||!!$('community-spaces')?.open};
 })();
 
 function visibleFileName(name){
@@ -853,14 +854,28 @@ function offerSummary(body,input,id,version){
 }
 
 // Private servers share the current login. Stop media immediately on logout.
+async function openMessengerSpaces(initial='home'){
+ const account=me?.id, version=epoch;
+ const valid=()=>!!account && me?.id===account && version===epoch;
+ const {openSpaces}=await import('/web/spaces.js');
+ if(!valid())return;
+ const normalize=value=>String(value).normalize('NFKC').replace(/^@/,'').toLowerCase();
+ const matches=name=>chats.filter(c=>c.type==='DIRECT'&&normalize(c.title)===normalize(name));
+ await openSpaces({name:'Mango',css:'/web/spaces.css',initial,account,valid,
+   matches:name=>matches(name).length,
+   async compare(name){
+     const handles=new Set();
+     for(const chat of matches(name).slice(0,5)){
+       if(!valid())throw Error('Сеанс закрыт');
+       const members=await api('/conversations/'+chat.id+'/members');
+       for(const u of members.items)if(u.userId!==account&&u.username)handles.add(u.username);
+     }
+     return [...handles];
+   },
+   request:body=>api('/spaces',body)});
+}
 {
- const spacesButton = btn('Серверы',async()=>{
-   const account=me?.id, version=epoch;
-   const {openSpaces}=await import('/web/spaces.js');
-   if(!account||version!==epoch)return;
-   await openSpaces({name:'Mango',css:'/web/spaces.css',valid:()=>me?.id===account&&version===epoch,
-     request:body=>api('/spaces',body)});
- });
+ const spacesButton = btn('Серверы',()=>openMessengerSpaces());
  spacesButton.id='spaces-launch';
  $('new-chat').before(spacesButton);
 }
