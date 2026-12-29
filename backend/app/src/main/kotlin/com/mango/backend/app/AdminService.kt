@@ -270,6 +270,22 @@ class AdminService(private val db: Database, private val config: AppConfig, priv
         c.update("UPDATE server_settings SET kubernetes_config=? WHERE id=1",cleaned.toString())
         audit(c,actor,"KUBERNETES_SETTINGS","server",cleaned.toString())
     }
+    suspend fun scanner(actor: UUID, body: JsonObject? = null, save: Boolean = false): JsonObject {
+        authorize(actor)
+        val policy = Antivirus.policy()
+        if (body != null) {
+            if (policy.shared && (save || body.isNotEmpty())) throw AppException.Forbidden("Управление через Mango ID")
+            val selection = if (policy.shared) null else ScannerSelection(body.text("target", 270), body.number("timeout",180).toInt())
+            val checked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { policy.probe(selection) }
+            if (save) db.transaction { c ->
+                requireAdmin(c,actor)
+                audit(c,actor,"ANTIVIRUS_SETTINGS","server","timeout=${checked.timeout}")
+                policy.save(checked)
+            }
+        }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { policy.info() }
+    }
+
     suspend fun settings(actor:UUID):JsonObject=db.readOnly { c ->
         requireAdmin(c,actor)
         c.queryOne("SELECT * FROM server_settings WHERE id=1") { r -> buildJsonObject {
