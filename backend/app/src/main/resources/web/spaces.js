@@ -436,6 +436,45 @@ export async function openSpaces(opt) {
       hint('Можно посмотреть текст без отметки о прочтении. Ссылки и вложения не открываются.'),
     );
     let answering = false;
+    // Clamp the previous UTC month to its last day (31 March → 28/29 February).
+    const cutoff = new Date();
+    const day = cutoff.getUTCDate();
+    cutoff.setUTCDate(0);
+    cutoff.setUTCDate(Math.min(day, cutoff.getUTCDate()));
+    const old = home.inbox.filter(x => Date.parse(x.created) < cutoff.getTime()).slice(-20);
+    const unchanged = (list, x) => list.some(r =>
+      r.name === x.name && r.created === x.created && r.note === x.note);
+    if (old.length) {
+      const count = old.length;
+      const review = el('details', 'panel',
+        el('summary', '', 'Старше месяца · ' + count),
+        hint('До 20 самых ранних из загруженных запросов. Скрытие не откроет переписку. Отменить действие нельзя.'),
+        ...old.map(x => box('row', el('bdi', '', '@' + plainRequest(x.name)), hint(pretty(x.created)))),
+      );
+      const discard = btn('Скрыть старые запросы', async () => {
+        if (answering || rev !== v || !valid()) return;
+        if (!confirm('Скрыть перечисленные запросы старше месяца (' + count + ')? Свежие останутся во входящих.')) return;
+        answering = true;
+        let done = 0, failed = false;
+        try {
+          for (const x of old) {
+            if (rev !== v || !valid() || !review.open) break;
+            const fresh = await run('home');
+            if (rev !== v || !valid() || !review.open) break;
+            if (!unchanged(fresh.inbox, x)) continue;
+            await run('answer', {name:x.name, yes:false});
+            done++;
+          }
+        } catch { failed = true; }
+        finally { answering = false; }
+        if (rev !== v || !valid()) return;
+        await requests();
+        notice('Скрыто ' + done + ' из ' + count + (failed ? '. Ошибка, проверьте список.' :
+          done < count ? '. Остальные пропущены.' : '.'));
+      }, 'danger');
+      review.append(discard);
+      list.append(review);
+    }
     for (const x of home.inbox) {
       const handle = '@' + plainRequest(x.name);
       const summary = el('summary', 'intro-head',
@@ -472,7 +511,7 @@ export async function openSpaces(opt) {
             // The existing API addresses a request by login. Check the snapshot again before changing it.
             const fresh = await run('home');
             if (rev !== v || !submit.isConnected || !card.open) return;
-            if (!fresh.inbox.some(r => r.name === x.name && r.created === x.created && r.note === x.note)) {
+            if (!unchanged(fresh.inbox, x)) {
               await requests();
               notice('Запрос изменился. Проверьте список заново.');
               return;
@@ -581,6 +620,7 @@ export async function openSpaces(opt) {
         channel(fresh || data.channels[0]);
       } else {
         ch = fresh;
+        body.querySelector('.bot-operator')?.refreshOperator();
         const roster = body.querySelector('.room-roster');
         if (roster && fresh.kind === 'voice') roster.textContent = audience(fresh);
         drawNav();
@@ -832,7 +872,7 @@ export async function openSpaces(opt) {
     const forum = x.kind === 'forum' && !t;
     head(
       x.name,
-      srv.title + ' · ' + kinds[x.kind],
+      (srv.bot && !forum ? 'Бот · ' : '') + srv.title + ' · ' + kinds[x.kind],
       t && small('Все темы', 'back', () => channel(x)),
       small('Участники', 'people', members),
       srv.owner && small('Управление', 'settings', settings),
@@ -842,6 +882,19 @@ export async function openSpaces(opt) {
       options = box('tools'),
       editor = box('composer');
     body.append(options, feed, editor);
+    if (srv.bot && !forum) {
+      const describe = () => {
+        const owner = srv.members.find(m => m.owner);
+        return 'Бот «' + plainRequest(srv.bot) + '» · ' +
+          (owner ? 'владелец сервера @' + plainRequest(owner.name) : 'владелец не указан');
+      };
+      const operator = el('summary', '', describe());
+      const details = el('details', 'bot-operator', operator,
+        hint('Команда и ответ видны участникам канала. Для связи с владельцем отправьте ему запрос на переписку по логину.'),
+        btn('Запросы на переписку', requests, 'link'));
+      editor.append(details);
+      details.refreshOperator = () => { operator.textContent = describe(); };
+    }
     const key = srv.id + '-' + x.id + '-' + t;
     const search = el('input');
     search.type = 'search';
@@ -967,7 +1020,8 @@ export async function openSpaces(opt) {
             controls.append(
               btn(data.root.solved === m.id ? 'Снять отметку' : 'Решение', () => mutate('solution'), 'muted'),
             );
-          if (m.tag === 'poll')
+          if (m.tag === 'poll') {
+            item.append(hint('Участники видят итоги. Ваш выбор хранится на сервере с привязкой к аккаунту.'));
             for (const b of [true, false])
               controls.append(
                 btn(
@@ -976,6 +1030,7 @@ export async function openSpaces(opt) {
                   m.vote === b ? 'selected' : 'soft',
                 ),
               );
+          }
           if (srv.moderate || m.mine)
             controls.append(
               btn(
@@ -1022,8 +1077,9 @@ export async function openSpaces(opt) {
       options.append(sel);
     }
     if (x.kind === 'voice') {
-      const relay = field('relay', 'Только через TURN', {type:'checkbox', value:privateVoice});
+      const relay = field('relay', 'Только через TURN', {type:'checkbox', value:privateVoice || opt.relayOnly?.()});
       const toggle = relay.querySelector('input');
+      toggle.disabled = !!opt.relayOnly?.();
       toggle.onchange = () => { privateVoice = toggle.checked; };
       const audienceInfo = box('voice-preview', el('p', 'room-roster', audience(x)), relay,
         hint('При прямом подключении участникам может быть виден ваш IP. Выбор действует при следующем входе.'));
@@ -1072,6 +1128,8 @@ export async function openSpaces(opt) {
       input.placeholder = forum ? 'Описание темы' : 'Сообщение или /команда';
       input.setAttribute('aria-label', input.placeholder);
       input.name = 'text';
+      opt.prepareInput?.(input);
+      input.onfocus = () => opt.prepareInput?.(input);
       input.value = draft.text || '';
       const fields = forum
         ? [
@@ -1122,7 +1180,7 @@ export async function openSpaces(opt) {
         drafts.set(key, { ...Object.fromEntries(new FormData(f)), nonce: id });
       };
       input.onkeydown = (e) => {
-        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !opt.buttonOnly?.()) {
           e.preventDefault();
           f.requestSubmit();
         }
@@ -1201,7 +1259,7 @@ export async function openSpaces(opt) {
       return;
     }
     const iceServers = settings?.ice_servers || data.iceServers || [];
-    const relay = data.relayOnly || relayRequested;
+    const relay = data.relayOnly || relayRequested || opt.relayOnly?.();
     if (relay && !iceServers.some(s => [s.urls].flat().some(url => /^turns?:/i.test(url)))) {
       void leave();
       throw Error('Сервер TURN не настроен. Прямое подключение не выполнялось.');
@@ -1261,6 +1319,8 @@ export async function openSpaces(opt) {
     }
     navigator.mediaDevices?.addEventListener?.('devicechange', changedDevice);
     const audioChoice = field('systemSound', 'Передать звук экрана', {type:'checkbox'});
+    const displayChoice = field('allowMonitor', 'Разрешить весь экран или неизвестный источник один раз', {type:'checkbox'});
+    const monitor = displayChoice.querySelector('input');
     const includeSound = audioChoice.querySelector('input');
     const share = btn(
       'Показать экран',
@@ -1270,10 +1330,12 @@ export async function openSpaces(opt) {
           return;
         }
         if (!navigator.mediaDevices?.getDisplayMedia) throw Error('Демонстрация недоступна в этом браузере');
-        const version = screenVersion, withSound = includeSound.checked;
-        includeSound.checked = false;
+        const version = screenVersion, withSound = includeSound.checked, allowMonitor = monitor.checked;
+        includeSound.checked = monitor.checked = false;
         const stream = await navigator.mediaDevices.getDisplayMedia({
           audio: withSound,
+          monitorTypeSurfaces: allowMonitor ? 'include' : 'exclude',
+          surfaceSwitching: 'exclude',
           systemAudio: withSound ? 'include' : 'exclude',
           video: { displaySurface:'window', width: { ideal: 1280 }, frameRate: { ideal: 12, max: 24 } },
         });
@@ -1282,10 +1344,15 @@ export async function openSpaces(opt) {
           if (active) notice('Показ не начался. Проверьте участников и выберите окно заново.');
           return;
         }
+        if (!allowMonitor && !['window','browser'].includes(stream.getVideoTracks()[0].getSettings?.().displaySurface)) {
+          stream.getTracks().forEach(t => t.stop());
+          notice('Показ не начат. Выберите окно или вкладку. Браузер должен подтвердить тип источника.');
+          return;
+        }
         screenStream = stream;
         const [video] = stream.getVideoTracks(), sound = withSound && stream.getAudioTracks()[0];
         for (const t of stream.getAudioTracks()) if (t !== sound) t.stop();
-        includeSound.disabled = true;
+        includeSound.disabled = monitor.disabled = true;
         video.onended = () => { if (screenStream === stream) offScreen(); };
         await Promise.all([replace(1, video), replace(2, sound || null)]);
         if (!active || screenStream !== stream) return;
@@ -1302,8 +1369,8 @@ export async function openSpaces(opt) {
     );
     function offScreen() {
       ++screenVersion;
-      includeSound.disabled = false;
-      includeSound.checked = false;
+      includeSound.disabled = monitor.disabled = false;
+      includeSound.checked = monitor.checked = false;
       screenStream?.getTracks().forEach((t) => t.stop());
       screenStream = null;
       void replace(1, null);
@@ -1329,7 +1396,8 @@ export async function openSpaces(opt) {
     );
     sound.hidden = true;
     controls.append(mic);
-    if (srv.share) controls.append(share, audioChoice);
+    if (srv.share) controls.append(share, audioChoice, displayChoice,
+      hint('Проверьте участников. Новые знакомые могут увидеть пароли и уведомления. Выберите одно окно.'));
     controls.append(
       sound,
       btn(

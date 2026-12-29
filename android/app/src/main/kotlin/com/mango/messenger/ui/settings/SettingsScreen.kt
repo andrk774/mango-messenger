@@ -254,6 +254,9 @@ class SettingsViewModel @Inject constructor(
     fun setMessagePreview(enabled: Boolean) =
         update { settingsStore.setShowMessagePreviewInNotification(enabled) }
 
+    fun setMirrorMessages(enabled: Boolean) =
+        update { settingsStore.setMirrorMessageNotifications(enabled) }
+
     fun setReadReceipts(enabled: Boolean) = update { settingsStore.setSendReadReceipts(enabled) }
     fun setTypingIndicator(enabled: Boolean) =
         update { settingsStore.setSendTypingIndicator(enabled) }

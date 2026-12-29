@@ -306,7 +306,17 @@ async function loadMessages(scroll=false,before){
 // Local checks only. No prefetching, reputation requests or link history.
 const chatSecurity = (() => {
  const key = () => me?.id ? 'mango.chat.privacy.v1.' + me.id : null;
- const defaults = { hidePreview:false, hideReceipts:false, shieldOnBlur:false };
+ const defaults = { hidePreview:false, hideReceipts:false, shieldOnBlur:false,
+  buttonOnly:false, privateInput:false, favouriteCalls:false, forceRelay:false };
+ function prepareInput(input){
+  if(!input)return;
+  if(enabled('privateInput')){
+   input.autocomplete='off';input.spellcheck=false;
+   input.setAttribute('autocorrect','off');input.setAttribute('autocapitalize','off');
+  }else{
+   for(const attr of ['autocomplete','spellcheck','autocorrect','autocapitalize'])input.removeAttribute(attr);
+  }
+ }
  let owner=null, prefs={...defaults};
  const read=()=>{
   owner=key();prefs={...defaults};
@@ -317,8 +327,9 @@ const chatSecurity = (() => {
  };
  const enabled=field=>{if(owner!==key())read();return prefs[field];};
  window.addEventListener('storage',e=>{
-  if (me && (!e.key || e.key===key())) { read();renderChats(); }
+  if (me && (!e.key || e.key===key())) { read();prepareInput($('message-text'));renderChats(); }
  });
+ $('message-text').addEventListener('focus',e=>prepareInput(e.target));
  const cover=node('dialog',undefined,'privacy-cover'),returnButton=btn('Вернуться к переписке',()=>cover.close());
  cover.setAttribute('aria-label','Экран скрыт');
  cover.append(node('strong','Mango'),returnButton);
@@ -344,12 +355,17 @@ const chatSecurity = (() => {
   for(const [name,title] of [
    ['hidePreview','Скрывать текст в списке чатов'],
    ['hideReceipts','Не отправлять отметки о прочтении в личных чатах'],
-   ['shieldOnBlur','Скрывать экран при смене вкладки']
+   ['shieldOnBlur','Скрывать экран при смене вкладки'],
+   ['buttonOnly','Отправлять текст только кнопкой, включая каналы серверов'],
+   ['privateInput','Отключить автозаполнение и проверку слов в сообщениях, если клавиатура поддерживает'],
+   ['forceRelay','Передавать звонки и голосовые комнаты только через TURN. Если сервер недоступен, вход не состоится'],
+   ['favouriteCalls','Показывать входящие вызовы только из избранных чатов. Остальные видны в самом чате']
   ]){
    const label=node('label'),toggle=node('input');toggle.type='checkbox';toggle.checked=enabled(name);toggle.name=name;
    toggle.onchange=()=>{
     if(!me||owner!==key())return;
     prefs[name]=toggle.checked;
+    if(name==='privateInput')prepareInput($('message-text'));
     try{localStorage.setItem(key(),JSON.stringify(prefs));}catch{toast('Настройка действует до перезагрузки страницы');}
     renderChats();
    };
@@ -367,7 +383,7 @@ const chatSecurity = (() => {
     $('modal').close();toast('Черновики очищены');
    }));
  }
- return {enabled,options,hidden:()=>cover.open||!!$('community-spaces')?.open};
+ return {enabled,options,prepareInput,hidden:()=>cover.open||!!$('community-spaces')?.open};
 })();
 
 function visibleFileName(name){
@@ -862,6 +878,8 @@ async function openMessengerSpaces(initial='home'){
  const normalize=value=>String(value).normalize('NFKC').replace(/^@/,'').toLowerCase();
  const matches=name=>chats.filter(c=>c.type==='DIRECT'&&normalize(c.title)===normalize(name));
  await openSpaces({name:'Mango',css:'/web/spaces.css',initial,account,valid,
+   relayOnly:()=>chatSecurity.enabled('forceRelay'),
+   buttonOnly:()=>chatSecurity.enabled('buttonOnly'),prepareInput:chatSecurity.prepareInput,
    matches:name=>matches(name).length,
    async compare(name){
      const handles=new Set();

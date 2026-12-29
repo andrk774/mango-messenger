@@ -69,8 +69,11 @@ class Notifier @Inject constructor(
                 message.senderId == owner || message.type == MessageType.SYSTEM ||
                 (message.seq ?: Long.MAX_VALUE) <= conversation.lastReadSeq)) return@withContext
         val sender = message?.let { database.userDao().findById(it.senderId) }
+        val policy = com.mango.messenger.ChatNoticePolicy(
+            conversation.e2eeRequired, settings.mirrorMessageNotifications, settings.showMessagePreviewInNotification,
+        )
         val text = when {
-            !settings.showMessagePreviewInNotification -> "Новое сообщение"
+            !policy.showText -> "Новое сообщение"
             message == null -> "Новое сообщение"
             !message.body.isNullOrBlank() && message.type != MessageType.SYSTEM -> message.body!!
             message.type == MessageType.IMAGE -> "Фотография"
@@ -88,10 +91,11 @@ class Notifier @Inject constructor(
         post(
             id = conversationId.hashCode(),
             channel = CHANNEL_MESSAGES,
-            title = title,
+            title = if (policy.isProtected) "Mango" else title,
+            localOnly = policy.localOnly,
             text = text,
             intent = openIntent(MainActivity.EXTRA_CONVERSATION_ID, conversationId),
-            actions = if (message != null) listOf(
+            actions = if (message != null && policy.allowQuickActions) listOf(
                 NotificationCompat.Action.Builder(0, context.getString(R.string.notification_reply),
                     actionIntent(NotificationActionReceiver.REPLY, owner, conversationId, messageId, mutable = true))
                     .addRemoteInput(RemoteInput.Builder(NotificationActionReceiver.INPUT).setLabel(context.getString(R.string.notification_reply_hint)).build())
@@ -136,6 +140,7 @@ class Notifier @Inject constructor(
 
     @Suppress("MissingPermission") // проверено в canPost()
     private fun post(id: Int, channel: String, title: String, text: String, intent: PendingIntent,
+                     localOnly: Boolean = false,
                      actions: List<NotificationCompat.Action> = emptyList()) {
         // Синхронизация могла отозвать сессию, пока готовилось уведомление.
         if (sessionManager.currentAccessToken() == null) return
@@ -145,10 +150,12 @@ class Notifier @Inject constructor(
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
+            .setLocalOnly(localOnly)
             .setContentIntent(intent)
             // На экране блокировки — без содержимого, если текст скрыт настройкой.
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(NotificationCompat.Builder(context, channel)
+                .setLocalOnly(localOnly)
                 .setSmallIcon(R.drawable.ic_notification).setContentTitle("Mango")
                 .setContentText(context.getString(R.string.notification_hidden)).build())
             .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -58,6 +58,7 @@ data class UserSettings(
     val videoDownload: MediaDownloadMode = MediaDownloadMode.NEVER,
     val voiceDownload: MediaDownloadMode = MediaDownloadMode.NEVER,
     val mediaInRoaming: Boolean = false,
+    val mirrorMessageNotifications: Boolean = true,
 )
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -94,6 +95,7 @@ class SettingsStore @Inject constructor(
                 messageNotificationsEnabled = preferences[Keys.MESSAGE_NOTIFICATIONS] ?: true,
                 taskNotificationsEnabled = preferences[Keys.TASK_NOTIFICATIONS] ?: true,
                 showMessagePreviewInNotification = preferences[Keys.MESSAGE_PREVIEW] ?: true,
+                mirrorMessageNotifications = preferences[Keys.MIRROR_MESSAGES] ?: true,
                 sendReadReceipts = preferences[Keys.READ_RECEIPTS] ?: true,
                 sendTypingIndicator = preferences[Keys.TYPING_INDICATOR] ?: true,
                 autoDownloadMediaOnWifiOnly = preferences[Keys.WIFI_ONLY_MEDIA] ?: true,
@@ -128,6 +130,9 @@ class SettingsStore @Inject constructor(
     suspend fun setShowMessagePreviewInNotification(enabled: Boolean) =
         edit { it[Keys.MESSAGE_PREVIEW] = enabled }
 
+    suspend fun setMirrorMessageNotifications(enabled: Boolean) =
+        edit { it[Keys.MIRROR_MESSAGES] = enabled }
+
     suspend fun setSendReadReceipts(enabled: Boolean) =
         edit { it[Keys.READ_RECEIPTS] = enabled }
 
@@ -158,6 +163,7 @@ class SettingsStore @Inject constructor(
         val MESSAGE_NOTIFICATIONS = booleanPreferencesKey("message_notifications")
         val TASK_NOTIFICATIONS = booleanPreferencesKey("task_notifications")
         val MESSAGE_PREVIEW = booleanPreferencesKey("message_preview_in_notification")
+        val MIRROR_MESSAGES = booleanPreferencesKey("mirror_message_notifications")
         val READ_RECEIPTS = booleanPreferencesKey("read_receipts")
         val TYPING_INDICATOR = booleanPreferencesKey("typing_indicator")
         val WIFI_ONLY_MEDIA = booleanPreferencesKey("wifi_only_media")

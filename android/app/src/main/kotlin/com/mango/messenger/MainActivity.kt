@@ -59,9 +59,15 @@ class MainActivity : ComponentActivity() {
         deepLink.value = DeepLink.from(intent)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) ChatDevicePrivacy.expireCopy(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        ChatDevicePrivacy.hideRecents(this)
         if (savedInstanceState == null) deepLink.value = DeepLink.from(intent)
 
         setContent {

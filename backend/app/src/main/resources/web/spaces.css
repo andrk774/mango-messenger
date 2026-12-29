@@ -477,6 +477,9 @@ dialog#community-spaces::backdrop {
   background: var(--well);
 }
 .privateSpaceRoot .intro-text .copy { unicode-bidi: plaintext; }
+.privateSpaceRoot .bot-operator { margin-bottom:8px; font-size:13px; color:var(--dim); overflow-wrap:anywhere; }
+.privateSpaceRoot .bot-operator summary, .privateSpaceRoot .panel > summary { cursor:pointer; }
+.privateSpaceRoot .bot-operator summary { font-weight:600; }
 .privateSpaceRoot .intro-decision { display: grid; gap: 11px; }
 .privateSpaceRoot .tools {
   display: flex;

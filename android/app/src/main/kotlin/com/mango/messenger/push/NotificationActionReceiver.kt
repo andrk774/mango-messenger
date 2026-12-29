@@ -28,6 +28,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action != REPLY && action != READ) return
+        if (!com.mango.messenger.ChatDevicePrivacy.canAct(context)) return
         val owner = intent.getStringExtra(OWNER) ?: return
         val chat = intent.getStringExtra(CHAT) ?: return
         val message = intent.getStringExtra(MESSAGE) ?: return
@@ -36,6 +37,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val accepted = withTimeoutOrNull(8_000) {
+                    if (!com.mango.messenger.ChatDevicePrivacy.canAct(context)) return@withTimeoutOrNull false
                     handler.handle(action, owner, chat, message, reply)
                 } == true
                 if (accepted) {
@@ -71,7 +73,9 @@ class NotificationActionHandler @Inject constructor(
     suspend fun handle(action: String, owner: String, chat: String, messageId: String, reply: String?): Boolean {
         if (session.currentUserId() != owner || database.userDao().currentUserId() != owner) return false
         val message = database.messageDao().findById(messageId) ?: return false
-        if (message.conversationId != chat) return false
+        if (message.conversationId != chat || message.deletedAt != null) return false
+        val conversation = database.conversationDao().findById(chat) ?: return false
+        if (conversation.leftAt != null || conversation.e2eeRequired) return false
         val result = when (action) {
             NotificationActionReceiver.REPLY -> {
                 val text = reply?.trim().orEmpty()

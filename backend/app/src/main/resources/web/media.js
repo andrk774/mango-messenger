@@ -1,6 +1,12 @@
 'use strict';
 let voiceFile=null,recording=null,mediaGeneration=0,voiceUrl=null;
 const mediaCache=new Map();
+navigator.mediaDevices?.addEventListener?.('devicechange',()=>{
+ // Include cached messages even while switching conversations. Never auto-resume playback.
+ const players=new Set(document.querySelectorAll('.voice-message audio,#voice-preview'));
+ for(const entry of mediaCache.values())players.add(entry.element.querySelector('audio'));
+ for(const player of players)if(player&&!player.paused)player.pause();
+});
 async function attachmentBlob(a){
  if(a.encrypted){if(!window.mangoE2ee)throw Error('Модуль шифрования недоступен');return window.mangoE2ee.attachment(a);}
  const signed=await api('/attachments/'+a.id+'/url'),url=new URL(signed.url,location.origin);

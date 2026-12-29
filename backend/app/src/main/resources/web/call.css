@@ -3,6 +3,10 @@
 .camera-quality{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;font-size:14px;color:#edf2ff}
 .camera-quality select{max-width:100%;min-height:40px;padding:8px 12px;border:1px solid #ffffff55;border-radius:12px;background:#183a5c;color:#fff;font:inherit}
 .camera-quality select:focus-visible{outline:3px solid #f5c266;outline-offset:2px}
+.camera-quality #try-camera{font-size:14px;min-height:38px;padding:6px 14px}
+.camera-preview{width:min(420px,93vw);text-align:center;color:white;background:#183952;border:1px solid #ffffff44;border-radius:20px}
+.camera-preview::backdrop{background:#04122bbd}
+.camera-preview video{display:block;width:100%;max-height:50dvh;object-fit:contain;margin-bottom:15px;border-radius:14px;background:#07172a;transform:scaleX(-1)}
 .video-resolution{position:absolute;z-index:1;top:12px;left:12px;padding:5px 10px;border-radius:10px;background:#102436d9;color:#fff;font-size:12px;pointer-events:none}
 footer{position:sticky;bottom:0;z-index:2;background:#264c70ed;border-radius:24px;padding:12px;box-shadow:0 -8px 24px #10243626}
 

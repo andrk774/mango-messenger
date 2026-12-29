@@ -114,6 +114,11 @@ fun ConversationScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val context = LocalContext.current
+    val protect = state.conversation?.e2eeRequired != false
+    androidx.compose.runtime.DisposableEffect(context, protect) {
+        val release = if (protect) com.mango.messenger.ChatDevicePrivacy.protect(context) else null
+        onDispose { release?.invoke() }
+    }
     var viewedAttachmentId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     state.messages.flatMap { it.attachments }.firstOrNull { it.id.value == viewedAttachmentId }?.let { attachment ->
         val owner=state.messages.firstOrNull { m -> m.attachments.any {it.id==attachment.id} }
@@ -492,8 +497,7 @@ private fun MessageList(
                         if(message.historyOrigin==null && !message.id.value.startsWith("e2ee-")) androidx.compose.material3.DropdownMenuItem(text = { Text("\u0420\u0435\u0430\u043a\u0446\u0438\u044f") }, onClick = { actions = false; showReactions = true })
                         if (!message.text.isNullOrBlank()) {
                             androidx.compose.material3.DropdownMenuItem(text = { Text("\u041a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u0442\u044c") }, onClick = {
-                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Message", message.text))
+                                message.text?.let { com.mango.messenger.ChatDevicePrivacy.copy(context, it) }
                                 actions = false
                             })
                         }

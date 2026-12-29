@@ -180,6 +180,18 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `watch mirroring does not affect phone alerts or previews`() = runTest {
+        val target = file("mirror")
+        withSettings(target) { store, _ -> store.setMirrorMessageNotifications(false) }
+        withSettings(target) { store, _ ->
+            val saved = store.settings.first()
+            assertFalse(saved.mirrorMessageNotifications)
+            assertTrue(saved.messageNotificationsEnabled)
+            assertTrue(saved.showMessagePreviewInNotification)
+        }
+    }
+
+    @Test
     fun `notification toggles are independent`() = runTest {
         withSettings(file("notifications")) { store, _ ->
             store.setMessageNotificationsEnabled(false)

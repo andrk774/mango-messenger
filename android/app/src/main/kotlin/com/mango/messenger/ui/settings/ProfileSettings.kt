@@ -156,6 +156,8 @@ fun SettingsScreen(onSignOut:()->Unit,onContacts:()->Unit,onNotifications:()->Un
                 "Внешний вид" -> AppearanceSettings(state.settings,viewModel)
                 "Уведомления" -> SettingsGroup {
                     SwitchRow("Новые сообщения",state.settings.messageNotificationsEnabled,viewModel::setMessageNotifications)
+                    SwitchRow("Дублировать на часы",state.settings.mirrorMessageNotifications,viewModel::setMirrorMessages,
+                        "Для новых уведомлений о сообщениях. В зашифрованных чатах уведомления всегда остаются на телефоне.")
                     SwitchRow("Задачи и напоминания",state.settings.taskNotificationsEnabled,viewModel::setTaskNotifications)
                     SwitchRow("Показывать текст сообщения",state.settings.showMessagePreviewInNotification,viewModel::setMessagePreview,"Содержимое в уведомлениях; на экране блокировки скрыто")
                 }

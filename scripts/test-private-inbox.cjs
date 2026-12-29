@@ -9,7 +9,7 @@ const chat={id:'b',type:'DIRECT',title:'lena',isFavourite:true,unreadCount:1};
 function mediaFixture(){
  const log=window.captureLog={pc:[],screens:[],tracks:[],sent:[]};
  function stream(kinds){
-  const tracks=kinds.map(kind=>({kind,stop(){this.stopped=true;}}));
+  const tracks=kinds.map(kind=>({kind,getSettings(){return {displaySurface:log.surface};},stop(){this.stopped=true;}}));
   log.tracks.push(...tracks);
   return {getTracks:()=>tracks,getVideoTracks:()=>tracks.filter(t=>t.kind==='video'),getAudioTracks:()=>tracks.filter(t=>t.kind==='audio')};
  }
@@ -59,9 +59,10 @@ async function run(browser,width){
     approval=body.enabled;
    }
    if(body.op==='answer')inbox.splice(inbox.findIndex(x=>x.name===body.name),1);
-   if(body.op==='state')json={id:1,title:'Клуб',members:[],topics:[],ready:true,speak:true,share:true,canPost:true,
+   if(body.op==='state')json={id:1,title:'Клуб',members:[{name:'admin',owner:true}],bot:'Друг',
+    command:'rules',topics:[],ready:true,speak:true,share:true,canPost:true,
     channels:[{id:5,name:'Общая',group:'Обсуждение',kind:'voice',live}]};
-   if(body.op==='feed')json={posts:[]};
+   if(body.op==='feed')json={posts:[{id:1,name:'lena',bot:'Друг',tag:'poll',body:'Вопрос',agree:1,disagree:0,created:intro.created}]};
    if(['connect','pulse'].includes(body.op))json={peer:'a',peers,packets:[],iceServers:turn?[{urls:['turn:example.org']}]:[]};
   }
   return route.fulfill({json});
@@ -109,11 +110,28 @@ async function run(browser,width){
   assert.deepEqual(ops.filter(o=>o.op==='request'),[{op:'request',name:'alex',text:'Тестовый текст'}]);
   assert(await page.evaluate(()=>chatSecurity.hidden()));
   await click(spaces,'Закрыть');
-  await page.evaluate(()=>chatSecurity.options());await click(page,'Запросы и согласие на переписку');
+  inbox.push(...['older','changed','oldest'].map(name=>({...intro,name,created:'2020-01-01T12:00:00Z'})),
+    {...intro,name:'new',created:new Date().toISOString()});
+  await page.evaluate(()=>chatSecurity.options());
+  await page.locator('[name=buttonOnly]').check();await page.locator('[name=privateInput]').check();
+  await click(page,'Запросы и согласие на переписку');
   await spaces.getByText('Согласие включено').waitFor();assert.deepEqual(receipts,[]);
+  await spaces.getByText('Старше месяца · 3').click();
+  page.once('dialog',d=>d.dismiss());await click(spaces,'Скрыть старые запросы');
+  assert.equal(inbox.length,4);inbox[1].created=new Date().toISOString();
+  page.once('dialog',d=>d.accept());await click(spaces,'Скрыть старые запросы');
+  await spaces.getByText(/Скрыто 2 из 3/).waitFor();
+  assert.deepEqual(inbox.map(x=>x.name),['changed','new']);
+  assert.deepEqual(ops.filter(o=>o.op==='answer').slice(-2).map(o=>[o.name,o.yes]),[['older',false],['oldest',false]]);
   console.log('PASS',width,'readless, comparison, confirmation, stale request, private notes, server preference');
   if(width<700)return;
   await spaces.locator('.navitem').filter({hasText:'Клуб'}).click();
+  await spaces.getByText(/владелец сервера @admin/).waitFor();
+  await spaces.getByText(/Участники видят итоги/).waitFor();
+  assert.match(await spaces.locator('.heading').textContent(),/Бот · Клуб/);
+  const draft=spaces.locator('textarea[name=text]');await draft.fill('текст');await draft.press('Enter');
+  assert.equal(await draft.inputValue(),'текст\n');assert.equal(await draft.getAttribute('spellcheck'),'false');
+  assert(!ops.some(o=>o.op==='send'));
   await spaces.locator('[name=relay]').check();live=['test','lena'];
   await spaces.locator('#join-voice').click();await spaces.getByText(/Состав комнаты изменился/).waitFor();
   assert(!ops.some(o=>o.op==='connect'));
@@ -125,11 +143,15 @@ async function run(browser,width){
   await click(spaces,'Включить микрофон');await spaces.getByText('Выключить микрофон').waitFor();
   await page.evaluate(()=>navigator.mediaDevices.dispatchEvent(new Event('devicechange')));
   assert(await page.evaluate(()=>captureLog.tracks[0].stopped));
+  await page.evaluate(()=>captureLog.surface='monitor');
+  await click(spaces,'Показать экран');await spaces.getByText(/Показ не начат/).waitFor();
+  assert(await page.evaluate(()=>captureLog.tracks.every(t=>t.stopped)&&!captureLog.sent.some(([,kind])=>kind==='video')));
+  await page.evaluate(()=>captureLog.surface='window');
   await click(spaces,'Показать экран');await spaces.getByText('Завершить показ').waitFor();
-  assert(await page.evaluate(()=>!captureLog.screens[0].audio&&captureLog.tracks.at(-1).stopped));
+  assert(await page.evaluate(()=>!captureLog.screens[1].audio&&captureLog.tracks.at(-1).stopped));
   await click(spaces,'Завершить показ');await spaces.locator('[name=systemSound]').check();
   await click(spaces,'Показать экран');await spaces.getByText('Завершить показ').waitFor();
-  assert(await page.evaluate(()=>captureLog.screens[1].audio));
+  assert(await page.evaluate(()=>captureLog.screens[2].audio));
   peers.push({peer:'c',name:'guest'});
   await page.waitForFunction(()=>captureLog.pc.length===2);
   assert(await page.evaluate(()=>captureLog.tracks.every(t=>t.stopped)&&!captureLog.sent.some(([id,type])=>id===2&&type==='video')));

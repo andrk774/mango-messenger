@@ -15,6 +15,7 @@
  function controlLabel(id,text){const b=$(id);b.classList.add('call-control');b.setAttribute('aria-label',text);b.replaceChildren();const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',({mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3 M8 22h8',camera:'M3 5h12v14H3z M15 9l6-3v12l-6-3',leave:'M3 15l1-5q8-6 16 0l1 5-5 1-1-4H9l-1 4z',sound:'M3 9h4l5-5v16l-5-5H3z M16 7q6 5 0 10'})[id]);svg.append(p);b.append(svg,document.createTextNode(text));}
  const share=document.createElement('button'),quiet=document.createElement('button');
  const audioOption=$('share-audio'),limit=$('share-limit'),options=$('screen-options');
+ const wholeScreen=$('share-monitor');
  share.id='share-screen';share.hidden=!navigator.mediaDevices?.getDisplayMedia;
  quiet.id='quiet-mode';quiet.textContent='Выключить камеру и микрофон';
  $('leave').before(share,quiet);
@@ -40,10 +41,13 @@
   const session={participant,tracks:[],timer:null};
   sharing=session;
   const minutes=Number(limit.value),audio=audioOption.checked;
+  const allowMonitor=!!wholeScreen?.checked;
+  if(wholeScreen)wholeScreen.checked=false;
   controls();
   try{
    const tracks=await LivekitClient.createLocalScreenTracks({
     audio,video:{displaySurface:'window'},preferCurrentTab:false,
+    monitorTypeSurfaces:allowMonitor?'include':'exclude',
     systemAudio:audio?'include':'exclude',selfBrowserSurface:'exclude',surfaceSwitching:'exclude'
    });
    if(session!==sharing){tracks.forEach(track=>track.stop());return;}
@@ -53,6 +57,10 @@
    });
    const video=session.tracks.find(track=>track.kind==='video');
    if(!video)throw Error('no screen');
+   if(!allowMonitor&&!['window','browser'].includes(video.mediaStreamTrack.getSettings?.().displaySurface)){
+    endShare('Показ не начат. Выберите окно или вкладку. Браузер должен подтвердить тип источника.');
+    return;
+   }
    video.mediaStreamTrack.addEventListener('ended',()=>{
     if(session===sharing)endShare('Показ завершён');
    },{once:true});
@@ -67,6 +75,7 @@
   }catch{if(session===sharing)endShare('Демонстрация не начата');}
  };
  quiet.onclick=async()=>{
+  closePreview();
   const current=room;
   if(!current||joining||quietBusy)return;
   const p=current.localParticipant;
@@ -79,6 +88,8 @@
  };
  function controls(){
   share.disabled=!room||joining;
+  tryCamera.hidden=!room||joining||!!config?.voice||!navigator.mediaDevices?.getUserMedia;
+  if(!room&&preview.open)closePreview();
   share.setAttribute('aria-pressed',String(!!sharing));
   options.hidden=share.hidden||!room||joining||!!sharing;
   quiet.disabled=!room||joining||quietBusy||!(room.localParticipant.isMicrophoneEnabled||room.localParticipant.isCameraEnabled);
@@ -86,7 +97,59 @@
  function stop(){endShare();finished=true;joining=false;const old=room;room=null;old?.disconnect(true);$('participants').replaceChildren();$('join').disabled=true;$('sound').hidden=true;controls();status('Звонок завершён. Закройте окно, чтобы вернуться в чат.');}
  window.startMangoCall=value=>{if(config||finished)return;if(!value||typeof value.token!=='string'||typeof value.url!=='string')return;config=value;$('join').disabled=false;if(value.autoJoin)queueMicrotask(()=>$('join').click());status(value.video?'Видеозвонок':'Аудиозвонок');};
  window.addEventListener('message',e=>{if(e.origin===location.origin&&e.source===parent&&e.data?.type==='mango-call')window.startMangoCall(e.data.config);});
+ // Capture a local, muted preview only. The SDK never receives this stream.
+ const preview=document.createElement('dialog'),sample=document.createElement('video');
+ const tryCamera=document.createElement('button'),done=document.createElement('button'),caption=document.createElement('p');
+ tryCamera.id='try-camera';tryCamera.textContent='Проверить кадр';
+ tryCamera.hidden=!navigator.mediaDevices?.getUserMedia;
+ qualityLabel.append(tryCamera);
+ preview.className='camera-preview';preview.setAttribute('aria-label','Проверка камеры');
+ sample.muted=true;sample.playsInline=true;
+ done.textContent='Закрыть и выключить камеру';
+ preview.append(caption,sample,done);document.body.append(preview);
+ let previewId=0,previewTimer;
+ function closePreview(){
+  previewId++;clearTimeout(previewTimer);
+  sample.srcObject?.getTracks().forEach(t=>t.stop());sample.srcObject=null;
+  preview.close();
+ }
+ done.onclick=closePreview;
+ preview.oncancel=e=>{e.preventDefault();closePreview();};
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)closePreview();});
+ window.addEventListener('pagehide',closePreview);
+ tryCamera.onclick=async()=>{
+  if(room?.localParticipant.isCameraEnabled)return status('Выключите передачу видео перед проверкой кадра.');
+  const check=++previewId;
+  caption.textContent='Только на этом устройстве. Проверка завершится через 30 секунд.';
+  preview.showModal();previewTimer=setTimeout(closePreview,30000);
+  try{
+   const stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+   if(check!==previewId||!preview.open||finished){stream.getTracks().forEach(t=>t.stop());return;}
+   sample.srcObject=stream;
+   await sample.play();
+  }catch{
+   if(check===previewId){closePreview();status('Камера недоступна. Проверьте разрешения.');}
+  }
+ };
+ navigator.mediaDevices?.addEventListener?.('devicechange',async()=>{
+  closePreview();
+  const current=room,p=current?.localParticipant;
+  if(!p?.isMicrophoneEnabled)return;
+  try{
+   const track=p.getTrackPublication?.(LivekitClient.Track.Source.Microphone)?.track;
+   if(track?.mediaStreamTrack)track.mediaStreamTrack.enabled=false;
+   await p.setMicrophoneEnabled(false);
+   if(room!==current)return;
+   if(p.isMicrophoneEnabled)throw Error();
+   status('Устройства изменились. Микрофон выключен.');
+  }catch{
+   if(room===current){stop();status('Не удалось выключить микрофон при смене устройства. Звонок завершён.');}
+  }finally{controls();}
+ });
  $('join').onclick=async()=>{if(!config||joining||finished)return;joining=true;$('join').disabled=true;status('Подключаемся…');try{
+   if(config.relayOnly&&!config.iceServers?.some(s=>[s.urls].flat().some(url=>/^turns?:/i.test(url)))){
+    config.token='';stop();status('TURN не настроен. Прямое подключение не выполнялось.');return;
+   }
    const {Room,RoomEvent}=LivekitClient;room=new Room({adaptiveStream:true,dynacast:true,publishDefaults:{simulcast:true,videoEncoding:LivekitClient.VideoPresets.h1080.encoding}});const current=room;
    room.on(RoomEvent.ParticipantConnected,p=>{if(room!==current)return;endShare('Подключился новый участник. Для продолжения запустите показ снова.');participantTile(p);}).on(RoomEvent.ParticipantDisconnected,p=>document.getElementById('p-'+p.identity)?.remove())
    .on(RoomEvent.TrackSubscribed,(t,publication,p)=>attach(t,p)).on(RoomEvent.TrackUnsubscribed,t=>remove(t))
