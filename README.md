@@ -33,7 +33,7 @@
 
 [Посмотреть мобильный интерфейс, список задач и панель администратора](PROJECT_HISTORY.md#скриншоты)
 
-[Задачи и ответы](docs/TASKS_AND_REPLIES.md) · [OpenAPI](docs/api/openapi.yaml) · [Панель администратора](docs/WEB_ADMIN.md) · [Проверка backend](#backend-тесты) · [Локальный выпуск](docs/LOCAL_RELEASE.md)
+[Папки, архив и поиск по сообщениям](docs/CHAT_ORGANIZATION_RU.md) · [Задачи и ответы](docs/TASKS_AND_REPLIES.md) · [OpenAPI](docs/api/openapi.yaml) · [Панель администратора](docs/WEB_ADMIN.md) · [Проверка backend](#backend-тесты) · [Локальный выпуск](docs/LOCAL_RELEASE.md)
 
 Поведение описано для исходников. Для работающего сервера и установленного Android-клиента учитывайте версии каждого компонента.
 

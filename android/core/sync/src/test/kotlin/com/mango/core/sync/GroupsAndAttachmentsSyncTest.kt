@@ -2,6 +2,13 @@ package com.mango.core.sync
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mango.core.common.DefaultDispatcherProvider
+import com.mango.core.common.Outcome
+import com.mango.core.common.UuidV7Generator
+import com.mango.core.data.repository.ChatOrganizationRepository
+import com.mango.core.data.repository.DefaultConversationRepository
+import com.mango.core.model.ConversationId
+import kotlinx.coroutines.flow.first
 import com.mango.core.common.MutableTimeProvider
 import com.mango.core.common.NoOpLogger
 import com.mango.core.common.RetryPolicy
@@ -63,6 +70,7 @@ class GroupsAndAttachmentsSyncTest {
     private lateinit var database: MangoDatabase
     private lateinit var session: TestSession
     private lateinit var applier: EventApplier
+    private lateinit var messaging: MessagingRemoteDataSource
     private lateinit var processor: OutboxProcessor
 
     private val time = MutableTimeProvider(Instant.ofEpochMilli(1_700_000_000_000))
@@ -89,9 +97,10 @@ class GroupsAndAttachmentsSyncTest {
             .build()
 
         applier = EventApplier(database, json, NoOpLogger())
+        messaging = MessagingRemoteDataSource(retrofit.create(MessagingApi::class.java))
         processor = OutboxProcessor(
             database = database,
-            remote = MessagingRemoteDataSource(retrofit.create(MessagingApi::class.java)),
+            remote = messaging,
             tasksRemote = TasksRemoteDataSource(retrofit.create(TasksApi::class.java)),
             attachmentsRemote = AttachmentsRemoteDataSource(
                 retrofit.create(AttachmentsApi::class.java),
@@ -220,6 +229,97 @@ class GroupsAndAttachmentsSyncTest {
 
         assertEquals(me, database.userDao().currentUserId(), "Без отметки приложение не знает, кто вошёл")
         assertEquals(MemberRole.ADMIN, database.conversationDao().roleOf(chat, me))
+    }
+
+    @Test
+    fun pagingDeduplicatesConversationsAndSupportsLegacyLastPage() = runTest {
+        val repo = DefaultConversationRepository(database, messaging, UuidV7Generator(), time, DefaultDispatcherProvider())
+        val one = conversationDto("Первый")
+        val duplicate = conversationDto("Дубликат")
+        val two = conversationDto("Второй").replace(chat, "conv-2")
+        respond(200, """{"items":[$one],"lastEventId":3,"nextCursor":"next +/>"}""")
+        respond(200, """{"items":[$duplicate,$two],"lastEventId":4}""")
+        assertTrue(repo.refresh() is Outcome.Success)
+        assertEquals("200", server.takeRequest().url.queryParameter("limit"))
+        assertEquals("next +/>", server.takeRequest().url.queryParameter("cursor"))
+        assertEquals(setOf("Первый","Второй"), repo.observeConversations().first().map { it.title }.toSet())
+    }
+
+    @Test
+    fun muteRequiresServerAcknowledgementAndKeepsOtherPreferences() = runTest {
+        val repo = DefaultConversationRepository(database, messaging, UuidV7Generator(), time, DefaultDispatcherProvider())
+        val dao = database.conversationDao()
+        dao.setOrganization(chat, pinned = true, archived = false)
+        val payload = conversationDto("Чат").dropLast(1)
+        respond(200, """$payload,"mutedUntil":"9999-12-31T00:00:00Z"}""")
+        assertTrue(repo.setMuted(ConversationId(chat), true) is Outcome.Success)
+        val request = server.takeRequest()
+        assertEquals("/v1/conversations/$chat/mute", request.url.encodedPath)
+        assertEquals("""{"muted":true}""", request.body!!.utf8())
+        respond(403, "{}")
+        assertTrue(repo.setMuted(ConversationId(chat), false) is Outcome.Failure)
+        assertNotNull(dao.findById(chat)!!.mutedUntil)
+        respond(200, conversationDto("Чат"))
+        assertTrue(repo.setMuted(ConversationId(chat), false) is Outcome.Success)
+        assertNull(dao.findById(chat)!!.mutedUntil)
+        assertTrue(dao.findById(chat)!!.isPinned)
+    }
+
+    @Test
+    fun organizationUsesPartialUpdatesAndVersionedFoldersOnlyForCurrentAccount() = runTest {
+        val repo = ChatOrganizationRepository(database, messaging, session.guard, DefaultDispatcherProvider())
+        val dao = database.conversationDao()
+        dao.updateDraft(chat, "черновик", 1)
+        dao.advanceLastReadSeq(chat, 9)
+        val payload = conversationDto("Чат").dropLast(1)
+        respond(200, """$payload,"isPinned":true}""")
+        assertTrue(repo.organize(ConversationId(chat), pinned = true) is Outcome.Success)
+        val request = server.takeRequest()
+        assertEquals("/v1/conversations/$chat/organization", request.url.encodedPath)
+        assertEquals("""{"pinned":true}""", request.body!!.utf8())
+        val stored = dao.findById(chat)!!
+        assertTrue(stored.isPinned)
+        assertEquals("черновик", stored.draft)
+        assertEquals(9L, stored.lastReadSeq)
+
+        respond(200, """{"items":[{"id":"f","title":"Проект","rule":"manual","version":3,"include":["$chat"]}]}""")
+        assertTrue(repo.refreshFolders() is Outcome.Success)
+        assertEquals("/v1/chat-folders", server.takeRequest().url.encodedPath)
+        val folder = repo.folders().first().single()
+        assertEquals(setOf(chat), folder.include)
+        respond(409, "{}")
+        assertTrue(repo.saveFolder(folder.copy(title = "Конфликт")) is Outcome.Failure)
+        assertEquals(folder, repo.folders().first().single())
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/v1/chat-folders/f", put.url.encodedPath)
+        assertTrue(put.body!!.utf8().contains(""""version":3"""))
+        respond(200, """{"version":4}""")
+        assertTrue(repo.saveFolder(folder.copy(title = "Команда")) is Outcome.Success)
+        server.takeRequest()
+        val updated = repo.folders().first().single()
+        assertEquals(4, updated.version)
+        respond(200, """{"deleted":true}""")
+        assertTrue(repo.saveFolder(updated, delete = true) is Outcome.Success)
+        assertEquals("4", server.takeRequest().url.queryParameter("version"))
+        assertTrue(repo.folders().first().isEmpty())
+        session.signIn("someone-else")
+        assertTrue(repo.organize(ConversationId(chat), archived = true) is Outcome.Failure)
+        assertTrue(repo.refreshFolders() is Outcome.Failure)
+        assertEquals(5, server.requestCount)
+    }
+
+    @Test
+    fun organizationFollowsSnapshotWhileDraftAndReadStateStayIntact() = runTest {
+        val dao = database.conversationDao()
+        dao.updateDraft(chat, "черновик", 1)
+        val payload = conversationDto("Чат").dropLast(1)
+        applier.applyBatch(listOf(event(1, "CONVERSATION_UPDATED", """{"conversation":$payload,"isPinned":true}}""")))
+        assertTrue(dao.findById(chat)!!.isPinned)
+        applier.applyBatch(listOf(event(2, "CONVERSATION_UPDATED", """{"conversation":$payload,"isArchived":true}}""")))
+        val archived = dao.findById(chat)!!
+        assertTrue(archived.isArchived && !archived.isPinned)
+        assertEquals("черновик", archived.draft)
     }
 
     @Test

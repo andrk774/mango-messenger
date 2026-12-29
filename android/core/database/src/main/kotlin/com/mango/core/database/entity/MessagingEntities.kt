@@ -51,8 +51,16 @@ data class ConversationEntity(
     val draft: String?,
     @ColumnInfo(name = "my_role") val myRole: MemberRole?,
     @ColumnInfo(name = "is_archived", defaultValue = "0") val isArchived: Boolean = false,
+    @ColumnInfo(name = "is_pinned", defaultValue = "0") val isPinned: Boolean = false,
     @ColumnInfo(name = "left_at") val leftAt: Long?,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
+
+/** Snapshot of private server folders, keyed by the account that fetched it. */
+@Entity(tableName = "chat_folder_cache")
+data class ChatFolderCache(
+    @PrimaryKey @ColumnInfo(name = "owner_id") val ownerId: String,
+    val payload: String,
 )
 
 @Entity(

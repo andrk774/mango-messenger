@@ -25,7 +25,7 @@ function renderWorkspaceSidebar(){
   const cloud=node('a','Открыть CloudBox ↗');cloud.href='https://cloud.mangoecosystem.ru/';cloud.target='_blank';cloud.rel='noopener noreferrer';workspaceSidebar.append(cloud);
  }
  workspaceSidebar.append(node('h3','Командные чаты'));
- for(const c of chats.slice(0,12)){const b=btn(c.title,async()=>{showScreen('chats');await openChat(c);});if(c.unreadCount)b.append(node('span',c.unreadCount,'badge'));workspaceSidebar.append(b);}
+ for(const c of chats.filter(c=>!c.isArchived).slice(0,12)){const b=btn(c.title,async()=>{showScreen('chats');await openChat(c);});if(c.unreadCount)b.append(node('span',c.unreadCount,'badge'));workspaceSidebar.append(b);}
  if(!chats.length)workspaceSidebar.append(btn('Загрузить чаты',async()=>{await loadChats();renderWorkspaceSidebar();}));
 }
 function enhanceWorkspace(){const b=activeBoard;if(!b)return;const tabs=node('div',undefined,'workspace-tabs');for(const [key,label] of [['board','Доска'],['list','Список'],['calendar','Календарь']]){const button=btn(label,()=>{workspaceView=key;renderBoard();});button.setAttribute('aria-pressed',String(workspaceView===key));tabs.append(button);}tabs.append(btn('＋ Задача',()=>addCard(b.columns[0].id),'primary'));boardPanel.querySelector('.task-filters').before(tabs);
@@ -53,20 +53,39 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
 'use strict';
 // Chat presentation. Favourites belong to authenticated memberships and sync through the API.
 (() => {
- const paths={later:'M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z',chat:'M21 11a8 8 0 0 1-8 8H7l-4 3V11a9 9 0 1 1 18 0Z',plus:'M12 5v14M5 12h14',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',star:'m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z',phone:'M5 3h4l2 5-3 2a14 14 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2C10 21 3 14 3 5a2 2 0 0 1 2-2Z',video:'M3 5h12v14H3zM15 10l6-4v12l-6-4',people:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M17 4a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4',attach:'m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9',smile:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 14c2 3 6 3 8 0M8 9h.01M16 9h.01',send:'m22 2-7 20-4-9-9-4L22 2ZM11 13 22 2',profile:'M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10',more:'M5 12h.01M12 12h.01M19 12h.01',stories:'M12 3a9 9 0 0 1 9 9M21 16a9 9 0 0 1-7 5M9 21a9 9 0 0 1-6-7M3 9a9 9 0 0 1 5-6M10 8l6 4-6 4V8Z'};
+ const paths={
+  folder:'M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2Z',
+  pin:'M16 3l5 5-3 1-4 5-.5 4L6 10.5l4-.5 5-4zM10 14l-7 7',
+  archive:'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
+  unread:'M20 12a8 8 0 0 1-8 8H5l-2 2v-9a9 9 0 0 1 10-9M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  silent:'M4 4l16 16M6 8a8 8 0 0 0-1 4v2l-2 3h13M10 20q2 2 4 0M9 5a7 7 0 0 1 10 6v3',
+  bell:'M5 11a7 7 0 1 1 14 0v3l2 3H3l2-3ZM10 20q2 2 4 0',
+  draft:'M5 16 17 4l3 3-12 12-5 1zM14 7l3 3M13 20h8',
+  filters:'M4 6h16M7 12h10M10 18h4',
+  later:'M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z',chat:'M21 11a8 8 0 0 1-8 8H7l-4 3V11a9 9 0 1 1 18 0Z',plus:'M12 5v14M5 12h14',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',star:'m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z',phone:'M5 3h4l2 5-3 2a14 14 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2C10 21 3 14 3 5a2 2 0 0 1 2-2Z',video:'M3 5h12v14H3zM15 10l6-4v12l-6-4',people:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M17 4a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4',attach:'m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9',smile:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 14c2 3 6 3 8 0M8 9h.01M16 9h.01',send:'m22 2-7 20-4-9-9-4L22 2ZM11 13 22 2',profile:'M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10',more:'M5 12h.01M12 12h.01M19 12h.01',stories:'M12 3a9 9 0 0 1 9 9M21 16a9 9 0 0 1-7 5M9 21a9 9 0 0 1-6-7M3 9a9 9 0 0 1 5-6M10 8l6 4-6 4V8Z'};
  function icon(kind){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('fill','none');s.setAttribute('stroke','currentColor');s.setAttribute('stroke-width','1.8');s.setAttribute('stroke-linecap','round');s.setAttribute('stroke-linejoin','round');s.setAttribute('aria-hidden','true');const p=document.createElementNS(s.namespaceURI,'path');p.setAttribute('d',paths[kind]);s.append(p);return s;}
  function iconButton(b,kind,label){if(!b)return;b.replaceChildren(icon(kind));b.title=label;b.setAttribute('aria-label',label);b.classList.add('shell-icon');}
  function avatar(title,url,id){const el=node('span',undefined,'chat-avatar avatar-tone-'+([...String(id||title)].reduce((a,c)=>a+c.codePointAt(0),0)%5));el.setAttribute('aria-hidden','true');el.textContent=(title||'?').trim().split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]).join('').toLocaleUpperCase();if(url){try{const u=new URL(url,location.origin);if((u.origin===location.origin&&['https:','http:'].includes(u.protocol))||(/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(url)&&url.length<500000)){const img=node('img');img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';img.src=u.href;img.onerror=()=>img.remove();el.append(img);}}catch{}}return el;}
  function timeLabel(value){const d=new Date(value);if(!value||!Number.isFinite(d.getTime()))return null;const now=new Date(),yesterday=new Date(now);yesterday.setDate(now.getDate()-1);let label=d.toLocaleDateString('ru-RU',{day:'numeric',month:'short',...(d.getFullYear()!==now.getFullYear()?{year:'numeric'}:{})});if(d.toDateString()===now.toDateString())label=d.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});else if(d.toDateString()===yesterday.toDateString())label='Вчера';const t=node('time',label,'chat-time');t.dateTime=d.toISOString();t.title=d.toLocaleString('ru-RU');return t;}
  let filter='all',owner=null,favourites=new Set(),favouriteBusy=false;
  function loadFavourites(){if(owner!==me?.id){owner=me?.id||null;filter='all';}favourites=new Set(chats.filter(c=>c.isFavourite).map(c=>c.id));}
+ async function savePreference(id,kind,enabled){
+  const version=epoch,account=me?.id,isStar=kind==='favourite';
+  const body=isStar?{favourite:enabled}:{muted:enabled};
+  const data=await api('/conversations/'+id+'/'+kind,body,'PUT');
+  if(version!==epoch||account!==me?.id)return;
+  if(data?.id!==id||(isStar?!!data.isFavourite:Date.parse(data.mutedUntil)>Date.now())!==enabled)
+   throw Error('Сервер не подтвердил изменение');
+  const patch=isStar?{isFavourite:enabled}:{mutedUntil:data.mutedUntil??null};
+  chats=chats.map(c=>c.id===id?{...c,...patch}:c);
+  if(id===selected?.id)Object.assign(selected,patch);
+ }
  async function toggleFavourite(){
   if(!selected||!me||favouriteBusy)return;
   const account=me.id,id=selected.id,session=epoch;favouriteBusy=true;refreshHeader();
   try {
-   const updated=await api('/conversations/'+id+'/favourite',{favourite:!favourites.has(id)},'PUT');
-   if(me?.id!==account||epoch!==session)return;
-   chats=chats.map(c=>c.id===id?updated:c);if(selected?.id===id)selected=updated;renderChats();
+   await savePreference(id,'favourite',!favourites.has(id));
+   if(me?.id===account&&epoch===session)renderChats();
   }catch(e){if(me?.id===account&&epoch===session)toast(e.message||'Не удалось сохранить избранное. Попробуйте ещё раз.');}
   finally{favouriteBusy=false;refreshHeader();}
  }
@@ -108,19 +127,146 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
   button.setAttribute('aria-pressed',String(enabled));
   return button;
  }
+ // Change membership preferences without selecting the chat or sending a read receipt.
+ const changing=new Set();
+ const filterLabels={all:'Все',unread:'Непрочитанные',direct:'Личные',groups:'Группы',later:'Вернуться',drafts:'Черновики',favourites:'Избранное',archive:'Архив'};
+ function selectFilter(key){
+  filter=key;renderChats();$('chat-list').scrollTop=0;
+  const active=filterBar.querySelector('[aria-pressed="true"]');
+  if(active)active.scrollIntoView({block:'nearest',inline:'nearest'});
+ }
+ function hasDraft(c){
+  const text=c.id===selected?.id?$('message-text').value:drafts.get(c.id);
+  return !!text?.trim();
+ }
+ function matches(c,key,query){
+  if(key==='archive')return !!c.isArchived;
+  if(c.isArchived)return key==='all'&&!!query;
+  switch(key){
+   case 'unread':return c.unreadCount>0;
+   case 'direct':return c.type==='DIRECT';
+   case 'groups':return c.type==='GROUP';
+   case 'later':return c.returnLater;
+   case 'drafts':return hasDraft(c);
+   case 'favourites':return favourites.has(c.id);
+   default:return true;
+  }
+ }
+ function orgAction(kind,text,fn){
+  const b=btn('',fn,'org-action');b.append(icon(kind),node('span',text));return b;
+ }
+ function showFilters(){
+  const box=modal('Показать чаты'),panel=node('div',undefined,'org-panel');
+  const scope=chats.filter(included);
+  for(const [key,label] of Object.entries(filterLabels)){
+   const b=orgAction({all:'chat',unread:'unread',direct:'profile',groups:'people',later:'later',drafts:'draft',favourites:'star',archive:'archive'}[key],label,()=>{
+    $('modal').close();$('chat-filter').value='';selectFilter(key);
+   });
+   b.append(node('small',scope.filter(c=>matches(c,key,'')).length));
+   b.setAttribute('aria-pressed',String(key===filter));panel.append(b);
+  }
+  panel.append(orgAction('chat','Запросы на переписку',()=>{$('modal').close();inbox.click();}));
+  box.append(panel);
+ }
+ function organizeChat(chat,notice=''){
+  const session=epoch,account=me?.id,id=chat.id,key=session+':'+id;
+  if(!account||changing.has(key))return;
+  const box=modal('Управление чатом'),panel=node('div',undefined,'org-panel'),status=node('p',notice,'error');
+  const current=()=>epoch===session&&me?.id===account;
+  const open=()=>current()&&$('modal').open&&box.contains(panel);
+  const name=node('div',undefined,'org-summary');
+  name.append(avatar(chat.title,chat.avatarUrl,id),node('strong',chat.title));
+  status.setAttribute('role','alert');
+  async function apply(save,success){
+   if(!open()||changing.has(key))return;
+   changing.add(key);panel.inert=true;status.textContent='';
+   try{
+    await save();
+    if(!current())return;
+    renderChats();
+    if(open()){
+     $('modal').close();toast(success);
+     const row=[...$('chat-list').querySelectorAll('.chat-item')].find(item=>item.dataset.chatId===id);
+     (row?.parentElement.querySelector('.chat-organize')||filterBar.querySelector('[aria-pressed=true]'))?.focus({preventScroll:true});
+    }
+   }catch(e){if(open())status.textContent=e.message||'Не удалось сохранить. Попробуйте ещё раз.';}
+   finally{changing.delete(key);panel.inert=false;}
+  }
+  function change(patch,success){
+   return apply(async()=>{
+    const data=await api('/conversations/'+id+'/organization',patch,'PUT');
+    if(!current())return;
+    if(data?.id!==id||('pinned' in patch&&!!data.isPinned!==patch.pinned)||('archived' in patch&&!!data.isArchived!==patch.archived))
+     throw Error('Сервер не подтвердил изменение');
+    // Preserve messages and unread counters delivered while this request was in flight.
+    const prefs={isPinned:!!data.isPinned,isArchived:!!data.isArchived};
+    chats=chats.map(c=>c.id===id?{...c,...prefs}:c);
+    if(selected?.id===id)Object.assign(selected,prefs);
+   },success);
+  }
+  panel.append(
+   orgAction('pin',chat.isPinned?'Открепить':chat.isArchived?'Вернуть и закрепить':'Закрепить сверху',
+    ()=>change({pinned:!chat.isPinned},chat.isPinned?'Чат откреплён':'Чат закреплён')),
+   orgAction('archive',chat.isArchived?'Вернуть из архива':'В архив',
+    ()=>change({archived:!chat.isArchived},chat.isArchived?'Чат возвращён':'Чат в архиве')),
+   orgAction('star',chat.isFavourite?'Убрать из избранного':'Добавить в избранное',
+    ()=>apply(()=>savePreference(id,'favourite',!chat.isFavourite),chat.isFavourite?'Чат убран из избранного':'Чат добавлен в избранное'))
+  );
+  const muted=Date.parse(chat.mutedUntil)>Date.now();
+  panel.append(orgAction(muted?'bell':'silent',muted?'Включить уведомления':'Отключить уведомления',
+   ()=>apply(()=>savePreference(id,'mute',!muted),muted?'Уведомления включены':'Уведомления отключены')));
+  panel.append(node('p','Личные папки','org-section'));
+  for(const folder of folders){
+   const active=inFolder(chat,folder);
+   const b=orgAction('folder',folder.title,()=>apply(async()=>{
+    const {title,rule,version}=folder;
+    const payload={title,rule,version,include:folder.include.filter(x=>x!==id),exclude:folder.exclude.filter(x=>x!==id)};
+    if(!active)payload.include.push(id);
+    else if(rule!=='manual')payload.exclude.push(id);
+    try{await api('/chat-folders/'+folder.id,payload,'PUT');}
+    catch(e){
+     if(current()&&e.status===409){
+      await refreshOrganization(true);
+      if(open()){
+       changing.delete(key);
+       const latest=chats.find(c=>c.id===id);
+       if(latest)organizeChat(latest,'Папка изменилась на другом устройстве. Проверьте обновлённый список.');
+      }
+     }
+     throw e;
+    }
+    if(current())await refreshOrganization(true);
+   },active?'Чат убран из папки':'Чат добавлен в папку'));
+   b.setAttribute('aria-pressed',String(active));b.append(node('small',active?'Убрать':'Добавить'));panel.append(b);
+  }
+  panel.append(orgAction('plus','Новая папка',()=>editFolder(null,chat)));
+  box.append(name,panel,status,node('p','Настройки видны только вам. Архив сохраняет переписку и не отключает уведомления.','org-note'));
+ }
+ function organizationButton(chat){
+  const b=btn('',()=>organizeChat(chat),'chat-organize');
+  b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-label','Управление чатом · '+chat.title);
+  b.title='Закрепить, переместить в архив или папку';b.append(icon('more'));return b;
+ }
  const filterBar=node('div',undefined,'chat-filters');filterBar.setAttribute('role','group');filterBar.setAttribute('aria-label','Фильтры чатов');
- for(const [key,label]of [['all','Все'],['unread','Непрочитанные'],['later','Вернуться'],['favourites','Избранное'],['groups','Группы']]){const b=btn(label,()=>{filter=key;renderChats();});b.dataset.chatFilter=key;b.setAttribute('aria-pressed',String(key==='all'));filterBar.append(b);}
+ for(const [key,label] of Object.entries(filterLabels)){
+  const b=btn(label,()=>selectFilter(key));b.dataset.chatFilter=key;b.setAttribute('aria-pressed',String(key==='all'));
+  if(key==='archive'||key==='unread')b.append(node('span','','org-count'));
+  filterBar.append(b);
+ }
+ const allFilters=btn('',showFilters,'org-filters');
+ iconButton(allFilters,'filters','Все фильтры чатов');allFilters.setAttribute('aria-haspopup','dialog');
+ filterBar.append(allFilters);
  const inbox=btn('Запросы',()=>openMessengerSpaces('inbox'));
  inbox.id='chat-requests';
  inbox.setAttribute('aria-haspopup','dialog');
- filterBar.firstElementChild.after(inbox);
+ filterBar.querySelector('[data-chat-filter=groups]').after(inbox);
  const hint=node('p','Избранное синхронизируется между вашими устройствами.','chat-filter-hint');hint.hidden=true;
  const importLocal=btn('Перенести избранное из этого браузера',async()=>{
   if(!me||favouriteBusy)return;const account=me.id,session=epoch;favouriteBusy=true;importLocal.disabled=true;
   try{const ids=localFavourites();for(const id of ids){
    if(me?.id!==account||epoch!==session)return;
    const updated=await api('/conversations/'+id+'/favourite',{favourite:true},'PUT');
-   if(me?.id!==account||epoch!==session)return;chats=chats.map(c=>c.id===id?updated:c);
+   if(me?.id!==account||epoch!==session)return;chats=chats.map(c=>c.id===id?{...c,isFavourite:updated.isFavourite}:c);
   }localStorage.removeItem('mango-chat-favourites:'+account);renderChats();}
   catch(e){if(me?.id===account&&epoch===session)toast(e.message||'Не удалось перенести избранное. Повторите попытку.');}
   finally{favouriteBusy=false;importLocal.disabled=false;refreshHeader();}
@@ -128,24 +274,201 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
  function localFavourites(){try{const ids=JSON.parse(localStorage.getItem('mango-chat-favourites:'+me?.id)||'[]');return Array.isArray(ids)?[...new Set(ids)].filter(id=>chats.some(c=>c.id===id&&!c.isFavourite)):[];}catch{return [];}}
 
  $('chat-filter').after(filterBar,hint);$('chat-filter').placeholder='Поиск чатов';hint.after(importLocal);
+ // Folder rules belong to the signed-in user. Overrides can also reference off-screen chats.
+ let folders=[],folderOwner=null,checkedAt=0,fetchId=0;
+ const folderBar=node('div',undefined,'organizer'),folderChoice=node('select');
+ folderChoice.setAttribute('aria-label','Личная папка');
+ const addFolder=btn('',()=>editFolder(null)),manage=btn('Править',()=>editFolder(currentFolder()));
+ iconButton(addFolder,'plus','Создать папку');
+ folderBar.append(icon('folder'),folderChoice,manage,addFolder);
+ filterBar.after(folderBar);
+ const currentFolder=()=>folders.find(f=>f.id===folderChoice.value);
+ function drawFolders(id){
+  folderChoice.replaceChildren(new Option('Все папки',''));
+  for(const f of folders)folderChoice.add(new Option(f.title,f.id));
+  folderChoice.value=folders.some(f=>f.id===id)?id:'';
+  manage.hidden=!currentFolder();
+ }
+ function inFolder(c,f){
+  if(!f)return true;
+  if(f.exclude.includes(c.id))return false;
+  return f.include.includes(c.id)||({direct:c.type==='DIRECT',groups:c.type==='GROUP',unread:c.unreadCount>0,favourites:c.isFavourite})[f.rule]===true;
+ }
+ function included(c){return inFolder(c,currentFolder());}
+ folderChoice.onchange=()=>{manage.hidden=!currentFolder();selectFilter('all');};
+ function resetOrganization(){
+  fetchId++;folders=[];folderOwner=null;checkedAt=0;
+  drawFolders('');
+ }
+ async function refreshOrganization(force=false){
+  if(!me)return;
+  if(me.id!==folderOwner){resetOrganization();folderOwner=me.id;}
+  if(!force&&Date.now()-checkedAt<15000)return;
+  const version=++fetchId;checkedAt=Date.now();
+  const list=await api('/chat-folders');
+  if(version!==fetchId||folderOwner!==me?.id||!Array.isArray(list?.items))return;
+  folders=list.items;drawFolders(folderChoice.value);renderChats();
+ }
+ function syncFolders(force){void refreshOrganization(force).catch(()=>{checkedAt=0;});}
+ window.addEventListener('focus',()=>syncFolders(true));
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncFolders(true);});
+ const originalLoadChats=loadChats;
+ loadChats=async function(){await originalLoadChats();syncFolders(false);};
+ function editFolder(folder,initialChat){
+  const box=modal(folder?'Настроить папку':'Новая папка'),form=node('form'),id=folder?.id||crypto.randomUUID();
+  const session=epoch;
+  const title=field(form,'title','Название',folder?.title||'');title.maxLength=40;title.placeholder='Например, Проекты';
+  const rules=choose(form,'rule','Добавлять автоматически',[
+   ['manual','Только выбранные чаты'],['direct','Личные чаты'],['groups','Все группы'],
+   ['unread','Непрочитанные'],['favourites','Избранное']
+  ],folder?.rule||'manual');
+  const rows=node('div',undefined,'folder-options');
+  const overrides=new Map();
+  for(const id of folder?.include||[])overrides.set(id,'include');
+  for(const id of folder?.exclude||[])overrides.set(id,'exclude');
+  if(initialChat)overrides.set(initialChat.id,'include');
+  for(const c of chats){
+   const row=node('label'),choice=node('select');
+   row.append(node('span',c.title),choice);
+   choice.add(new Option('По правилу',''));choice.add(new Option('Всегда включать','include'));choice.add(new Option('Исключить','exclude'));
+   choice.value=overrides.get(c.id)||'';
+   choice.onchange=()=>choice.value?overrides.set(c.id,choice.value):overrides.delete(c.id);
+   rows.append(row);
+  }
+  if(chats.length>8){
+   const find=field(form,'filter','Найти чат','','search',false);
+   find.oninput=()=>{for(const row of rows.children)row.hidden=!row.firstChild.textContent.toLocaleLowerCase().includes(find.value.trim().toLocaleLowerCase());};
+  }
+  form.append(rows);
+  submit(form,'Сохранить',async()=>{
+   const payload={title:title.value.trim(),rule:rules.value,include:[],exclude:[],version:folder?.version||0};
+   if(!payload.title)throw Error('Введите название папки');
+   for(const [chat,kind] of overrides)payload[kind].push(chat);
+   try{await api('/chat-folders/'+id,payload,'PUT');}catch(e){syncFolders(true);throw e;}
+   if(epoch!==session)return;
+   await refreshOrganization(true);
+   if(epoch!==session||!box.contains(form)||!$('modal').open)return;
+   $('modal').close();drawFolders(id);selectFilter('all');
+  });
+  if(folder)form.append(btn('Удалить папку',async()=>{
+   if(!confirm('Удалить папку? Все чаты сохранятся.'))return;
+   try{await api('/chat-folders/'+id+'?version='+folder.version,undefined,'DELETE');}
+   finally{if(epoch===session)syncFolders(true);}
+   if(box.contains(form))$('modal').close();
+  }));
+  box.append(form);title.focus();
+ }
+ drawFolders('');
  const heading=document.querySelector('.conversation-header'),identity=heading.firstElementChild;identity.classList.add('conversation-identity');
  const headerAvatar=node('span');headerAvatar.id='chat-header-avatar';heading.prepend(headerAvatar);
  const favourite=btn('',toggleFavourite);favourite.id='chat-favourite';iconButton(favourite,'star','Добавить чат в избранное');favourite.hidden=true;heading.append(favourite);
- const listButton=btn('',()=>{document.body.classList.remove('chat-open');$('chat-filter').focus();});listButton.id='chat-list-toggle';iconButton(listButton,'chat','Все чаты');heading.prepend(listButton);
+ const showChatList=()=>{document.body.classList.remove('chat-open');renderChats();$('chat-filter').focus();};
+ const listButton=btn('',showChatList);listButton.id='chat-list-toggle';iconButton(listButton,'chat','Все чаты');heading.prepend(listButton);
  function refreshHeader(){const c=selected&&chats.find(x=>x.id===selected.id)||selected;headerAvatar.replaceChildren();headerAvatar.hidden=!c;favourite.hidden=!c;favourite.disabled=favouriteBusy;if(c){headerAvatar.append(avatar(c.title,c.avatarUrl,c.id));const active=favourites.has(c.id);favourite.setAttribute('aria-pressed',String(active));favourite.title=active?'Убрать чат из избранного':'Добавить чат в избранное';favourite.setAttribute('aria-label',favourite.title);}for(const b of heading.querySelectorAll('#chat-search,.call-actions button'))b.disabled=!c;}
- renderChats=function(){loadFavourites();const list=$('chat-list'),q=$('chat-filter').value.trim().toLocaleLowerCase();list.replaceChildren();const visible=chats.filter(c=>(c.title||'').toLocaleLowerCase().includes(q)&&(filter!=='unread'||c.unreadCount>0)&&(filter!=='later'||c.returnLater)&&(filter!=='favourites'||favourites.has(c.id))&&(filter!=='groups'||c.type==='GROUP'));
-  for(const c of visible){const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':'')+(c.unreadCount?' has-unread':''));b.dataset.chatId=c.id;b.setAttribute('aria-current',String(selected?.id===c.id));const content=node('span',undefined,'chat-item-content'),top=node('span',undefined,'chat-item-top'),bottom=node('span',undefined,'chat-item-bottom');if(c.type==='GROUP')top.append(icon('people'));top.append(node('strong',c.title));const time=timeLabel(c.lastMessage?.createdAt);if(time)top.append(time);const m=c.lastMessage,preview=m?.deletedAt?'Сообщение удалено':m?.body||(m?'Вложение':'Начните разговор');if(!chatSecurity.enabled('hidePreview'))bottom.append(node('span',(m?.senderId===me?.id?'Вы: ':'')+preview,'preview'));if(favourites.has(c.id)){const star=node('span',undefined,'chat-favourite-mark');star.append(icon('star'));star.title='Избранный чат';bottom.append(star);}if(c.unreadCount){const badge=node('span',c.unreadCount>99?'99+':c.unreadCount,'badge');badge.setAttribute('aria-label','Непрочитанных: '+c.unreadCount);bottom.append(badge);}content.append(top,bottom);b.append(avatar(c.title,c.avatarUrl,c.id),content);
-   const row=node('div',undefined,'chat-row');row.append(b,reminderButton(c));list.append(row);}
-  if(!visible.length){const box=node('div',undefined,'chat-list-empty');box.append(icon('chat'),node('strong',q?'Ничего не найдено':filter==='favourites'?'Здесь будут избранные чаты':filter==='unread'?'Всё прочитано':filter==='later'?'Напоминаний пока нет':filter==='groups'?'Групп пока нет':'Начните разговор'),node('p',q?'Попробуйте другое имя или название.':filter==='later'?'Нажмите на часы рядом с чатом. Отметку увидите только вы. Статус прочтения сохранится.':filter==='favourites'?'Откройте чат и нажмите звезду в его шапке.':'Новый разговор можно начать кнопкой «Новый чат».'));list.append(box);}
-  for(const b of filterBar.querySelectorAll('[data-chat-filter]'))b.setAttribute('aria-pressed',String(b.dataset.chatFilter===filter));hint.hidden=filter!=='favourites';importLocal.hidden=filter!=='favourites'||!localFavourites().length;refreshHeader();
+ renderChats=function(){
+  loadFavourites();
+  draftWasVisible=!!selected&&hasDraft(selected);
+  const list=$('chat-list'),q=$('chat-filter').value.trim().toLocaleLowerCase();
+  const scope=chats.filter(included);
+  const visible=scope.filter(c=>(c.title||'').toLocaleLowerCase().includes(q)&&matches(c,filter,q))
+   .sort((a,b)=>Number(!!b.isPinned)-Number(!!a.isPinned));
+  // A live refresh can reorder or replace rows between ArrowDown and Enter.
+  const focused=list.contains(document.activeElement)?document.activeElement:null;
+  const activeRow=focused?.closest('.chat-row');
+  const activeId=activeRow?.querySelector('.chat-item')?.dataset.chatId;
+  const activeControl=focused?.matches('.chat-reminder')?'.chat-reminder':
+   focused?.matches('.chat-organize')?'.chat-organize':'.chat-item';
+  let restoreFocus=null;
+  list.replaceChildren();
+  for(const c of visible){
+   const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':'')+(c.unreadCount?' has-unread':''));
+   b.dataset.chatId=c.id;b.setAttribute('aria-current',String(selected?.id===c.id));
+   const content=node('span',undefined,'chat-item-content'),top=node('span',undefined,'chat-item-top'),bottom=node('span',undefined,'chat-item-bottom');
+   if(c.type==='GROUP')top.append(icon('people'));
+   top.append(node('strong',c.title));
+   if(Date.parse(c.mutedUntil)>Date.now()){
+    const mark=icon('silent');mark.removeAttribute('aria-hidden');mark.setAttribute('role','img');
+    mark.setAttribute('aria-label','Уведомления отключены');top.append(mark);
+   }
+   const time=timeLabel(c.lastMessage?.createdAt);if(time)top.append(time);
+   const m=c.lastMessage,preview=m?.deletedAt?'Сообщение удалено':m?.body||(m?'Вложение':'Начните разговор');
+   if(c.isArchived)bottom.append(node('span','Архив','org-archived'));
+   if(!chatSecurity.enabled('hidePreview')){
+    // Never duplicate the text of an unsent or protected message into the sidebar.
+    if(hasDraft(c))bottom.append(node('span','Черновик','preview org-draft'));
+    else bottom.append(node('span',(m?.senderId===me?.id?'Вы: ':'')+preview,'preview'));
+   }
+   if(c.isPinned){
+    const pin=node('span',undefined,'org-pin');pin.title='Закреплён';pin.setAttribute('role','img');pin.setAttribute('aria-label',pin.title);
+    pin.append(icon('pin'));bottom.append(pin);
+   }
+   if(favourites.has(c.id)){const star=node('span',undefined,'chat-favourite-mark');star.append(icon('star'));star.title='Избранный чат';bottom.append(star);}
+   if(c.unreadCount){const badge=node('span',c.unreadCount>99?'99+':c.unreadCount,'badge');badge.setAttribute('aria-label','Непрочитанных: '+c.unreadCount);bottom.append(badge);}
+   content.append(top,bottom);b.append(avatar(c.title,c.avatarUrl,c.id),content);
+   const row=node('div',undefined,'chat-row');
+   row.append(b,reminderButton(c),organizationButton(c));list.append(row);
+   if(activeId===String(c.id))restoreFocus=row.querySelector(activeControl);
+  }
+  if(activeId&&!document.querySelector('dialog[open]')){
+   (restoreFocus||$('chat-filter')).focus({preventScroll:true});
+  }
+  if(!visible.length){
+   const box=node('div',undefined,'chat-list-empty');
+   const empty={
+    favourites:['Здесь будут избранные чаты','Откройте чат и нажмите звезду в его шапке.'],
+    unread:['Всё прочитано','Новые сообщения появятся здесь.'],
+    drafts:['Черновиков пока нет','Здесь появятся чаты с неотправленным текстом в этой вкладке.'],
+    later:['Напоминаний пока нет','Нажмите на часы рядом с чатом. Отметку увидите только вы. Статус прочтения сохранится.'],
+    groups:['Групп пока нет','Создайте группу кнопкой «Новый чат».'],
+    direct:['Личных чатов пока нет','Начните разговор кнопкой «Новый чат».'],
+    archive:['Архив пуст','Нажмите «…» рядом с чатом и выберите «В архив».']
+   };
+   const [label,help]=q?['Ничего не найдено','Попробуйте другое имя или название.']:empty[filter]||
+    (currentFolder()?['В этой папке пока нет чатов','Нажмите «Править», чтобы выбрать чаты.']:['Начните разговор','Новый разговор можно начать кнопкой «Новый чат».']);
+   box.append(icon('chat'),node('strong',label),node('p',help));list.append(box);
+  }
+  for(const b of filterBar.querySelectorAll('[data-chat-filter]')){
+   const key=b.dataset.chatFilter;
+   b.setAttribute('aria-pressed',String(key===filter));
+   const counter=b.querySelector('.org-count');
+   if(counter){
+    const count=scope.filter(c=>matches(c,key,'')).length;
+    counter.hidden=!count;counter.textContent=count>99?'99+':String(count);
+   }
+  }
+  hint.hidden=filter!=='favourites';importLocal.hidden=filter!=='favourites'||!localFavourites().length;refreshHeader();
   const account=$('account');iconButton(account,'profile','Профиль: '+(me?.displayName||'Аккаунт'));
   const menuIdentity=document.querySelector('.rail-account-identity');if(menuIdentity)menuIdentity.replaceChildren(node('strong',me?.displayName||'Аккаунт'),node('span',me?.username?'@'+me.username:'','small muted'));
  };
- $('chat-filter').oninput=renderChats;
- $('tab-chats').addEventListener('click',()=>document.body.classList.remove('chat-open'));
+ const findChat=$('chat-filter');
+ findChat.oninput=renderChats;
+ findChat.setAttribute('aria-keyshortcuts','Control+k Meta+k');
+ findChat.title='Поиск чатов · Ctrl+K / ⌘K';
+ $('tab-chats').addEventListener('click',()=>{document.body.classList.remove('chat-open');renderChats();});
+ document.addEventListener('keydown',event=>{
+  if(!me||screen!=='chats'||event.isComposing||event.defaultPrevented||document.querySelector('dialog[open]')||chatSecurity.hidden())return;
+  if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&!event.altKey&&event.code==='KeyK'){
+   event.preventDefault();showChatList();findChat.select();return;
+  }
+  const here=event.target===findChat,chatButton=event.target.closest?.('.chat-item');
+  if((!here&&!chatButton)||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+  if(event.key==='Escape'){event.preventDefault();findChat.value='';renderChats();findChat.focus();return;}
+  const items=[...$('chat-list').querySelectorAll('.chat-item')];
+  if(event.key==='Enter'&&here&&findChat.value.trim()&&items.length){event.preventDefault();items[0].click();return;}
+  if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
+  event.preventDefault();
+  const next=items.indexOf(chatButton)+(event.key==='ArrowDown'?1:-1);
+  (items[next]||findChat).focus();
+ });
+ let draftWasVisible=false;
+ $('message-text').addEventListener('input',()=>{
+  if(!selected)return;
+  const visible=hasDraft(selected);
+  if(draftWasVisible!==visible){draftWasVisible=visible;renderChats();}
+ });
  const oldOpen=openChat;openChat=async function(c){if(sending)return oldOpen(c);document.body.classList.add('chat-open');await oldOpen(c);refreshHeader();};
  const oldScreen=showScreen;showScreen=function(name){oldScreen(name);if(name==='chats'&&!selected)document.body.classList.remove('chat-open');document.querySelectorAll('.app-header nav button').forEach(b=>b.setAttribute('aria-current',b.classList.contains('active')?'page':'false'));};
- const oldLogout=logoutLocal;logoutLocal=function(){document.body.classList.remove('chat-open');owner=null;filter='all';favourites.clear();return oldLogout();};
+ const oldLogout=logoutLocal;logoutLocal=function(){document.body.classList.remove('chat-open');owner=null;filter='all';favourites.clear();resetOrganization();$('chat-filter').value='';filterBar.scrollLeft=0;return oldLogout();};
 
  const nav=document.querySelector('.app-header nav');nav.setAttribute('aria-label','Разделы Mango');
  const story=document.querySelector('.stories-entry');if(story){story.classList.remove('stories-entry');iconButton(story,'stories','Истории');nav.append(story);}
@@ -348,11 +671,8 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
  async function toggleNotifications(){
   if(!selected)return;
   const id=selected.id,version=epoch,muted=!(Date.parse(selected.mutedUntil)>Date.now());
-  const updated=await api('/conversations/'+id+'/mute',{muted},'PUT');
+  await savePreference(id,'mute',muted);
   if(epoch!==version)return;
-  const update=c=>({...c,mutedUntil:updated.mutedUntil??null});
-  chats=chats.map(c=>c.id===id?update(c):c);
-  if(id===selected?.id)selected=update(selected);
   renderChats();
   toast(muted?'Уведомления чата отключены':'Уведомления чата включены');
  }
@@ -361,6 +681,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('modal').open&&$('modal').
   actions.replaceChildren(
    menuItem('info',selected.type==='GROUP'?'Информация о группе':'Информация о чате',details),
    menuItem('search','Поиск в чате',()=>$('chat-search').click()),
+   menuItem('folder','Папки, закрепление и архив',()=>organizeChat(selected)),
    menuItem('star',favourite.getAttribute('aria-pressed')==='true'?'Убрать из избранного':'Добавить в избранное',()=>favourite.click()),
    menuItem('people','Участники',()=>$('chat-info').click()),
    menuItem('info',Date.parse(selected.mutedUntil)>Date.now()?'Включить уведомления':'Отключить уведомления',toggleNotifications),

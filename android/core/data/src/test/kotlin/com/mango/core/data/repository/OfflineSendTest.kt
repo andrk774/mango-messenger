@@ -622,7 +622,12 @@ class OfflineSendTest {
                 override suspend fun searchMessages(id: String, query: String, beforeSeq: Long?): Nothing = error("Offline test must not call search")
                 private fun fail(): Nothing = throw java.io.IOException("нет сети")
 
-                override suspend fun conversations(limit: Int) = fail()
+                override suspend fun conversations(limit: Int, cursor: String?) = fail()
+                override suspend fun setOrganization(id: String, request: com.mango.core.network.dto.OrganizationRequestDto) = fail()
+                override suspend fun setMuted(id: String, request: com.mango.core.network.dto.MuteRequestDto) = fail()
+                override suspend fun chatFolders() = fail()
+                override suspend fun saveFolder(id: String, request: com.mango.core.network.dto.SaveFolderDto) = fail()
+                override suspend fun deleteFolder(id: String, version: Int) = fail()
                 override suspend fun createConversation(body: CreateConversationRequestDto) = fail()
                 override suspend fun conversation(id: String) = fail()
                 override suspend fun setFavourite(id: String, request: com.mango.core.network.dto.FavouriteRequestDto) = fail()

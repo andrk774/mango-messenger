@@ -61,6 +61,12 @@ data class FavouriteRequest(val favourite: Boolean)
 data class ReturnLaterRequest(val returnLater: Boolean)
 
 @Serializable
+data class ChatOrganizationRequest(
+    val pinned: Boolean? = null,
+    val archived: Boolean? = null,
+)
+
+@Serializable
 data class MuteRequest(val muted: Boolean)
 
 // ──────────────────────────── ответы ────────────────────────────
@@ -158,6 +164,8 @@ data class ConversationDto(
     val isFavourite: Boolean = false,
     val returnLater: Boolean = false,
     val e2eeRequired: Boolean = false,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
 )
 
 @Serializable
@@ -183,6 +191,7 @@ data class ConversationsResponse(
      * оставалось бы окно, в котором события терялись.
      */
     val lastEventId: Long,
+    val nextCursor: String? = null,
 )
 
 @Serializable

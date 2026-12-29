@@ -6,6 +6,11 @@ import com.mango.core.common.AppError
 import com.mango.core.data.repository.*
 import com.mango.core.datastore.SettingsStore
 import com.mango.core.datastore.UserSettings
+import com.mango.core.model.ClientOpId
+import com.mango.core.model.Conversation
+import com.mango.core.model.ConversationId
+import com.mango.core.model.ConversationType
+import java.time.Instant
 import com.mango.core.model.Message
 import com.mango.core.model.MessageId
 import com.mango.messenger.navigation.Routes
@@ -22,6 +27,26 @@ import org.junit.After
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ConversationHistoryTest {
+    @Test fun onlyVisibleLatestConfirmedMessageAdvancesReadReceipt() {
+        fun message(key: String, number: Long?) = mockk<Message> {
+            every { clientMsgId } returns ClientOpId(key)
+            every { seq } returns number
+        }
+        val chat = Conversation(ConversationId("chat"), ConversationType.DIRECT, "Чат", updatedAt = Instant.EPOCH)
+        val first = ConversationUiState(conversation = chat, messages = listOf(message("a", 7)))
+        val replacement = first.copy(messages = listOf(message("b", 8)))
+        assertEquals(null, first.visibleReadSequence(emptyList(), true))
+        assertEquals(null, first.visibleReadSequence(listOf("a"), false))
+        assertEquals(7L, first.visibleReadSequence(listOf("a"), true))
+        assertEquals(null, replacement.visibleReadSequence(listOf("a"), true))
+        assertEquals(8L, replacement.visibleReadSequence(listOf("b"), true))
+        assertEquals(null, first.copy(conversation = chat.copy(lastReadSeq = 7)).visibleReadSequence(listOf("a"), true))
+        assertEquals(null, first.copy(conversation = chat.copy(e2eeRequired = true)).visibleReadSequence(listOf("a"), true))
+        val pending = first.copy(messages = listOf(message("pending", null)) + first.messages)
+        assertEquals(null, pending.visibleReadSequence(listOf("pending"), true))
+        assertEquals(7L, pending.visibleReadSequence(listOf("pending","a"), true))
+    }
+
     @After fun tearDown() { Dispatchers.resetMain() }
     @Test fun `older cached history crosses 200 and reaches end without duplicate fetch`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

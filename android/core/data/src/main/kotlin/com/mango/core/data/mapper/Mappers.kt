@@ -111,6 +111,8 @@ fun ConversationWithPreview.toDomain(): Conversation = Conversation(
     myRole = conversation.myRole,
     isFavourite = conversation.isFavourite,
     returnLater = conversation.returnLater,
+    isArchived = conversation.isArchived,
+    isPinned = conversation.isPinned,
     e2eeRequired = conversation.e2eeRequired,
 )
 

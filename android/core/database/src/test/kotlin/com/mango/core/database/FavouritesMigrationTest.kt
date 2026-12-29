@@ -32,12 +32,14 @@ class FavouritesMigrationTest {
             old.execSQL("INSERT INTO messages(id,conversation_id,sender_id,client_msg_id,seq,type,body,delivery_status,sync_status,created_at) VALUES('old','chat','alice','old',1,'TEXT','Existing message','SENT','SYNCED',1)")
             old.version = 1
         }
-        val db = Room.databaseBuilder(context, MangoDatabase::class.java, name).addMigrations(MangoDatabase.MIGRATION_1_2, MangoDatabase.MIGRATION_2_3, MangoDatabase.MIGRATION_3_4, MangoDatabase.MIGRATION_4_5, MangoDatabase.MIGRATION_5_6).build()
+        val db = Room.databaseBuilder(context, MangoDatabase::class.java, name).addMigrations(MangoDatabase.MIGRATION_1_2, MangoDatabase.MIGRATION_2_3, MangoDatabase.MIGRATION_3_4, MangoDatabase.MIGRATION_4_5, MangoDatabase.MIGRATION_5_6, MangoDatabase.MIGRATION_6_7).build()
         try {
             val chat = db.conversationDao().findById("chat")!!
             assertEquals("Unsent draft", chat.draft)
             assertFalse(chat.isFavourite)
             assertFalse(chat.returnLater)
+            assertFalse(chat.isPinned)
+            assertFalse(chat.isArchived)
             assertEquals("Existing message",db.messageDao().findById("old")!!.body)
             assertNull(db.messageDao().findById("old")!!.historyOrigin)
             db.conversationDao().upsertFromServer(chat.copy(isFavourite = true, draft = null))
@@ -48,6 +50,14 @@ class FavouritesMigrationTest {
             assertEquals(baseline.copy(returnLater = true), db.conversationDao().findById("chat"))
             db.conversationDao().setReturnLater("chat", false)
             assertEquals(baseline, db.conversationDao().findById("chat"))
+            db.conversationDao().setOrganization("chat", pinned = true, archived = false)
+            assertEquals(baseline.copy(isPinned = true), db.conversationDao().findById("chat"))
+            db.conversationDao().upsertFromServer(baseline.copy(isArchived = true, draft = null))
+            assertEquals(baseline.copy(isArchived = true), db.conversationDao().findById("chat"))
+            val snapshot = com.mango.core.database.entity.ChatFolderCache("owner", "[]")
+            db.conversationDao().saveFolderCache(snapshot)
+            assertEquals("[]", db.conversationDao().folderCache("owner"))
+            assertNull(db.conversationDao().folderCache("other"))
             assertEquals("Unsent draft", db.conversationDao().findById("chat")!!.draft)
         } finally { db.close(); context.deleteDatabase(name) }
     }

@@ -48,6 +48,7 @@ async function routeRequest(route) {
  const browser = await chromium.launch({executablePath:process.env.BROWSER_PATH});
  try {
   const context = await browser.newContext({viewport:{width:1200,height:800}});
+  await context.routeWebSocket('**/*',socket=>socket.close());
   await context.route('**/*', routeRequest);
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
@@ -96,7 +97,13 @@ async function routeRequest(route) {
   assert.equal(await text.inputValue(), 'Описание\n' + url);
   assert.equal(messages.length,0);
   await page.locator('#composer button[type=submit]').click();
-  await page.locator('#messages a[href="'+url+'"]').waitFor();
+  // A shared file now goes through the same destination check as every other chat link.
+  await page.locator('#messages').getByRole('button',{name:url,exact:true}).click();
+  assert.equal(await page.locator('#messages a[href]').count(),0);
+  const link = page.locator('#modal a.verified-destination');
+  assert.equal(await link.getAttribute('href'),url);
+  assert.equal(await link.getAttribute('referrerpolicy'),'no-referrer');
+  await page.locator('#modal-close').click();
   assert.equal(messages.length,1);
   assert.equal(messages[0].body,'Описание\n' + url);
 

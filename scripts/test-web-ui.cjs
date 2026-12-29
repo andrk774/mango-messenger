@@ -100,6 +100,7 @@ async function fixture(route) {
  else if (p.startsWith('/v1/users/me/welcome/')) {const t=welcomeTasks.find(t=>t.kind===p.split('/').pop());t.status=body.status;result=t;}
  else if (p==='/v1/users/me') result=user;
  else if (p==='/v1/users/me/account') result={points:25,subscriptionUntil:null};
+ else if (p==='/v1/chat-folders'&&method==='GET') result={items:[]};
  else if (p==='/v1/conversations') result=method==='GET'?{items:(chatShellFixtures||[chat]).map(c=>({...c,isFavourite:serverFavourites.get(user.id)?.has(c.id)||false,returnLater:serverReminders.get(user.id)?.has(c.id)||false}))}:chat;
  else if(p.endsWith('/return-later')&&method==='PUT'){
   const id=p.split('/')[3],reminders=serverReminders.get(user.id)||new Set();

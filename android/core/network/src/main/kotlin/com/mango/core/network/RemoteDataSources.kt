@@ -5,6 +5,11 @@ import com.mango.core.common.map
 import com.mango.core.network.api.AuthApi
 import com.mango.core.network.api.MessagingApi
 import com.mango.core.network.api.SyncApi
+import com.mango.core.network.dto.ChatFoldersDto
+import com.mango.core.network.dto.FolderVersionDto
+import com.mango.core.network.dto.MuteRequestDto
+import com.mango.core.network.dto.OrganizationRequestDto
+import com.mango.core.network.dto.SaveFolderDto
 import com.mango.core.network.dto.ConversationDto
 import com.mango.core.network.dto.ConversationsResponseDto
 import com.mango.core.network.dto.CreateConversationRequestDto
@@ -108,8 +113,22 @@ class MessagingRemoteDataSource @Inject constructor(private val api: MessagingAp
     suspend fun setReturnLater(id: String, enabled: Boolean): Outcome<ConversationDto> =
         apiCall { api.setReturnLater(id, com.mango.core.network.dto.ReturnLaterRequestDto(enabled)) }
 
-    suspend fun conversations(limit: Int = 50): Outcome<ConversationsResponseDto> =
-        apiCall { api.conversations(limit) }
+    suspend fun setOrganization(id: String, pinned: Boolean?, archived: Boolean?): Outcome<ConversationDto> =
+        apiCall { api.setOrganization(id, OrganizationRequestDto(pinned, archived)) }
+
+    suspend fun setMuted(id: String, muted: Boolean): Outcome<ConversationDto> =
+        apiCall { api.setMuted(id, MuteRequestDto(muted)) }
+
+    suspend fun chatFolders(): Outcome<ChatFoldersDto> = apiCall { api.chatFolders() }
+
+    suspend fun saveFolder(id: String, body: SaveFolderDto): Outcome<FolderVersionDto> =
+        apiCall { api.saveFolder(id, body) }
+
+    suspend fun deleteFolder(id: String, version: Int): Outcome<Unit> =
+        apiCall { api.deleteFolder(id, version) }
+
+    suspend fun conversations(limit: Int = 200, cursor: String? = null): Outcome<ConversationsResponseDto> =
+        apiCall { api.conversations(limit, cursor) }
 
     suspend fun createDirect(userId: String): Outcome<ConversationDto> = apiCall {
         api.createConversation(

@@ -84,6 +84,8 @@ class DefaultConversationRepository @Inject constructor(
                     myRole = it.myRole,
                     isFavourite = it.isFavourite,
                     returnLater = it.returnLater,
+                    isArchived = it.isArchived,
+                    isPinned = it.isPinned,
                     e2eeRequired = it.e2eeRequired,
                 )
             }
@@ -151,11 +153,22 @@ class DefaultConversationRepository @Inject constructor(
             }.fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
         }
 
-    override suspend fun setMuted(id: ConversationId, mutedUntilMillis: Long?): Outcome<Unit> =
-        withContext(dispatchers.io) {
-            runCatching { conversationDao.setMuted(id.value, mutedUntilMillis) }
-                .fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
+    override suspend fun setMuted(id: ConversationId, muted: Boolean): Outcome<Unit> = withContext(dispatchers.io) {
+        val owner = userDao.currentUserId() ?: return@withContext Outcome.Failure(AppError.Unauthorized)
+        when (val result = remote.setMuted(id.value, muted)) {
+            is Outcome.Failure -> result
+            is Outcome.Success -> {
+                val chat = result.value
+                if (chat.id != id.value || (chat.mutedUntil != null) != muted)
+                    return@withContext Outcome.Failure(AppError.Server())
+                runCatching {
+                    database.withTransaction {
+                        if (userDao.currentUserId() == owner) conversationDao.setMuted(id.value, chat.mutedUntil?.toEpochMilli())
+                    }
+                }.fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
+            }
         }
+    }
 
     override suspend fun setReturnLater(id: ConversationId, enabled: Boolean): Outcome<Unit> = withContext(dispatchers.io) {
         val account = userDao.currentUserId() ?: return@withContext Outcome.Failure(AppError.Unauthorized)
@@ -178,29 +191,44 @@ class DefaultConversationRepository @Inject constructor(
             is Outcome.Failure -> result
             is Outcome.Success -> runCatching {
                 database.withTransaction {
-                    if (userDao.currentUserId() == account) conversationDao.upsertFromServer(result.value.toEntity())
+                    if (userDao.currentUserId() == account) conversationDao.setFavourite(id.value, result.value.isFavourite)
                 }
             }.fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
         }
     }
 
     override suspend fun refresh(): Outcome<Unit> = withContext(dispatchers.io) {
-        when (val response = remote.conversations()) {
-            is Outcome.Failure -> response
-            is Outcome.Success -> {
-                runCatching {
-                    database.withTransaction {
-                        response.value.items.forEach { dto ->
-                            conversationDao.upsertFromServer(dto.toEntity())
-                            dto.lastMessage?.let { message ->
-                                rememberSender(message.senderId, message.senderName)
-                                database.messageDao().upsert(message.toEntity())
-                            }
+        val owner = userDao.currentUserId() ?: return@withContext Outcome.Failure(AppError.Unauthorized)
+        val seen = mutableSetOf<String>()
+        val cursors = mutableSetOf<String>()
+        var cursor: String? = null
+        do {
+            if (userDao.currentUserId() != owner) return@withContext Outcome.Failure(AppError.Unauthorized)
+            val page = when (val response = remote.conversations(cursor = cursor)) {
+                is Outcome.Failure -> return@withContext response
+                is Outcome.Success -> response.value
+            }
+            // Write each page atomically, tolerating a chat moving between pages during sync.
+            try {
+                database.withTransaction {
+                    if (userDao.currentUserId() != owner) return@withTransaction
+                    page.items.filter { seen.add(it.id) }.forEach { dto ->
+                        conversationDao.upsertFromServer(dto.toEntity())
+                        dto.lastMessage?.let { message ->
+                            rememberSender(message.senderId, message.senderName)
+                            database.messageDao().upsert(message.toEntity())
                         }
                     }
-                }.fold({ Outcome.Success(Unit) }, { Outcome.Failure(AppError.Storage(it)) })
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@withContext Outcome.Failure(AppError.Storage(e))
             }
-        }
+            cursor = page.nextCursor?.takeIf { it.isNotBlank() }
+            if (cursor != null && !cursors.add(cursor)) return@withContext Outcome.Failure(AppError.Server())
+        } while (cursor != null)
+        Outcome.Success(Unit)
     }
 
     override suspend fun openDirect(userId: UserId): Outcome<ConversationId> =

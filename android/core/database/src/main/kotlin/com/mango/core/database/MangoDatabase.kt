@@ -10,6 +10,7 @@ import com.mango.core.database.dao.OutboxDao
 import com.mango.core.database.dao.TaskDao
 import com.mango.core.database.dao.UserDao
 import com.mango.core.database.entity.AttachmentEntity
+import com.mango.core.database.entity.ChatFolderCache
 import com.mango.core.database.entity.ConversationEntity
 import com.mango.core.database.entity.ConversationMemberEntity
 import com.mango.core.database.entity.MessageEntity
@@ -39,6 +40,7 @@ import com.mango.core.database.entity.UserEntity
     entities = [
         UserEntity::class,
         ConversationEntity::class,
+        ChatFolderCache::class,
         ConversationMemberEntity::class,
         MessageEntity::class,
         MessageReactionEntity::class,
@@ -67,7 +69,13 @@ abstract class MangoDatabase : RoomDatabase() {
     abstract fun attachmentDao(): com.mango.core.database.dao.AttachmentDao
 
     companion object {
-        const val VERSION = 6
+        const val VERSION = 7
+        val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TABLE chat_folder_cache (owner_id TEXT NOT NULL PRIMARY KEY, payload TEXT NOT NULL)")
+            }
+        }
         val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE attachments ADD COLUMN selection_order INTEGER NOT NULL DEFAULT 0")

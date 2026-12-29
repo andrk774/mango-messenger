@@ -6,6 +6,7 @@ import com.mango.backend.common.AppException
 import com.mango.backend.common.Database
 import com.mango.backend.common.IdGenerator
 import com.mango.backend.common.TimeSource
+import com.mango.backend.common.update
 import com.mango.backend.common.validate
 import com.mango.backend.sync.EventBus
 import com.mango.backend.sync.EventLog
@@ -112,14 +113,15 @@ class ConversationService(
         return conversation
     }
 
-    suspend fun list(userId: UUID, limit: Int): ConversationsResponse =
+    suspend fun list(userId: UUID, limit: Int, cursor: String? = null): ConversationsResponse =
         database.readOnly { connection ->
+            // Read the sync watermark first so a concurrent update is replayed rather than lost.
+            val watermark = eventLog.lastEventId(connection, userId)
+            val page = repository.conversationsFor(connection, userId, limit + 1, cursor)
             ConversationsResponse(
-                items = repository.conversationsFor(connection, userId, limit),
-                // Курсор журнала выдаётся вместе со списком: между первичной
-                // загрузкой и подпиской на события не должно оставаться окна,
-                // в котором изменения теряются.
-                lastEventId = eventLog.lastEventId(connection, userId),
+                items = page.take(limit),
+                lastEventId = watermark,
+                nextCursor = if (page.size > limit) ChatCursor.after(page[limit - 1]) else null,
             )
         }
 
@@ -132,34 +134,47 @@ class ConversationService(
         }
 
     suspend fun setFavourite(userId: UUID, conversationId: UUID, favourite: Boolean): ConversationDto =
-        setPreference(userId, conversationId, Preference.FAVOURITE, favourite)
+        setPreference(userId, conversationId) { it.copy(isFavourite = favourite) }
 
     suspend fun setReturnLater(userId: UUID, conversationId: UUID, enabled: Boolean): ConversationDto =
-        setPreference(userId, conversationId, Preference.RETURN_LATER, enabled)
+        setPreference(userId, conversationId) { it.copy(returnLater = enabled) }
 
-    private enum class Preference(val column: String, val value: (ConversationDto) -> Boolean) {
-        FAVOURITE("is_favourite", ConversationDto::isFavourite),
-        RETURN_LATER("return_later", ConversationDto::returnLater),
+    suspend fun setOrganization(
+        userId: UUID, conversationId: UUID, request: ChatOrganizationRequest,
+    ): ConversationDto {
+        if (request.pinned == null && request.archived == null)
+            throw AppException.BadRequest("Выберите действие с чатом")
+        if (request.pinned == true && request.archived == true)
+            throw AppException.BadRequest("Нельзя закрепить и архивировать чат одновременно")
+
+        return setPreference(userId, conversationId) { current ->
+            current.copy(
+                isPinned = request.archived != true && (request.pinned ?: current.isPinned),
+                isArchived = request.pinned != true && (request.archived ?: current.isArchived),
+            )
+        }
     }
 
     /** Ignore duplicate requests and sync only with this user. Never advance or reset last_read_seq. */
     private suspend fun setPreference(
-        userId: UUID, conversationId: UUID, preference: Preference, enabled: Boolean,
+        userId: UUID, conversationId: UUID, change: (ConversationDto) -> ConversationDto,
     ): ConversationDto {
         val (result, events) = database.transaction { connection ->
             repository.lockConversationForChange(connection, conversationId)
                 ?: throw AppException.Forbidden("Чат недоступен")
             val current = view(connection, userId, conversationId)
-            if (preference.value(current) == enabled) return@transaction current to emptyList<StoredEvent>()
-            connection.prepareStatement(
-                "UPDATE conversation_members SET ${preference.column}=? WHERE conversation_id=? AND user_id=? AND left_at IS NULL",
-            ).use {
-                it.setBoolean(1, enabled)
-                it.setObject(2, conversationId)
-                it.setObject(3, userId)
-                if (it.executeUpdate() != 1) throw AppException.Forbidden("Чат недоступен")
-            }
-            view(connection, userId, conversationId) to eventLog.append(connection,
+            val next = change(current)
+            if (next == current) return@transaction current to emptyList<StoredEvent>()
+            val written = connection.update(
+                """
+                UPDATE conversation_members
+                SET is_favourite = ?, return_later = ?, is_pinned = ?, is_archived = ?
+                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL
+                """.trimIndent(),
+                next.isFavourite, next.returnLater, next.isPinned, next.isArchived, conversationId, userId,
+            )
+            if (written != 1) throw AppException.Forbidden("Чат недоступен")
+            next to eventLog.append(connection,
                 conversationViews(connection, conversationId, listOf(userId), EventTypes.CONVERSATION_UPDATED))
         }
         publish(events)

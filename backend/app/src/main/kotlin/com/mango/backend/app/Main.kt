@@ -368,6 +368,7 @@ fun Application.mangoModule(
         )
         syncRoutes(syncService)
         messagingRoutes(conversationService, messageService)
+        chatFolderRoutes(database)
         if (e2eeStaging) {
             e2eeRoutes(com.mango.backend.messaging.e2ee.E2eeRelay(database, rateLimiter))
         }

@@ -142,6 +142,37 @@ data class FavouriteRequestDto(val favourite: Boolean)
 data class ReturnLaterRequestDto(val returnLater: Boolean)
 
 @Serializable
+data class OrganizationRequestDto(val pinned: Boolean? = null, val archived: Boolean? = null)
+
+@Serializable
+data class MuteRequestDto(val muted: Boolean)
+
+@Serializable
+data class ChatFolderDto(
+    val id: String,
+    val title: String,
+    val rule: String,
+    val version: Int,
+    val include: Set<String> = emptySet(),
+    val exclude: Set<String> = emptySet(),
+)
+
+@Serializable
+data class ChatFoldersDto(val items: List<ChatFolderDto>)
+
+@Serializable
+data class SaveFolderDto(
+    val title: String,
+    val rule: String,
+    val version: Int,
+    val include: Set<String>,
+    val exclude: Set<String>,
+)
+
+@Serializable
+data class FolderVersionDto(val version: Int)
+
+@Serializable
 data class AddMembersRequestDto(val userIds: List<String>)
 
 @Serializable
@@ -223,6 +254,8 @@ data class ConversationDto(
     val updatedAt: Instant,
     val isFavourite: Boolean = false,
     val returnLater: Boolean = false,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
     val e2eeRequired: Boolean = false,
 )
 
@@ -241,6 +274,7 @@ data class MemberDto(
 data class ConversationsResponseDto(
     val items: List<ConversationDto>,
     val lastEventId: Long,
+    val nextCursor: String? = null,
 )
 
 @Serializable

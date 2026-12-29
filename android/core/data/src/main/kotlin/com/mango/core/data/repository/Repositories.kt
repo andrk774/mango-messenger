@@ -35,7 +35,7 @@ interface ConversationRepository {
     suspend fun markRead(id: ConversationId, seq: Long): Outcome<Unit>
     suspend fun setFavourite(id: ConversationId, favourite: Boolean): Outcome<Unit>
     suspend fun setReturnLater(id: ConversationId, enabled: Boolean): Outcome<Unit>
-    suspend fun setMuted(id: ConversationId, mutedUntilMillis: Long?): Outcome<Unit>
+    suspend fun setMuted(id: ConversationId, muted: Boolean): Outcome<Unit>
 
     /**
      * Загружает список чатов с сервера в локальную базу.

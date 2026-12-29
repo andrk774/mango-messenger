@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mango.core.common.AppError
 import com.mango.core.common.Outcome
+import com.mango.core.data.repository.ChatOrganizationRepository
+import com.mango.core.model.ConversationType
+import com.mango.core.network.dto.ChatFolderDto
 import com.mango.core.data.repository.ConversationRepository
 import com.mango.core.data.repository.SyncSnapshot
 import com.mango.core.data.repository.SyncStatusRepository
@@ -29,25 +32,56 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class ChatAction { PIN, ARCHIVE, MUTE }
+
 enum class ChatFilter(val label: String) {
-    ALL("Все"), UNREAD("Непрочитанные"), RETURN_LATER("Вернуться"), FAVOURITES("Избранное"), GROUPS("Группы")
+    ALL("Все"), UNREAD("Непрочитанные"), ARCHIVE("Архив"), DIRECT("Личные"), GROUPS("Группы"),
+    FAVOURITES("Избранное"), RETURN_LATER("Вернуться")
 }
 
-internal fun List<Conversation>.matchingFilter(filter: ChatFilter): List<Conversation> = filter { c ->
-    when (filter) {
-        ChatFilter.ALL -> true
-        ChatFilter.UNREAD -> c.unreadCount > 0
-        ChatFilter.RETURN_LATER -> c.returnLater
-        ChatFilter.FAVOURITES -> c.isFavourite
-        ChatFilter.GROUPS -> c.type == com.mango.core.model.ConversationType.GROUP
+internal fun ChatFolderDto.containsChat(chat: Conversation): Boolean {
+    val id = chat.id.value
+    if (id in exclude) return false
+    if (id in include) return true
+    return when (rule) {
+        "direct" -> chat.type == ConversationType.DIRECT
+        "groups" -> chat.type == ConversationType.GROUP
+        "unread" -> chat.hasUnread
+        "favourites" -> chat.isFavourite
+        else -> false
     }
 }
+
+internal fun ChatFolderDto.toggle(chat: Conversation): ChatFolderDto {
+    val id = chat.id.value
+    return if (containsChat(chat)) copy(include = include - id, exclude = if (rule == "manual") exclude - id else exclude + id)
+        else copy(include = include + id, exclude = exclude - id)
+}
+
+internal fun List<Conversation>.matchingFilter(filter: ChatFilter, searching: Boolean = false): List<Conversation> =
+    filter { c ->
+        when (filter) {
+            ChatFilter.ALL -> !c.isArchived || searching
+            ChatFilter.ARCHIVE -> c.isArchived
+            ChatFilter.UNREAD -> !c.isArchived && c.hasUnread
+            ChatFilter.RETURN_LATER -> !c.isArchived && c.returnLater
+            ChatFilter.FAVOURITES -> !c.isArchived && c.isFavourite
+            ChatFilter.DIRECT -> !c.isArchived && c.type == ConversationType.DIRECT
+            ChatFilter.GROUPS -> !c.isArchived && c.type == ConversationType.GROUP
+        }
+    }.sortedByDescending { it.isPinned }
+
+private data class ChatSelection(val filter: ChatFilter = ChatFilter.ALL, val folderId: String? = null)
 
 data class ChatsUiState(
     val isLoading: Boolean = true,
     val conversations: List<Conversation> = emptyList(),
     val searchQuery: String = "",
     val filter: ChatFilter = ChatFilter.ALL,
+    val folders: List<ChatFolderDto> = emptyList(),
+    val folder: ChatFolderDto? = null,
+    val archiveCount: Int = 0,
+    val unreadCount: Int = 0,
     val sync: SyncSnapshot = SyncSnapshot(0, 0, null),
     val isRefreshing: Boolean = false,
 ) {
@@ -80,6 +114,7 @@ sealed interface ChatsEvent {
 class ChatsViewModel @Inject constructor(
     private val accountFeatures: com.mango.core.network.AccountFeaturesRemote,
     private val conversationRepository: ConversationRepository,
+    private val organization: ChatOrganizationRepository,
     syncStatusRepository: SyncStatusRepository,
 ) : ViewModel() {
 
@@ -90,11 +125,68 @@ class ChatsViewModel @Inject constructor(
         is Outcome.Failure -> throw IllegalStateException(result.error.toUserMessage())
     }
 
-    private val filter = MutableStateFlow(ChatFilter.ALL)
+    private val selection = MutableStateFlow(ChatSelection())
+    private val organizationChanges = mutableSetOf<ConversationId>()
+    private var savingFolder = false
     private val favouriteChanges = mutableSetOf<String>()
     private val reminderChanges = mutableSetOf<ConversationId>()
 
-    fun onFilterChange(value: ChatFilter) { filter.value = value }
+    suspend fun refreshFolders() {
+        organization.refreshFolders()
+    }
+
+    fun onFilterChange(value: ChatFilter) { selection.value = selection.value.copy(filter = value) }
+
+    fun onFolderChange(folder: ChatFolderDto?) { selection.value = ChatSelection(folderId = folder?.id) }
+
+    fun organize(chat: Conversation, action: ChatAction) {
+        if (!organizationChanges.add(chat.id)) return
+        viewModelScope.launch {
+            try {
+                val result = when (action) {
+                    ChatAction.PIN -> organization.organize(chat.id, pinned = !chat.isPinned)
+                    ChatAction.ARCHIVE -> organization.organize(chat.id, archived = !chat.isArchived)
+                    ChatAction.MUTE -> conversationRepository.setMuted(chat.id, !chat.isMuted)
+                }
+                val text = when {
+                    result is Outcome.Failure -> result.error.toOnlineOnlyMessage()
+                    action == ChatAction.MUTE -> if (chat.isMuted) "Уведомления включены" else "Уведомления отключены"
+                    action == ChatAction.PIN -> if (chat.isPinned) "Чат откреплён" else "Чат закреплён"
+                    chat.isArchived -> "Чат возвращён из архива"
+                    else -> "Чат в архиве"
+                }
+                _events.emit(ChatsEvent.Message(text))
+            } finally {
+                organizationChanges.remove(chat.id)
+            }
+        }
+    }
+
+    fun saveFolder(folder: ChatFolderDto, delete: Boolean, selectAfter: Boolean) {
+        if (savingFolder) {
+            _events.tryEmit(ChatsEvent.Message("Дождитесь сохранения папки"))
+            return
+        }
+        savingFolder = true
+        viewModelScope.launch {
+            try {
+                val message = when (val result = organization.saveFolder(folder, delete)) {
+                    is Outcome.Failure -> if (result.error is AppError.Conflict) {
+                        organization.refreshFolders()
+                        "Папка изменилась или уже существует. Проверьте список и повторите."
+                    } else result.error.toOnlineOnlyMessage()
+                    is Outcome.Success -> {
+                        if (delete && selection.value.folderId == folder.id) onFolderChange(null)
+                        if (!delete && selectAfter) onFolderChange(folder)
+                        if (delete) "Папка удалена, чаты сохранены" else "Папка сохранена"
+                    }
+                }
+                _events.emit(ChatsEvent.Message(message))
+            } finally {
+                savingFolder = false
+            }
+        }
+    }
 
     fun toggleReturnLater(conversation: Conversation) {
         val id = conversation.id
@@ -126,6 +218,7 @@ class ChatsViewModel @Inject constructor(
     }
 
     private val searchQuery = MutableStateFlow("")
+    val searchInput: StateFlow<String> = searchQuery
     private val isRefreshing = MutableStateFlow(false)
 
     private val _newChat = MutableStateFlow(NewChatUiState())
@@ -143,12 +236,18 @@ class ChatsViewModel @Inject constructor(
         searchQuery.debounce(150),
         syncStatusRepository.observeSnapshot(),
         isRefreshing,
-        filter,
-    ) { conversations, query, sync, refreshing, selectedFilter ->
+        combine(selection, organization.folders()) { active, folders -> active to folders },
+    ) { conversations, query, sync, refreshing, (active, folders) ->
+        val folder = folders.find { it.id == active.folderId }
+        val scoped = if (folder == null) conversations else conversations.filter { folder.containsChat(it) }
         ChatsUiState(
             isLoading = false,
-            conversations = conversations.filterByQuery(query).matchingFilter(selectedFilter),
-            filter = selectedFilter,
+            conversations = scoped.filterByQuery(query).matchingFilter(active.filter, searching = query.isNotBlank()),
+            filter = active.filter,
+            archiveCount = scoped.count { it.isArchived },
+            unreadCount = scoped.count { !it.isArchived && it.hasUnread },
+            folders = folders,
+            folder = folder,
             searchQuery = query,
             sync = sync,
             isRefreshing = refreshing,
@@ -175,8 +274,10 @@ class ChatsViewModel @Inject constructor(
      * просто данные остались прежними.
      */
     fun refresh() {
+        if (isRefreshing.value) return
+        isRefreshing.value = true
         viewModelScope.launch {
-            isRefreshing.value = true
+            launch { refreshFolders() }
             try {
                 val result = conversationRepository.refresh()
                 if (result is Outcome.Failure && result.error !is AppError.Network) {

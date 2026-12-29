@@ -34,7 +34,7 @@ fun Route.messagingRoutes(
                 val caller = callerIdentity()
                 val limit = call.request.queryParameters["limit"]?.toIntOrNull()
                     ?.coerceIn(1, 200) ?: ConversationService.DEFAULT_LIMIT
-                call.respond(conversations.list(caller.userId, limit))
+                call.respond(conversations.list(caller.userId, limit, call.request.queryParameters["cursor"]))
             }
 
             post {
@@ -89,6 +89,12 @@ fun Route.messagingRoutes(
                 val caller = callerIdentity()
                 val body = call.receive<FavouriteRequest>()
                 call.respond(conversations.setFavourite(caller.userId, pathUuid("conversationId"), body.favourite))
+            }
+
+            put("/{conversationId}/organization") {
+                val caller = callerIdentity()
+                val body = call.receive<ChatOrganizationRequest>()
+                call.respond(conversations.setOrganization(caller.userId, pathUuid("conversationId"), body))
             }
 
             put("/{conversationId}/mute") {

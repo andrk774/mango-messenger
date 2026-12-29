@@ -1,10 +1,5 @@
 package com.mango.messenger.ui.chats
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,7 +77,11 @@ fun ChatsScreen(
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             viewModel.refresh()
-            while (true) { kotlinx.coroutines.delay(60_000); clockTick++ }
+            while (true) {
+                kotlinx.coroutines.delay(60_000)
+                clockTick++
+                viewModel.refreshFolders()
+            }
         }
     }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -142,34 +141,38 @@ fun ChatsScreen(
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 88.dp)) {
             item(key = "search") {
-            MangoSearchBar(
-                query = state.searchQuery,
-                onQueryChange = viewModel::onSearchQueryChange,
-                placeholder = "Поиск по чатам",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+                // The input must reflect every keystroke. Debounce only the list query.
+                val input by viewModel.searchInput.collectAsStateWithLifecycle()
+                MangoSearchBar(
+                    query = input,
+                    onQueryChange = viewModel::onSearchQueryChange,
+                    placeholder = "Поиск по чатам",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
             item(key = "filters") {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChatFilter.entries.forEach { filter ->
-                    FilterChip(selected = state.filter == filter, onClick = { viewModel.onFilterChange(filter) }, label = { Text(filter.label) })
-                }
-            }
+                ChatFilterBar(state, viewModel)
             }
             when {
                 state.isLoading -> item(key = "loading") { FullScreenLoading() }
 
-                state.isEmpty && state.searchQuery.isBlank() && state.filter != ChatFilter.ALL -> item(key = "empty-filter") { EmptyState(
+                state.isEmpty && state.searchQuery.isBlank() && (state.filter != ChatFilter.ALL || state.folder != null || state.archiveCount > 0) -> item(key = "empty-filter") { EmptyState(
                     icon = Icons.AutoMirrored.Outlined.Chat,
                     title = when (state.filter) {
                         ChatFilter.UNREAD -> "Всё прочитано"
                         ChatFilter.RETURN_LATER -> "Напоминаний пока нет"
                         ChatFilter.FAVOURITES -> "Избранных чатов пока нет"
-                        else -> "Групп пока нет"
+                        ChatFilter.DIRECT -> "Личных чатов пока нет"
+                        ChatFilter.ARCHIVE -> "В архиве пока нет чатов"
+                        ChatFilter.GROUPS -> "Групп пока нет"
+                        ChatFilter.ALL -> if (state.folder != null) "В папке нет активных чатов" else "Все чаты в архиве"
                     },
                     description = when (state.filter) {
-                        ChatFilter.FAVOURITES -> "Нажмите звезду рядом с чатом. Избранное синхронизируется между вашими устройствами."
-                        ChatFilter.RETURN_LATER -> "Нажмите на часы рядом с чатом. Отметку увидите только вы. Статус прочтения сохранится."
+                        ChatFilter.FAVOURITES -> "Выберите «В избранное» в меню чата."
+                        ChatFilter.RETURN_LATER -> "Выберите «Вернуться к чату» в меню чата. Статус прочтения сохранится."
+                        ChatFilter.ARCHIVE -> "Добавьте чат в архив через его меню. Переписка сохранится."
+                        ChatFilter.ALL -> if (state.archiveCount > 0) "Перейдите в архив, чтобы вернуть чаты."
+                            else "Откройте меню чата в общем списке и выберите «Папки»."
                         else -> "Выберите другой фильтр или начните новый разговор."
                     },
                 ) }
@@ -191,8 +194,8 @@ fun ChatsScreen(
                 else -> conversationItems(
                     conversations = state.conversations,
                     onConversationClick = onConversationClick,
-                    onFavourite = viewModel::toggleFavourite,
-                    onReturnLater = viewModel::toggleReturnLater,
+                    folders = state.folders,
+                    viewModel = viewModel,
                     clockTick = clockTick,
                 )
             }
@@ -221,8 +224,8 @@ fun ChatsScreen(
 private fun LazyListScope.conversationItems(
     conversations: List<Conversation>,
     onConversationClick: (Conversation) -> Unit,
-    onFavourite: (Conversation) -> Unit,
-    onReturnLater: (Conversation) -> Unit,
+    folders: List<com.mango.core.network.dto.ChatFolderDto>,
+    viewModel: ChatsViewModel,
     clockTick: Long,
 ) {
         items(
@@ -246,9 +249,10 @@ private fun LazyListScope.conversationItems(
                 unreadCount = conversation.unreadCount,
                 isMuted = conversation.isMuted,
                 isFavourite = conversation.isFavourite,
-                onFavourite = { onFavourite(conversation) },
                 returnLater = conversation.returnLater,
-                onReturnLater = { onReturnLater(conversation) },
+                isPinned = conversation.isPinned,
+                isArchived = conversation.isArchived,
+                actions = { ChatActions(conversation, folders, viewModel) },
                 deliveryStatus = conversation.lastMessage
                     ?.deliveryStatus
                     ?.takeIf { it.isLocalOnly },

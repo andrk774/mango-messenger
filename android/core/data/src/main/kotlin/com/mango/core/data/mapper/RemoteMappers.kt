@@ -65,7 +65,8 @@ fun ConversationDto.toEntity(): ConversationEntity = ConversationEntity(
     // поэтому серверный ответ не должен его затирать.
     draft = null,
     myRole = runCatching { MemberRole.valueOf(myRole) }.getOrDefault(MemberRole.MEMBER),
-    isArchived = false,
+    isArchived = isArchived,
+    isPinned = isPinned,
     leftAt = null,
     updatedAt = updatedAt.toEpochMilli(),
 )

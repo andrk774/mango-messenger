@@ -23,6 +23,8 @@ data class Conversation(
     val updatedAt: Instant,
     /** Своя роль: от неё зависит, какие действия с группой показывать. */
     val myRole: MemberRole? = null,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
 ) {
     val isMuted: Boolean
         get() = mutedUntil?.isAfter(Instant.now()) == true

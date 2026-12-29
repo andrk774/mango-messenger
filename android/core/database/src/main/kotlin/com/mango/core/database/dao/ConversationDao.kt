@@ -5,6 +5,7 @@ import androidx.room.Embedded
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.mango.core.database.entity.ChatFolderCache
 import com.mango.core.database.entity.ConversationEntity
 import com.mango.core.database.entity.ConversationMemberEntity
 import com.mango.core.database.entity.MessageEntity
@@ -79,7 +80,7 @@ interface ConversationDao {
             LIMIT 1
         )
         LEFT JOIN users u ON u.id = m.sender_id
-        WHERE c.left_at IS NULL AND c.is_archived = 0
+        WHERE c.left_at IS NULL
         ORDER BY COALESCE(m.created_at, c.updated_at) DESC
         """,
     )
@@ -106,11 +107,26 @@ interface ConversationDao {
     @Query("UPDATE conversations SET last_event_seq = MAX(last_event_seq, :seq) WHERE id = :id")
     suspend fun advanceLastEventSeq(id: String, seq: Long)
 
-    @Query("UPDATE conversations SET muted_until = :mutedUntil WHERE id = :id")
+    @Query("UPDATE conversations SET muted_until = :mutedUntil WHERE id = :id AND left_at IS NULL")
     suspend fun setMuted(id: String, mutedUntil: Long?)
+
+    @Query("UPDATE conversations SET is_favourite = :enabled WHERE id = :id AND left_at IS NULL")
+    suspend fun setFavourite(id: String, enabled: Boolean)
 
     @Query("UPDATE conversations SET return_later = :enabled WHERE id = :id AND left_at IS NULL")
     suspend fun setReturnLater(id: String, enabled: Boolean)
+
+    @Query("UPDATE conversations SET is_pinned = :pinned, is_archived = :archived WHERE id = :id AND left_at IS NULL")
+    suspend fun setOrganization(id: String, pinned: Boolean, archived: Boolean)
+
+    @Query("SELECT payload FROM chat_folder_cache WHERE owner_id = (SELECT id FROM users WHERE is_me = 1 LIMIT 1)")
+    fun observeFolderCache(): Flow<String?>
+
+    @Query("SELECT payload FROM chat_folder_cache WHERE owner_id = :owner")
+    suspend fun folderCache(owner: String): String?
+
+    @Upsert
+    suspend fun saveFolderCache(snapshot: ChatFolderCache)
 
     @Query("UPDATE conversations SET left_at = :leftAt WHERE id = :id")
     suspend fun markLeft(id: String, leftAt: Long)
@@ -134,7 +150,7 @@ interface ConversationDao {
                   AND m.sender_id != :currentUserId
             ) AS cnt
             FROM conversations c
-            WHERE c.left_at IS NULL AND c.muted_until IS NULL
+            WHERE c.left_at IS NULL AND c.is_archived = 0 AND c.muted_until IS NULL
         )
         """,
     )
@@ -232,7 +248,7 @@ interface ConversationDao {
     /**
      * Запись серверной карточки чата с сохранением локальных полей.
      *
-     * Черновик, архив и счётчик закреплённых живут только на устройстве.
+     * Черновик и счётчик закреплённых живут только на устройстве.
      * Запись карточки целиком затирала бы их при каждом обновлении списка
      * чатов и каждом событии об изменении группы.
      */
@@ -246,7 +262,6 @@ interface ConversationDao {
                 conversation.copy(
                     e2eeRequired = existing.e2eeRequired || conversation.e2eeRequired,
                     draft = existing.draft,
-                    isArchived = existing.isArchived,
                     pinnedMessageCount = existing.pinnedMessageCount,
                     // Локальный курсор опережает серверный, пока отметка
                     // прочтения ждёт в очереди: карточка, полученная до её

@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ChatBubbleOutline
@@ -60,9 +60,10 @@ fun ConversationListItem(
     unreadCount: Int = 0,
     isMuted: Boolean = false,
     isFavourite: Boolean = false,
-    onFavourite: (() -> Unit)? = null,
     returnLater: Boolean = false,
-    onReturnLater: (() -> Unit)? = null,
+    isPinned: Boolean = false,
+    isArchived: Boolean = false,
+    actions: (@Composable () -> Unit)? = null,
     lastMessageSenderPrefix: String? = null,
     deliveryStatus: MessageDeliveryStatus? = null,
     isTyping: Boolean = false,
@@ -82,6 +83,9 @@ fun ConversationListItem(
         if (unreadCount > 0) append(", $unreadCount непрочитанных")
         if (isMuted) append(", уведомления отключены")
         if (returnLater) append(", напомнить вернуться к чату")
+        if (isPinned) append(", закреплён")
+        if (isFavourite) append(", в избранном")
+        if (isArchived) append(", в архиве")
     }
 
     Row(
@@ -111,6 +115,9 @@ fun ConversationListItem(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                if (isPinned) Icon(Icons.Default.PushPin, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                if (isFavourite) Icon(Icons.Default.Star, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                if (returnLater) Icon(Icons.Default.Schedule, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                 if (isMuted) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
@@ -123,6 +130,11 @@ fun ConversationListItem(
             }
             Spacer(Modifier.height(2.dp))
 
+            if (isArchived) Text(
+                text = "В архиве",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
             if (isTyping) {
                 TypingIndicator()
             } else {
@@ -153,20 +165,6 @@ fun ConversationListItem(
         }
 
         Spacer(Modifier.width(8.dp))
-        if (onReturnLater != null) {
-            androidx.compose.material3.IconToggleButton(
-                checked = returnLater,
-                onCheckedChange = { onReturnLater() },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    Icons.Filled.Schedule,
-                    contentDescription = if (returnLater) "Снять напоминание" else "Вернуться к чату",
-                    modifier = Modifier.size(21.dp),
-                    tint = if (returnLater) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                )
-            }
-        }
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = timeLabel,
@@ -177,13 +175,8 @@ fun ConversationListItem(
                 Spacer(Modifier.height(4.dp))
                 UnreadBadge(count = unreadCount, muted = isMuted)
             }
-            if (onFavourite != null) androidx.compose.material3.IconButton(onClick = onFavourite, modifier = Modifier.size(48.dp)) {
-                Icon(if (isFavourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    contentDescription = if (isFavourite) "Убрать из избранного" else "В избранное",
-                    tint = if (isFavourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(20.dp))
-            }
         }
+        actions?.invoke()
     }
 }
 

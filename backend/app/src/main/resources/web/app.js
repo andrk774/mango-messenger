@@ -230,7 +230,21 @@ window.addEventListener('DOMContentLoaded',async()=>{
 });
 function showScreen(name){screen=name;$('chats-screen').hidden=name!=='chats';$('tasks-screen').hidden=name!=='tasks';$('tab-chats').classList.toggle('active',name==='chats');$('tab-tasks').classList.toggle('active',name==='tasks');}
 $('tab-chats').onclick=()=>showScreen('chats');$('tab-tasks').onclick=()=>{showScreen('tasks');loadTasks().catch(e=>toast(e.message));};
-async function loadChats(){window.mangoCheckImageAI?.();window.mangoCheckTextAI?.();const version=epoch;const data=await api('/conversations');if(version!==epoch||!me)return;chats=data.items;renderChats();}
+let chatListRequest=0;
+async function loadChats(){
+ window.mangoCheckImageAI?.();window.mangoCheckTextAI?.();
+ const version=epoch,request=++chatListRequest,items=new Map(),seen=new Set();
+ let cursor=null;
+ do{
+  const page=await api('/conversations'+(cursor?'?limit=200&cursor='+encodeURIComponent(cursor):''));
+  if(version!==epoch||!me||request!==chatListRequest)return;
+  for(const chat of page.items)items.set(chat.id,chat);
+  cursor=page.nextCursor;
+  if(cursor&&seen.has(cursor))throw Error('Не удалось обновить список чатов');
+  if(cursor)seen.add(cursor);
+ }while(cursor);
+ chats=[...items.values()];renderChats();
+}
 function renderChats(){const list=$('chat-list');list.replaceChildren();const q=$('chat-filter').value.toLowerCase();chats.filter(c=>c.title.toLowerCase().includes(q)).forEach(c=>{const b=btn('',()=>openChat(c),'chat-item'+(selected?.id===c.id?' selected':''));const name=node('div');name.append(node('strong',c.title),node('div',c.lastMessage?.body||(c.lastMessage?'Вложение':'Начните разговор'),'preview'));b.append(node('span',c.title.slice(0,1).toUpperCase(),'avatar'),name);if(c.unreadCount)b.append(node('span',c.unreadCount,'badge'));list.append(b);});if(!chats.length)list.append(node('p','Чатов пока нет. Нажмите ＋, чтобы начать.','small muted'));}
 $('chat-filter').oninput=renderChats;
 async function openChat(c){
@@ -238,6 +252,7 @@ async function openChat(c){
  // Returning from the mobile chat list must not reset a pending send or a draft.
  if(selected?.id===c.id){
   if($('messages').querySelector('.history-retry'))await loadInitialHistory();
+  else if(c.unreadCount)await loadMessages();
   return;
  }
  resetMedia();replyDraft=null;renderReply();
@@ -294,7 +309,9 @@ async function loadMessages(scroll=false,before){
   renderMessages(scroll);
   $('connection').dataset.updated='1';$('connection').textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');
   const max=Math.max(0,...data.items.map(m=>m.seq));
+  // Sync can refresh a previously selected chat behind a dialog or the mobile chat list.
   if(!older&&max>(reads.get(id)||0)&&!document.hidden&&screen==='chats'&&!chatSecurity.hidden()&&
+     $('messages').getClientRects().length&&!document.querySelector('dialog[open]')&&
      !(chat.type==='DIRECT'&&chatSecurity.enabled('hideReceipts'))){
    await api('/conversations/'+id+'/read',{seq:max},'PUT');
    if(version===epoch&&selected?.id===id&&page===historyPage)reads.set(id,max);
@@ -380,7 +397,7 @@ const chatSecurity = (() => {
     if(!confirm('Удалить неотправленные тексты и выбранные вложения во всех чатах этой вкладки? Отправленные сообщения сохранятся.'))return;
     drafts.clear();pending=null;replyDraft=null;renderReply();clearVoice();window.mangoClearDraftFiles?.();
     $('message-text').value='';$('attachment').value='';$('pending-hint').textContent='';updateComposer();
-    $('modal').close();toast('Черновики очищены');
+    $('modal').close();renderChats();toast('Черновики очищены');
    }));
  }
  return {enabled,options,prepareInput,hidden:()=>cover.open||!!$('community-spaces')?.open};
@@ -667,7 +684,7 @@ $('composer').onsubmit=async e=>{e.preventDefault();if(sending||!selected)return
  if(await protectedChatRequired(selected)){
   await window.mangoE2ee.send(selected,p);
   drafts.delete(p.chatId);pending=null;replyDraft=null;renderReply();clearVoice();
-  $('message-text').value='';$('attachment').value='';$('file-name').textContent='';$('pending-hint').textContent='';await loadMessages(true);return;
+  $('message-text').value='';$('attachment').value='';$('file-name').textContent='';$('pending-hint').textContent='';renderChats();await loadMessages(true);return;
  }
  for(const [index,item] of p.files.entries()){
  fileProgress(index,p.files.length);
@@ -699,7 +716,7 @@ $('new-chat').onclick=()=>{
  f.autocomplete='off';
  const kind=choose(f,'type','Тип чата',[['DIRECT','Личный'],['GROUP','Группа']],'DIRECT');
  const title=field(f,'title','Название группы','','text',false);
- title.maxLength=200;
+ title.maxLength=128;
  const q=field(f,'q','Имя или логин собеседника','','search',false);
  q.placeholder='Например, @username';q.autocomplete='off';q.maxLength=100;
  const hint=node('p','Ищем пользователей Mango Messenger. Логин в другом сервисе может отличаться.','muted');

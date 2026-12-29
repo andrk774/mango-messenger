@@ -54,6 +54,14 @@ data class ConversationUiState(
     val hasUnsent: Boolean get() = pendingOperations > 0
 }
 
+internal fun ConversationUiState.visibleReadSequence(visibleKeys: List<String>, canRead: Boolean): Long? {
+    val chat = conversation ?: return null
+    if (!canRead || chat.e2eeRequired || visibleKeys.isEmpty()) return null
+    val latest = messages.firstOrNull { it.seq != null } ?: return null
+    if (latest.clientMsgId.value !in visibleKeys) return null
+    return latest.seq?.takeIf { it > chat.lastReadSeq }
+}
+
 sealed interface ConversationEvent {
     data class Message(val text: String) : ConversationEvent
 
@@ -162,32 +170,36 @@ class ConversationViewModel @Inject constructor(
             } finally { reacting.remove(key) }
         }
     }
-    val searchResults = MutableStateFlow<List<com.mango.core.network.dto.MessageDto>>(emptyList())
-    val searchBusy = MutableStateFlow(false)
-    val searchError = MutableStateFlow<String?>(null)
-    private var searchJob: kotlinx.coroutines.Job? = null
-    private var searchQuery = ""
-    fun searchMessages(query: String, more: Boolean = false) {
-        val normalizedQuery = query.trim()
-        val append = more && normalizedQuery == searchQuery
-        searchQuery = normalizedQuery
-        searchJob?.cancel()
-        searchJob = viewModelScope.launch {
-            if (encrypted.required(conversationId.value)) {
-                searchError.value = "Серверный поиск отключён для защищённой переписки"; searchBusy.value = false; return@launch
-            }
-            searchError.value = null
-            if (!append) searchResults.value = emptyList()
-            if (query.trim().length < 2) { searchBusy.value = false; return@launch }
-            searchBusy.value = true
-            try {
-                when (val result = messagingRemote.searchMessages(conversationId.value, normalizedQuery, if (append) searchResults.value.lastOrNull()?.seq else null)) {
-                    is Outcome.Success -> searchResults.value = ((if (append) searchResults.value else emptyList()) + result.value.items).distinctBy { it.id }
-                    is Outcome.Failure -> searchError.value = result.error.toUserMessage()
-                }
-            } finally { searchBusy.value = false }
+    // The dialog owns cancellation and results. Do not retain a query when leaving the chat.
+    internal suspend fun findMessages(spec: FindSpec, before: Long?): FindPage {
+        val state = uiState.value
+        val id = conversationId.value
+        val owner = checkNotNull(state.currentUserId) { "Дождитесь загрузки чата" }
+        val chat = checkNotNull(state.conversation) { "Чат недоступен" }
+        if (chat.e2eeRequired || encrypted.required(id)) return state.findLoaded(spec)
+        check(uiState.value.currentUserId == owner && uiState.value.conversation?.e2eeRequired == false) {
+            "Чат изменился. Откройте поиск заново"
         }
+        // Search endpoints only index the body. Use an independent history page for file names.
+        val response = if (spec.useTextIndex) messagingRemote.searchMessages(id, spec.query, before)
+            else messagingRemote.messages(id, beforeSeq = before, limit = 50)
+        val current = uiState.value
+        check(current.currentUserId == owner && current.conversation != null) { "Чат недоступен" }
+        if (current.conversation.e2eeRequired || encrypted.required(id)) return current.findLoaded(spec)
+        val page = featureValue(response).items
+        val deleted = current.messages.filter { it.deletedAt != null }.map { it.id.value }.toSet()
+        val hits = page.asSequence().filter {
+            it.conversationId == id && it.deletedAt == null && it.id !in deleted
+        }.map { m ->
+            FoundMessage(m.id, m.senderName, m.body.orEmpty(), m.createdAt, m.type == "VOICE",
+                m.attachments.map { FoundFile(it.fileName, it.mimeType) })
+        }.filter { spec.matches(it) }.toList()
+        val next = page.minOfOrNull { it.seq }?.takeIf {
+            page.size == 50 && it > 1 && (before == null || it < before)
+        }
+        return FindPage(hits, next, checked = page.size)
     }
+
     private val isLoadingHistory = MutableStateFlow(false)
     private val historyLimit = MutableStateFlow(200)
     private var historyJob: kotlinx.coroutines.Job? = null
@@ -353,13 +365,11 @@ class ConversationViewModel @Inject constructor(
         }
     }
 
-    /** Отмечает прочитанным всё до последнего подтверждённого сообщения. */
-    fun markRead() {
-        viewModelScope.launch {
-            if (encrypted.required(conversationId.value)) return@launch
-            val lastSeq = uiState.value.messages.mapNotNull { it.seq }.maxOrNull() ?: return@launch
-            conversationRepository.markRead(conversationId, lastSeq)
-        }
+    /** Keep the visible sequence captured by the lifecycle-bound caller, even if a new message just arrived. */
+    suspend fun markRead(visibleSeq: Long) {
+        if (encrypted.required(conversationId.value)) return
+        val chat = uiState.value.conversation ?: return
+        if (!chat.e2eeRequired && visibleSeq > chat.lastReadSeq) conversationRepository.markRead(conversationId, visibleSeq)
     }
 
     /** Догрузка более ранних сообщений при прокрутке вверх. */

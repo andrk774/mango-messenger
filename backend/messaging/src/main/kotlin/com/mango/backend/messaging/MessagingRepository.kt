@@ -171,13 +171,19 @@ class MessagingRepository {
         conversationId, userId, role, now,
     )
 
-    fun conversationsFor(connection: Connection, userId: UUID, limit: Int): List<ConversationDto> =
-        connection.query(
-            conversationSelect(connection) +
-                " WHERE cm.user_id = ? AND cm.left_at IS NULL" +
-                " ORDER BY COALESCE(m.created_at, c.updated_at) DESC LIMIT ?",
-            userId, limit,
-        ) { mapConversation(it) }
+    fun conversationsFor(
+        connection: Connection, userId: UUID, limit: Int, cursor: String? = null,
+    ): List<ConversationDto> {
+        val base = conversationSelect(connection) + " WHERE cm.user_id = ? AND cm.left_at IS NULL"
+        val order = " ORDER BY cm.is_pinned DESC, COALESCE(m.created_at, c.updated_at) DESC, c.id DESC LIMIT ?"
+        if (cursor == null) return connection.query(base + order, userId, limit, map = ::mapConversation)
+
+        val key = ChatCursor.parse(cursor)
+        return connection.query(
+            base + " AND (cm.is_pinned, COALESCE(m.created_at, c.updated_at), c.id) < (?, ?, ?)" + order,
+            userId, key.pinned, key.activity, key.id, limit, map = ::mapConversation,
+        )
+    }
 
     fun conversationFor(connection: Connection, userId: UUID, id: UUID): ConversationDto? =
         connection.queryOne(
@@ -628,6 +634,8 @@ class MessagingRepository {
             myRole = rs.getString("my_role"),
             isFavourite = rs.getBoolean("is_favourite"),
             returnLater = rs.getBoolean("return_later"),
+            isPinned = rs.getBoolean("is_pinned"),
+            isArchived = rs.getBoolean("is_archived"),
             e2eeRequired = rs.getBoolean("e2ee_required"),
             lastEventSeq = rs.getLong("last_event_seq"),
             lastReadSeq = rs.getLong("last_read_seq"),
@@ -683,6 +691,7 @@ class MessagingRepository {
                 c.created_at, c.updated_at,
                 EXISTS(SELECT 1 FROM e2ee_groups eg WHERE eg.conversation_id=c.id) AS e2ee_required,
                 cm.role AS my_role, cm.last_read_seq, cm.muted_until, cm.is_favourite, cm.return_later,
+                cm.is_pinned, cm.is_archived,
                 (SELECT count(*) FROM conversation_members x
                   WHERE x.conversation_id = c.id AND x.left_at IS NULL) AS member_count,
                 other.display_name AS other_name,

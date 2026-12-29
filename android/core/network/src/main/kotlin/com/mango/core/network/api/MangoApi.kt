@@ -1,6 +1,11 @@
 package com.mango.core.network.api
 
 import com.mango.core.network.dto.AcceptedDto
+import com.mango.core.network.dto.ChatFoldersDto
+import com.mango.core.network.dto.FolderVersionDto
+import com.mango.core.network.dto.MuteRequestDto
+import com.mango.core.network.dto.OrganizationRequestDto
+import com.mango.core.network.dto.SaveFolderDto
 import com.mango.core.network.dto.ConversationDto
 import com.mango.core.network.dto.ConversationsResponseDto
 import com.mango.core.network.dto.CreateConversationRequestDto
@@ -101,6 +106,21 @@ interface AuthApi {
 }
 
 interface MessagingApi {
+    @PUT("v1/conversations/{id}/organization")
+    suspend fun setOrganization(@Path("id") id: String, @Body request: OrganizationRequestDto): Response<ConversationDto>
+
+    @PUT("v1/conversations/{id}/mute")
+    suspend fun setMuted(@Path("id") id: String, @Body request: MuteRequestDto): Response<ConversationDto>
+
+    @GET("v1/chat-folders")
+    suspend fun chatFolders(): Response<ChatFoldersDto>
+
+    @PUT("v1/chat-folders/{id}")
+    suspend fun saveFolder(@Path("id") id: String, @Body request: SaveFolderDto): Response<FolderVersionDto>
+
+    @DELETE("v1/chat-folders/{id}")
+    suspend fun deleteFolder(@Path("id") id: String, @Query("version") version: Int): Response<Unit>
+
     @PUT("v1/conversations/{id}/favourite")
     suspend fun setFavourite(@Path("id") id: String, @Body request: com.mango.core.network.dto.FavouriteRequestDto): Response<ConversationDto>
 
@@ -119,7 +139,8 @@ interface MessagingApi {
 
     @GET("v1/conversations")
     suspend fun conversations(
-        @Query("limit") limit: Int = 50,
+        @Query("limit") limit: Int = 200,
+        @Query("cursor") cursor: String? = null,
     ): Response<ConversationsResponseDto>
 
     @POST("v1/conversations")

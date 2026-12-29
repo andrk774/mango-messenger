@@ -133,6 +133,27 @@ class ConversationReadCursorTest {
     }
 
     @Test
+    fun archiveHidesGlobalBadgeButKeepsHistoryAndUnreadCount() = runTest {
+        database.userDao().upsert(Fixtures.user(id = Fixtures.ME, isMe = true))
+        database.userDao().upsert(Fixtures.user(id = Fixtures.OTHER))
+        dao.upsert(Fixtures.conversation())
+        database.messageDao().upsert(Fixtures.message(id = "in", senderId = Fixtures.OTHER, seq = 1))
+        assertEquals(1, dao.observeTotalUnread(Fixtures.ME).first())
+
+        dao.setOrganization(Fixtures.CONVERSATION, pinned = false, archived = true)
+        assertEquals(0, dao.observeTotalUnread(Fixtures.ME).first())
+        val row = dao.observeConversationList(Fixtures.ME).first().single()
+        assertEquals(true, row.conversation.isArchived)
+        assertEquals(1, row.unreadCount)
+        assertEquals("in", row.lastMessage?.id)
+        assertEquals(0L, cursor())
+
+        dao.setOrganization(Fixtures.CONVERSATION, pinned = true, archived = false)
+        assertEquals(1, dao.observeTotalUnread(Fixtures.ME).first())
+        assertEquals(0L, cursor())
+    }
+
+    @Test
     fun `resync before receipt delivery does not bring unread back`() = runTest {
         database.userDao().upsert(Fixtures.user(id = Fixtures.ME, isMe = true))
         database.userDao().upsert(Fixtures.user(id = Fixtures.OTHER))

@@ -219,14 +219,27 @@ fun ConversationScreen(
         }
     }
 
-    // Отметка о прочтении ставится, когда список показал последние
-    // сообщения, а не при открытии экрана: иначе чат считался бы
-    // прочитанным даже при мгновенном выходе назад.
-    val reachedBottom by remember {
-        derivedStateOf { listState.firstVisibleItemIndex == 0 }
+    // Check the actual item key. A fixed-size history window may receive new messages
+    // without changing size, and index 0 alone is also reported before the first layout.
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
+    val visibleKeys by remember(listState) {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            layout.visibleItemsInfo.filter {
+                it.offset < layout.viewportEndOffset && it.offset + it.size > layout.viewportStartOffset
+            }.mapNotNull { it.key as? String }
+        }
     }
-    LaunchedEffect(reachedBottom, state.messages.size) {
-        if (reachedBottom && state.messages.isNotEmpty()) viewModel.markRead()
+    val canRead = window.isWindowFocused && !showSearch && !showStickers && !showStudio &&
+        !showEmoji && !showTools && !showCloudBox && !showEncryption && textAiSelection == null &&
+        taskDraft == null && liveGifts == null && viewedAttachmentId == null
+    val receipt = state.visibleReadSequence(visibleKeys, canRead)
+    LaunchedEffect(lifecycleOwner, viewModel, receipt) {
+        if (receipt == null) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            kotlinx.coroutines.delay(300)
+            if (window.isWindowFocused) viewModel.markRead(receipt)
+        }
     }
 
     // Догрузка истории при приближении к началу переписки.
