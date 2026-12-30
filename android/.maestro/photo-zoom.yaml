@@ -1,0 +1,12 @@
+appId: com.mango.messenger.debug
+---
+# Start with a large static photo already open at its default scale.
+- assertVisible: "Сохранить"
+- assertNotVisible: "Сбросить масштаб"
+- tapOn:
+    point: "50%,50%"
+    repeat: 2
+    delay: 80
+- assertVisible: "Сбросить масштаб"
+- tapOn: "Сбросить масштаб"
+- assertNotVisible: "Сбросить масштаб"

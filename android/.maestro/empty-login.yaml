@@ -1,0 +1,13 @@
+appId: com.mango.messenger.debug
+---
+- launchApp:
+    clearState: false
+- assertVisible: "С возвращением"
+- scrollUntilVisible:
+    element:
+      text: "Войти"
+    direction: DOWN
+- assertVisible:
+    text: "Войти"
+    enabled: false
+- assertVisible: "Забыли пароль[?]"

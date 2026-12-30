@@ -34,7 +34,8 @@ import java.util.UUID
 internal fun PersonalStickerPicker(
     load:suspend()->List<PersonalStickerDto>, image:suspend(String,Boolean)->PersonalStickerImageDto,
     save:suspend(String,String,String)->Unit, delete:suspend(String)->Unit,
-    onSend:suspend(Uri)->Boolean, onDismiss:()->Unit, onCreate:(()->Unit)?, onStudio:((Boolean)->Unit)?=null
+    onSend:suspend(Uri)->Boolean, onDismiss:()->Unit, onCreate:(()->Unit)?, onStudio:((Boolean)->Unit)?=null,
+    onDraft:((Uri)->Unit)?=null,
 ) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
@@ -67,6 +68,7 @@ internal fun PersonalStickerPicker(
                     IconButton(enabled=!busy,onClick=onDismiss){Icon(Icons.Default.Close,"Закрыть стикеры")}
                 }
                 if(onStudio!=null)LiveButtons(!busy,onStudio)
+                if(onDraft!=null)VectorPicks(!busy,onDraft)
                 if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let{Text(it,color=MaterialTheme.colorScheme.error);TextButton(enabled=!busy,onClick={reload++}){Text("Обновить набор")}}
                 if(items.isEmpty()&&!busy)Text("Добавьте первую картинку — она появится здесь.",color=MaterialTheme.colorScheme.onSurfaceVariant)

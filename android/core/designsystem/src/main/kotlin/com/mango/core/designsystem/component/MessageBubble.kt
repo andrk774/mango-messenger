@@ -68,6 +68,7 @@ fun MessageBubble(
     backgroundColor: androidx.compose.ui.graphics.Color? = null,
     foregroundColor: androidx.compose.ui.graphics.Color? = null,
     textSize: Int = 16,
+    reactionIcon: (@Composable (String) -> Unit)? = null,
 ) {
     val inlineMeta = !isDeleted && !text.isNullOrEmpty() && mediaContent == null && reactions.isEmpty()
     val semantic = MangoTheme.semanticColors
@@ -149,7 +150,7 @@ fun MessageBubble(
 
             if (reactions.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
-                ReactionsRow(reactions, onReactionClick)
+                ReactionsRow(reactions, onReactionClick, reactionIcon)
             }
 
             if (!inlineMeta) {
@@ -308,6 +309,7 @@ data class ReactionChipData(
 private fun ReactionsRow(
     reactions: List<ReactionChipData>,
     onReactionClick: ((String) -> Unit)?,
+    reactionIcon: (@Composable (String) -> Unit)?,
 ) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         reactions.forEach { reaction ->
@@ -332,7 +334,8 @@ private fun ReactionsRow(
                     .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(reaction.emoji, style = MaterialTheme.typography.labelMedium)
+                if (reactionIcon != null) reactionIcon(reaction.emoji)
+                else Text(reaction.emoji, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(3.dp))
                 Text(
                     text = reaction.count.toString(),

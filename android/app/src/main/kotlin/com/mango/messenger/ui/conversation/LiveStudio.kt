@@ -106,8 +106,11 @@ private fun makeDraft(context: Context, message: String): Uri {
     val end = message.indexOf(':', 5)
     require(end in 6..110)
     val name = message.substring(5, end)
+    return writeLiveDraft(context, name, Base64.decode(message.substring(end + 1), Base64.NO_WRAP))
+}
+
+internal fun writeLiveDraft(context: Context, name: String, bytes: ByteArray): Uri {
     require(liveFileName.matches(name))
-    val bytes = Base64.decode(message.substring(end + 1), Base64.NO_WRAP)
     require(bytes.size <= 5 * 1024 * 1024)
     checkLiveGif(bytes)
     val folder = File(context.cacheDir, "attachments/stickers/live-${UUID.randomUUID()}")

@@ -86,7 +86,12 @@ internal fun LiveGif(
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
-    if (failed) fallback() else Box(modifier, contentAlignment = Alignment.Center) {
+    var vector by remember { mutableStateOf<VectorArt?>(null) }
+    var preferGif by remember { mutableStateOf(false) }
+    val art = vector
+    if (art != null && !preferGif) {
+        LiveVector(art, modifier, replay = true, onFailure = { preferGif = true; loading = true })
+    } else if (failed) fallback() else Box(modifier, contentAlignment = Alignment.Center) {
         AndroidView(
             modifier = Modifier.matchParentSize(),
             factory = { context ->
@@ -94,7 +99,8 @@ internal fun LiveGif(
                     job = scope.launch {
                         try {
                             val bytes = withContext(Dispatchers.IO) { load() }
-                            bind(decodeLiveGif(context, bytes))
+                            val match = if (preferGif) null else withContext(Dispatchers.Default) { VectorArt.identify(bytes) }
+                            if (match == null) bind(decodeLiveGif(context, bytes)) else vector = match
                             loading = false
                         } catch (e: CancellationException) {
                             throw e

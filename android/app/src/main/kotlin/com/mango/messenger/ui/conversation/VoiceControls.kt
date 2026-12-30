@@ -78,7 +78,7 @@ internal fun VoiceComposer(onSend: suspend (android.net.Uri) -> Boolean, showRec
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend()->String)?=null,durationMs:Long?=null) {
+internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend()->String)?=null,durationMs:Long?=null,localSpeech:Boolean=false) {
     val colors=chatMessageColors()
     val scope=rememberCoroutineScope()
     val lifecycle=LocalLifecycleOwner.current.lifecycle
@@ -91,6 +91,7 @@ internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend(
     var alive by remember(key) {mutableStateOf(true)}
     var text by remember(key) {mutableStateOf<String?>(null)}
     var recognizing by remember(key) {mutableStateOf(false)}
+    var confirmServer by remember(key) {mutableStateOf(false)}
     var transcriptVisible by remember(key) {mutableStateOf(false)}
     val progressState=remember(key,duration){SliderState(value=0f,trackRange=0f..duration.coerceAtLeast(1).toFloat())}
     SideEffect {progressState.value=position.toFloat().coerceIn(0f,duration.coerceAtLeast(1).toFloat())}
@@ -147,17 +148,43 @@ internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend(
             }
             if(transcribe!=null)IconButton(modifier=Modifier.size(48.dp),enabled=!recognizing,onClick={
                 if(text!=null){transcriptVisible=!transcriptVisible}
-                else scope.launch {
-                    recognizing=true;error=null
-                    try {text=transcribe().ifBlank{"Речь не обнаружена"};transcriptVisible=true}
-                    catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"Расшифровка недоступна"}finally{recognizing=false}
-                }
+                else confirmServer = true
             }) {
                 if(recognizing)CircularProgressIndicator(Modifier.size(20.dp).semantics{contentDescription="Распознаём речь"},color=colors.accent,strokeWidth=2.dp)
-                else Text("Aa",fontSize=18.sp,color=colors.accent,modifier=Modifier.semantics{contentDescription=if(transcriptVisible)"Скрыть расшифровку" else "Показать расшифровку"})
+                else Text("Aa",fontSize=18.sp,color=colors.accent,modifier=Modifier.semantics{contentDescription=if(transcriptVisible)"Скрыть расшифровку" else "Серверная расшифровка"})
             }
         }
-        if(transcriptVisible)text?.let {SelectionContainer {Text(it,Modifier.padding(top=8.dp),style=MaterialTheme.typography.bodyMedium,color=colors.ink)};Text("Автоматическая расшифровка",style=MaterialTheme.typography.labelSmall,color=colors.muted)}
+        if (confirmServer && transcribe != null) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmServer = false },
+                title = { Text("Расшифровать на сервере?") },
+                text = { Text("Сервис распознавания Messenger обработает запись и сохранит текст на сервере.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmServer = false
+                        scope.launch {
+                            recognizing = true
+                            error = null
+                            try {
+                                text = transcribe().ifBlank { "Речь не обнаружена" }
+                                transcriptVisible = true
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { error = e.message ?: "Расшифровка недоступна" }
+                            finally { recognizing = false }
+                        }
+                    }) { Text("На сервере") }
+                },
+                dismissButton = { TextButton(onClick = { confirmServer = false }) { Text("Отмена") } },
+            )
+        }
+        if (localSpeech) LocalVoiceAction(key) {
+            val file = checkNotNull(load())
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                require(file.length() in 1L..RussianSpeech.MAX_AUDIO.toLong())
+                file.readBytes()
+            }
+        }
+        if(transcriptVisible)text?.let {SelectionContainer {Text(it,Modifier.padding(top=8.dp),style=MaterialTheme.typography.bodyMedium,color=colors.ink)};Text("Серверная расшифровка",style=MaterialTheme.typography.labelSmall,color=colors.muted)}
         error?.let {Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
     }
 }

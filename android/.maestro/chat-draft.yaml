@@ -1,0 +1,23 @@
+appId: com.mango.messenger.debug
+---
+# Open an empty test conversation with no active draft. No send action.
+- assertVisible: "Голосовое сообщение"
+- assertNotVisible: "Вложения · .*"
+- tapOn: "Голосовое сообщение"
+- assertVisible: "Видеосообщение"
+- tapOn: "Видеосообщение"
+- assertVisible: "Голосовое сообщение"
+- tapOn: "Эмоджи"
+- tapOn: "Стикеры и подарки"
+- assertVisible: "В черновик"
+- assertVisible: "Живые стикеры"
+- assertVisible: "Подарки"
+- tapOn:
+    text: ".*Сюрприз.*"
+    enabled: true
+- extendedWaitUntil:
+    visible: "Вложения · 1 / .*"
+    timeout: 10000
+- tapOn: "Удалить вложение.*mango-live-winter-gift[.]gif"
+- assertNotVisible: "Вложения · .*"
+- assertVisible: "Голосовое сообщение"

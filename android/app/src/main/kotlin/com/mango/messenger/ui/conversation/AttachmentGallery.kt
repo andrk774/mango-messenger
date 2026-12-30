@@ -17,14 +17,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil3.compose.AsyncImage
 import com.mango.core.model.Attachment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -139,8 +137,10 @@ private fun GalleryImage(attachment: Attachment, load: suspend (Attachment) -> F
                     Text("Предпросмотр GIF недоступен", color = Color.White)
                 }
             }
-            else -> AsyncImage(file, attachment.fileName, imageModifier,
-                contentScale = ContentScale.Fit, onError = { error = true })
+            else -> TiledPhoto(requireNotNull(file), attachment.fileName, active, onZoom) {
+                error = true
+                if (active) onZoom(false)
+            }
         }
         if (scale > 1f) TextButton(onClick = { reset() }, modifier = Modifier.align(Alignment.TopEnd)) { Text("Сбросить масштаб") }
     }

@@ -20,3 +20,6 @@
 -dontwarn okio.**
 -dontwarn retrofit2.**
 -keepattributes Signature, Exceptions
+
+# JNI obtains model configuration fields and constructors by their original names.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

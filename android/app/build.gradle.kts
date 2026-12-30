@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+import java.net.URI
 plugins {
     id("mango.android.application")
     id("mango.android.compose")
@@ -92,8 +94,8 @@ android {
 
     defaultConfig {
         applicationId = "com.mango.messenger"
-        versionCode = 18
-        versionName = "0.1.6-preview.2"
+        versionCode = 19
+        versionName = "0.1.6-preview.3"
 
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         buildConfigField("String", "SERVER_FALLBACK_IP", "\"$serverFallbackIp\"")
@@ -132,6 +134,8 @@ android {
 }
 
 dependencies {
+    implementation("io.github.alexzhirkevich:compottie-lite:2.4.0")
+    implementation("io.github.panpf.zoomimage:zoomimage-compose-coil3:1.7.0")
     implementation(projects.core.model)
     implementation(projects.core.common)
     implementation(projects.core.designsystem)
@@ -172,3 +176,44 @@ dependencies {
     testImplementation(projects.core.testing)
     testImplementation(libs.robolectric)
 }
+
+// Official Android runtime. The model is separate and fetched on the phone only by request.
+abstract class PrepareSherpaRuntime : DefaultTask() {
+    @get:OutputFile abstract val aar: RegularFileProperty
+    @get:Optional @get:InputFile abstract val localCopy: RegularFileProperty
+    @get:Input abstract val sha256: Property<String>
+    @get:Input abstract val releaseUrl: Property<String>
+    @get:Input abstract val offline: Property<Boolean>
+
+    @TaskAction fun prepare() {
+        val file = aar.get().asFile
+        fun verify(input: File): Boolean = input.isFile && input.length() == 58117176L &&
+            MessageDigest.getInstance("SHA-256").digest(input.readBytes()).joinToString("") { "%02x".format(it) } == sha256.get()
+        if (verify(file)) return
+        file.parentFile.mkdirs()
+        val temp = File.createTempFile("sherpa-", ".part", file.parentFile)
+        try {
+            val local = localCopy.orNull?.asFile
+            if (local != null) local.copyTo(temp, overwrite = true) else {
+                check(!offline.get()) { "Offline build requires MANGO_SHERPA_AAR pointing to the official 2.0.4 Android runtime" }
+                val connection = URI(releaseUrl.get()).toURL().openConnection()
+                connection.connectTimeout = 20000
+                connection.readTimeout = 90000
+                connection.getInputStream().use { src -> temp.outputStream().use { dst -> src.copyTo(dst) } }
+            }
+            check(verify(temp)) { "Invalid sherpa-onnx 2.0.4 Android runtime checksum" }
+            temp.copyTo(file, overwrite = true)
+        } finally { temp.delete() }
+    }
+}
+
+val prepareSherpaRuntime = tasks.register<PrepareSherpaRuntime>("prepareSherpaRuntime") {
+    aar.set(layout.buildDirectory.file("sherpa/sherpa-onnx-2.0.4.aar"))
+    localCopy.fileProvider(providers.environmentVariable("MANGO_SHERPA_AAR").map { File(it) })
+    sha256.set("1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc")
+    releaseUrl.set("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar")
+    offline.set(gradle.startParameter.isOffline)
+}
+dependencies { implementation(files(prepareSherpaRuntime.flatMap { it.aar })) }
+// Android uses only the JNI bridge and libonnxruntime; omit the standalone C/C++ APIs.
+android.packaging.jniLibs.excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")

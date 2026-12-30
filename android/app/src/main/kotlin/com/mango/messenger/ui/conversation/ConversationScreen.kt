@@ -179,7 +179,7 @@ fun ConversationScreen(
         onAnimate={file->liveSource=file;liveGifts=false})
     if (showEmoji) EmojiPicker("Эмоджи", composerEmojis, onPick = {
         viewModel.onComposerChange(state.composerText + it)
-    }, onDismiss = { showEmoji = false })
+    }, onDismiss = { showEmoji = false }, onStickers = { showEmoji = false; showStickers = true })
     if (showSearch) MessageSearchDialog(viewModel, onDismiss = { showSearch = false })
 
     // Системный выбор файла: приложению не нужно разрешение на чтение
@@ -197,7 +197,8 @@ fun ConversationScreen(
     if (showStickers) PersonalStickerPicker(load=viewModel::personalStickers,image=viewModel::stickerImage,
         save=viewModel::saveSticker,delete=viewModel::deleteSticker,onSend=viewModel::sendUncaptionedAttachment,
         onDismiss={showStickers=false},onCreate=if(imageAiReady){{showStickers=false;showStudio=true}}else null,
-        onStudio={gifts->liveSource=null;liveGifts=gifts})
+        onStudio={gifts->liveSource=null;liveGifts=gifts},
+        onDraft={uri -> viewModel.addDraftFiles(listOf(uri)); showStickers=false})
     liveGifts?.let { gifts ->
         val file = liveSource
         LiveStudio(gifts,source=if(file==null)null else ({file.inputStream().use { it.readLiveBytes() }}),
@@ -468,6 +469,7 @@ private fun MessageList(
                         message.attachments.filter {it.mimeType.startsWith("audio/")}.forEach { attachment ->
                             PrefetchAttachment(attachment,autoVoice,loadImage)
                             VoicePlayback(attachment.id.value,load={loadImage(attachment)},durationMs=attachment.durationMs,
+                                localSpeech = !message.isDeleted && message.syncStatus == SyncStatus.SYNCED && message.historyOrigin == null,
                                 transcribe=if(message.syncStatus==SyncStatus.SYNCED && message.historyOrigin==null && !message.id.value.startsWith("e2ee-")) ({onTranscribe(attachment.id.value)}) else null)
                             UploadState(attachment)
                         }
@@ -478,6 +480,9 @@ private fun MessageList(
                     deliveryStatus = message.deliveryStatus,
                     senderName = if (isOutgoing) null else senderNames[message.senderId],
                     replyTo = message.replyTo,
+                    reactionIcon = { emoji ->
+                        VectorReaction(emoji, 20.dp) { Text(emoji, style = MaterialTheme.typography.labelMedium) }
+                    },
                     reactions = message.reactions.map {
                         ReactionChipData(it.emoji, it.count, it.reactedByMe)
                     },
