@@ -172,14 +172,13 @@ class SettingsViewModel @Inject constructor(
     }
     val avatarBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
     val avatarMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
-    fun uploadAvatar(context:android.content.Context,uri:android.net.Uri) {
+    fun uploadAvatar(bytes: ByteArray) {
         if(avatarBusy.value)return
         viewModelScope.launch {
             avatarBusy.value=true
             try {
                 val owner=database.userDao().currentUserId() ?: error("Войдите в аккаунт")
                 val image=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val bytes=context.contentResolver.openInputStream(uri)?.use {it.readBytesLimited()} ?: error("Не удалось открыть фото")
                     val bounds=android.graphics.BitmapFactory.Options().apply {inJustDecodeBounds=true}
                     android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
                     require(bounds.outWidth>0 && bounds.outHeight>0) {"Не удалось прочитать фото"}
@@ -302,7 +301,7 @@ internal fun SettingsLink(title: String, icon: ImageVector, enabled: Boolean=tru
     )
 }
 
-private fun java.io.InputStream.readBytesLimited():ByteArray {
+internal fun java.io.InputStream.readBytesLimited():ByteArray {
     val out=java.io.ByteArrayOutputStream()
     val buffer=ByteArray(8192)
     while(true) {

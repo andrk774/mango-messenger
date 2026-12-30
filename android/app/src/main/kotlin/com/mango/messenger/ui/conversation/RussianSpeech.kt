@@ -192,7 +192,7 @@ internal fun monoVoice(pcm: ByteBuffer, channels: Int): FloatArray {
     }
 }
 
-private suspend fun decodeVoice(data: ByteArray, accept: suspend (FloatArray, Int) -> Unit): Int {
+internal suspend fun decodeVoice(data: ByteArray, accept: suspend (FloatArray, Int) -> Unit): Int {
     val source = MediaExtractor()
     try {
         source.setDataSource(VoiceBytes(data))

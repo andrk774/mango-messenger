@@ -15,6 +15,9 @@ import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.head
+import io.ktor.client.request.header
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
@@ -45,6 +48,41 @@ class AttachmentsIntegrationTest : IntegrationTestBase() {
     fun cleanup() = resetDatabase()
 
     private class Person(val tokens: TokenPairResponse, val id: UUID)
+
+    @Test
+    fun tusResumeAfterTicketRefresh() = withApp { client ->
+        val (anna, _, chat) = client.twoInChat()
+        val id = UUID.randomUUID()
+        suspend fun ticket(): UploadTicketResponse = client.ticket(anna, chat.id, id, "image/png", png).body()
+        var url = ticket().uploadUrl
+        suspend fun inspect() = client.head(url) { header("Tus-Resumable", "1.0.0") }
+        suspend fun append(offset: String, data: ByteArray, mime: String = "application/offset+octet-stream") =
+            client.patch(url) {
+                header("Tus-Resumable", "1.0.0")
+                header("Upload-Offset", offset)
+                contentType(ContentType.parse(mime))
+                setBody(data)
+            }
+        assertEquals(HttpStatusCode.PreconditionFailed, client.head(url).status)
+        val start = inspect()
+        assertEquals("0", start.headers["Upload-Offset"])
+        assertEquals(png.size.toString(), start.headers["Upload-Length"])
+        assertEquals(HttpStatusCode.BadRequest, append("-1", png).status)
+        assertEquals(HttpStatusCode.UnsupportedMediaType, append("0", png, "text/plain").status)
+        assertEquals(HttpStatusCode.PayloadTooLarge, append("0", png + 0.toByte()).status)
+        assertEquals("100", append("0", png.copyOf(100)).headers["Upload-Offset"])
+        assertEquals(HttpStatusCode.Conflict, append("0", png).status)
+        time.advance(16 * 60_000L)
+        assertEquals(HttpStatusCode.Forbidden, inspect().status)
+        url = ticket().uploadUrl
+        assertEquals("100", inspect().headers["Upload-Offset"])
+        val bad = png.copyOfRange(100, png.size).also { it[0] = 0 }
+        assertEquals(HttpStatusCode.BadRequest, append("100", bad).status)
+        assertEquals("0", inspect().headers["Upload-Offset"])
+        assertEquals(HttpStatusCode.NoContent, append("0", png).status)
+        assertEquals(png.size.toString(), inspect().headers["Upload-Offset"])
+        assertTrue(ticket().uploaded)
+    }
 
     @Test
     fun `twenty files arrive in one message and repeated client id does not duplicate`() = withApp { client ->

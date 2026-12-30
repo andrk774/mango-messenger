@@ -154,6 +154,9 @@ class OfflineSendTest {
                     override suspend fun downloadUrl(id: String) = throw java.io.IOException("нет сети")
                 },
                 object : com.mango.core.network.api.BlobTransferApi {
+                    override suspend fun uploadPosition(url: String) = throw java.io.IOException("нет сети")
+                    override suspend fun append(url: String, offset: Long, body: okhttp3.RequestBody) =
+                        throw java.io.IOException("нет сети")
                     override suspend fun upload(url: String, body: okhttp3.RequestBody) =
                         throw java.io.IOException("нет сети")
                     override suspend fun download(url: String) = throw java.io.IOException("нет сети")

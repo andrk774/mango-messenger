@@ -1,13 +1,13 @@
 package com.mango.messenger.ui.conversation
 
 import android.Manifest
-import androidx.compose.material.icons.filled.Mic
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.setProgress
+import com.linc.audiowaveform.AudioWaveform
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.foundation.Canvas
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -15,16 +15,10 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.shape.CircleShape
 import android.content.pm.PackageManager
-import android.media.MediaPlayer
-import android.media.MediaRecorder
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -34,18 +28,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import java.io.File
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -78,72 +66,58 @@ internal fun VoiceComposer(onSend: suspend (android.net.Uri) -> Boolean, showRec
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend()->String)?=null,durationMs:Long?=null,localSpeech:Boolean=false) {
+internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend()->String)?=null,durationMs:Long?=null,localSpeech:Boolean=false,
+    queue: VoiceQueue = rememberVoiceQueue(), autoDownload: Boolean = false, cached: String? = null) {
     val colors=chatMessageColors()
     val scope=rememberCoroutineScope()
-    val lifecycle=LocalLifecycleOwner.current.lifecycle
-    var player by remember(key) {mutableStateOf<MediaPlayer?>(null)}
-    var loading by remember(key) {mutableStateOf(false)}
-    var playing by remember(key) {mutableStateOf(false)}
-    var duration by remember(key) {mutableIntStateOf((durationMs?:0).coerceIn(0,Int.MAX_VALUE.toLong()).toInt())}
-    var position by remember(key) {mutableIntStateOf(0)}
+    val active = queue.active == key
+    val loading = active && queue.loading
+    val playing = active && queue.playing
+    val duration = if (active && queue.duration > 0) queue.duration
+        else (durationMs ?: 0).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+    val position = if (active) queue.position else 0
+    val progress = (position.toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val current = if (active) queue.file else null
+    var peaks by remember(key) { mutableStateOf(emptyList<Int>()) }
+    LaunchedEffect(key, current, autoDownload, cached) {
+        if (peaks.isNotEmpty()) return@LaunchedEffect
+        try {
+            val file = current ?: cached?.let { File(it).takeIf(File::isFile) }
+                ?: if (autoDownload) load() else null
+            if (file != null) peaks = queue.peaks(key, file)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Preview is optional. Play always allows an explicit retry. */ }
+    }
     var error by remember(key) {mutableStateOf<String?>(null)}
-    var alive by remember(key) {mutableStateOf(true)}
     var text by remember(key) {mutableStateOf<String?>(null)}
     var recognizing by remember(key) {mutableStateOf(false)}
     var confirmServer by remember(key) {mutableStateOf(false)}
     var transcriptVisible by remember(key) {mutableStateOf(false)}
-    val progressState=remember(key,duration){SliderState(value=0f,trackRange=0f..duration.coerceAtLeast(1).toFloat())}
-    SideEffect {progressState.value=position.toFloat().coerceIn(0f,duration.coerceAtLeast(1).toFloat())}
-    fun release(){player?.release();player=null;playing=false;loading=false;position=0}
-    DisposableEffect(key,lifecycle) {
-        alive=true
-        val observer=LifecycleEventObserver {_,event->if(event==Lifecycle.Event.ON_STOP){player?.let {if(playing)it.pause()};playing=false}}
-        lifecycle.addObserver(observer)
-        onDispose {alive=false;lifecycle.removeObserver(observer);release()}
-    }
-    LaunchedEffect(key,playing) {while(playing){position=player?.currentPosition?:0;delay(200)}}
     Column(Modifier.widthIn(min=230.dp,max=290.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             FilledIconButton(modifier=Modifier.size(48.dp),enabled=!loading,
                 colors=IconButtonDefaults.filledIconButtonColors(containerColor=colors.accent,contentColor=colors.incoming),onClick={
-                val current=player
-                if(current!=null){if(playing)current.pause() else current.start();playing=!playing}
-                else scope.launch {
-                    loading=true;error=null
-                    try {
-                        val file=load() ?: throw IllegalStateException("Не удалось загрузить запись")
-                        if(!alive)return@launch
-                        val created=MediaPlayer();player=created
-                        created.setDataSource(file.absolutePath)
-                        created.setOnPreparedListener {if(alive&&player===it){duration=it.duration;loading=false;playing=true;it.start()}}
-                        created.setOnCompletionListener {playing=false;position=0;it.seekTo(0)}
-                        created.setOnErrorListener {_,_,_->error="Не удалось воспроизвести. Попробуйте снова";release();true}
-                        created.prepareAsync()
-                    }catch(e:CancellationException){release();throw e}
-                    catch(_:Exception){release();error="Не удалось загрузить аудио"}
-                }
+                queue.toggle(key, load)
             }) {
                 if(loading) CircularProgressIndicator(Modifier.size(22.dp).semantics{contentDescription="Загрузка голосового сообщения"},color=colors.accent,strokeWidth=2.dp)
                 else Icon(if(playing)Icons.Default.Pause else Icons.Default.PlayArrow,if(playing)"Приостановить голосовое" else "Слушать голосовое",Modifier.size(28.dp))
             }
             Column(Modifier.weight(1f)) {
-                Slider(modifier=Modifier.fillMaxWidth().height(40.dp).semantics{contentDescription="Перемотка голосового сообщения"},
-                    state=progressState,
-                    onValueChange={position=it.toInt();player?.seekTo(position)},enabled=player!=null&&!loading,
-                    thumb={},track={
-                        // Decorative progress marks, not measured sound amplitudes.
-                        Canvas(Modifier.fillMaxWidth().height(32.dp)) {
-                            val progress=position.toFloat()/duration.coerceAtLeast(1)
-                            val count=30;val step=size.width/count
-                            repeat(count){i->
-                                val fraction=(i+.5f)/count
-                                val height=size.height*(.2f+.65f*kotlin.math.abs(kotlin.math.sin(i*.73)*kotlin.math.cos(i*.31)).toFloat())
-                                val x=(i+.5f)*step
-                                drawLine(if(fraction<=progress)colors.accent else colors.muted.copy(alpha=.42f),Offset(x,(size.height-height)/2),Offset(x,(size.height+height)/2),strokeWidth=minOf(3.dp.toPx(),step*.55f),cap=StrokeCap.Round)
-                            }
-                        }
-                    })
+                val seek = Modifier.fillMaxWidth().semantics {
+                    contentDescription = "Перемотка голосового сообщения"
+                    if (active && duration > 0) setProgress { queue.seek(it); true }
+                }
+                if (peaks.distinct().size >= 2) {
+                    AudioWaveform(
+                        modifier = seek, amplitudes = peaks, progress = progress,
+                        waveformBrush = SolidColor(colors.muted.copy(alpha = .5f)),
+                        progressBrush = SolidColor(colors.accent), spikeWidth = 2.dp, spikePadding = 2.dp,
+                        onProgressChange = { if (active) queue.seek(it) },
+                    )
+                } else {
+                    Slider(value = progress, onValueChange = queue::seek, enabled = active && !loading,
+                        modifier = seek.height(40.dp))
+                }
                 Text(if(loading)"Загрузка…" else if(position>0||playing)"${voiceTime(position)} / ${voiceTime(duration)}" else if(duration>0)voiceTime(duration) else "Голосовое",fontSize=12.sp,color=colors.muted)
             }
             if(transcribe!=null)IconButton(modifier=Modifier.size(48.dp),enabled=!recognizing,onClick={
@@ -152,6 +126,23 @@ internal fun VoicePlayback(key:String,load:suspend()->File?,transcribe:(suspend(
             }) {
                 if(recognizing)CircularProgressIndicator(Modifier.size(20.dp).semantics{contentDescription="Распознаём речь"},color=colors.accent,strokeWidth=2.dp)
                 else Text("Aa",fontSize=18.sp,color=colors.accent,modifier=Modifier.semantics{contentDescription=if(transcriptVisible)"Скрыть расшифровку" else "Серверная расшифровка"})
+            }
+        }
+        if (active) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = queue::cycleSpeed) {
+                    Text(when (queue.speed) { 1.5f -> "1,5×"; 2f -> "2×"; else -> "1×" })
+                }
+                TextButton(onClick = queue::toggleSilence, modifier = Modifier.weight(1f)) {
+                    Text(if (queue.skipSilence) "Вернуть паузы" else "Пропускать паузы")
+                }
+                IconButton(onClick = queue::clear) { Icon(Icons.Default.Stop, "Остановить и очистить очередь") }
+            }
+            if (queue.pending.isNotEmpty()) Text("Далее в очереди · " + queue.pending.size, color = colors.muted)
+            queue.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } else if (queue.active != null) {
+            TextButton(onClick = { queue.enqueue(key, load) }) {
+                Text(if (key in queue.pending) "Убрать из очереди" else "В очередь")
             }
         }
         if (confirmServer && transcribe != null) {

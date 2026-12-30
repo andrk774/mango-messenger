@@ -58,7 +58,14 @@ fun SettingsScreen(onSignOut:()->Unit,onContacts:()->Unit,onNotifications:()->Un
         }
     }
     val context=LocalContext.current
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {uri->uri?.let {viewModel.uploadAvatar(context.applicationContext,it)}}
+    var avatarSource by remember(state.currentUser?.id) { mutableStateOf<android.net.Uri?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> avatarSource = uri }
+    avatarSource?.let { source ->
+        AvatarCropDialog(source, onCancel = { avatarSource = null }) { cropped ->
+            avatarSource = null
+            viewModel.uploadAvatar(cropped)
+        }
+    }
     val user=state.currentUser
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         viewModel.refreshAdminAccess()

@@ -141,6 +141,45 @@ class AttachmentService(
         declaredLength: Long?,
         content: InputStream,
     ) {
+        val staging = (storage as? FileSystemBlobStorage)?.uploads
+        if (staging == null) {
+            val record = uploadRecord(attachmentId, expires, signature)
+            if (record.scanStatus != "CLEAN") publish(record, declaredLength, content)
+            return
+        }
+        staging.locked(attachmentId, time.now()) {
+            val record = uploadRecord(attachmentId, expires, signature)
+            if (record.scanStatus != "CLEAN") publish(record, declaredLength, content)
+            staging.discard(attachmentId)
+        }
+    }
+
+    internal suspend fun resumable(
+        id: UUID, expires: Long, signature: String, expected: Long? = null,
+        declaredLength: Long? = null, body: InputStream? = null,
+    ): UploadPosition {
+        val staging = (storage as? FileSystemBlobStorage)?.uploads
+            ?: throw AppException.Unavailable("Возобновляемые загрузки недоступны")
+        return staging.locked(id, time.now()) {
+            val record = uploadRecord(id, expires, signature)
+            val length = record.sizeBytes
+            val complete = record.scanStatus == "CLEAN"
+            val offset = if (complete) length else staging.offset(id, length, time.now())
+            if (body == null) return@locked UploadPosition(offset, length)
+            if (offset != expected || complete) throw AppException.Conflict("Смещение загрузки изменилось")
+            val next = staging.append(id, offset, length, declaredLength, body, time.now())
+            if (next == length) {
+                try {
+                    staging.read(id).use { publish(record, length, it) }
+                } finally {
+                    staging.discard(id)
+                }
+            }
+            UploadPosition(next, length)
+        }
+    }
+
+    private suspend fun uploadRecord(attachmentId: UUID, expires: Long, signature: String): AttachmentRecord {
         val now = time.now()
         if (!signer.verify(UrlSigner.UPLOAD, attachmentId, expires, signature, now)) {
             throw AppException.Forbidden("Ссылка недействительна или истекла")
@@ -151,14 +190,21 @@ class AttachmentService(
         when {
             record.deletedAt != null -> throw AppException.Forbidden("Вложение удалено")
             // Повтор после потерянного ответа: файл уже принят.
-            record.scanStatus == "CLEAN" -> return
+            record.scanStatus == "CLEAN" -> return record
             record.scanStatus == "REJECTED" ->
                 throw AppException.Conflict("Файл отклонён проверкой; запросите новое разрешение")
         }
+        if (record.sizeBytes !in 1..maxFileBytes) throw AppException.PayloadTooLarge("Файл больше допустимого")
+        record.conversationId?.let { conversation -> database.readOnly { requireLegacyUploadAllowed(it, conversation) } }
+        return record
+    }
+
+    private suspend fun publish(record: AttachmentRecord, declaredLength: Long?, content: InputStream) {
+        val now = time.now()
+        val attachmentId = record.id
         if (declaredLength != null && declaredLength > record.sizeBytes) {
             throw AppException.PayloadTooLarge("Размер больше заявленного")
         }
-        record.conversationId?.let { conversation -> database.readOnly { requireLegacyUploadAllowed(it, conversation) } }
 
         try {
             withContext(Dispatchers.IO) {

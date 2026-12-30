@@ -17,6 +17,8 @@ import io.ktor.server.response.respondOutputStream
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.get
+import io.ktor.server.routing.head
+import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
@@ -51,6 +53,19 @@ private fun RoutingContext.signedParams(): Pair<Long, String> {
     return expires to signature
 }
 
+private const val TUS = "1.0.0"
+
+private suspend fun RoutingContext.checkTus(): Boolean {
+    call.response.header("Tus-Resumable", TUS)
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    if (call.request.headers.getAll("Tus-Resumable")?.singleOrNull() != TUS) {
+        call.response.header("Tus-Version", TUS)
+        call.respond(HttpStatusCode.PreconditionFailed)
+        return false
+    }
+    return true
+}
+
 fun Route.attachmentsRoutes(service: AttachmentService) {
 
     route("/v1/attachments") {
@@ -69,6 +84,32 @@ fun Route.attachmentsRoutes(service: AttachmentService) {
         }
 
         // Содержимое — по подписанной ссылке, без токена (см. AttachmentService.upload).
+        // The signed upload ticket creates the resource (no anonymous tus creation route).
+        head("/{attachmentId}/content") {
+            if (!checkTus()) return@head
+            val (expires, signature) = signedParams()
+            val position = service.resumable(pathId(), expires, signature)
+            call.response.header("Upload-Length", position.length.toString())
+            call.response.header("Upload-Offset", position.offset.toString())
+            call.respond(HttpStatusCode.NoContent)
+        }
+
+        patch("/{attachmentId}/content") {
+            if (!checkTus()) return@patch
+            val (expires, signature) = signedParams()
+            if (call.request.headers.getAll(HttpHeaders.ContentType)?.singleOrNull() != "application/offset+octet-stream") {
+                throw AppException.UnsupportedMediaType("Ожидается application/offset+octet-stream")
+            }
+            val offset = call.request.headers.getAll("Upload-Offset")?.singleOrNull()
+                ?.takeIf { it.matches(Regex("[0-9]{1,19}")) }?.toLongOrNull()
+                ?: throw AppException.BadRequest("Неверное смещение загрузки")
+            val position = call.receiveStream().use { body ->
+                service.resumable(pathId(), expires, signature, offset, call.request.contentLength(), body)
+            }
+            call.response.header("Upload-Offset", position.offset.toString())
+            call.respond(HttpStatusCode.NoContent)
+        }
+
         put("/{attachmentId}/content") {
             val (expires, signature) = signedParams()
             call.receiveStream().use { body ->

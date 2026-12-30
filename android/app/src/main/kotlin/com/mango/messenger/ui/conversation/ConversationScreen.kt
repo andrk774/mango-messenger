@@ -402,6 +402,10 @@ private fun MessageList(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val voiceQueue = rememberVoiceQueue()
+    LaunchedEffect(messages) {
+        voiceQueue.retain(messages.filterNot { it.isDeleted }.flatMap { it.attachments }.map { it.id.value }.toSet())
+    }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         state = listState,
@@ -467,8 +471,8 @@ private fun MessageList(
                             Spacer(Modifier.size(3.dp))
                         }
                         message.attachments.filter {it.mimeType.startsWith("audio/")}.forEach { attachment ->
-                            PrefetchAttachment(attachment,autoVoice,loadImage)
                             VoicePlayback(attachment.id.value,load={loadImage(attachment)},durationMs=attachment.durationMs,
+                                queue = voiceQueue, autoDownload = autoVoice, cached = attachment.localUri,
                                 localSpeech = !message.isDeleted && message.syncStatus == SyncStatus.SYNCED && message.historyOrigin == null,
                                 transcribe=if(message.syncStatus==SyncStatus.SYNCED && message.historyOrigin==null && !message.id.value.startsWith("e2ee-")) ({onTranscribe(attachment.id.value)}) else null)
                             UploadState(attachment)

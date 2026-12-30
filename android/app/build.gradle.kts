@@ -4,6 +4,7 @@ plugins {
     id("mango.android.application")
     id("mango.android.compose")
     id("mango.android.hilt")
+    id("io.github.takahirom.roborazzi") version "1.85.0"
 }
 
 // Firebase подключается, только если владелец проекта положил
@@ -94,8 +95,8 @@ android {
 
     defaultConfig {
         applicationId = "com.mango.messenger"
-        versionCode = 19
-        versionName = "0.1.6-preview.3"
+        versionCode = 20
+        versionName = "0.1.6-preview.4"
 
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         buildConfigField("String", "SERVER_FALLBACK_IP", "\"$serverFallbackIp\"")
@@ -134,6 +135,13 @@ android {
 }
 
 dependencies {
+    implementation("io.livekit:livekit-android:2.32.0")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("com.github.lincollincol:compose-audiowaveform:1.1.1")
+    implementation("com.vanniktech:android-image-cropper:4.7.0")
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.85.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.85.0")
     implementation("io.github.alexzhirkevich:compottie-lite:2.4.0")
     implementation("io.github.panpf.zoomimage:zoomimage-compose-coil3:1.7.0")
     implementation(projects.core.model)

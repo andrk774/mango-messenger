@@ -1,88 +1,272 @@
 package com.mango.messenger.ui.conversation
 
 import android.Manifest
-import android.annotation.SuppressLint
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
-import android.webkit.*
-import android.widget.*
+import android.os.IBinder
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
-import com.mango.core.common.Outcome
-import com.mango.core.network.AccountFeaturesRemote
-import com.mango.messenger.BuildConfig
-import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.launch
-import org.json.JSONObject
-import java.net.URI
-import javax.inject.Inject
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mango.core.designsystem.theme.MangoTheme
+import io.livekit.android.renderer.TextureViewRenderer
+import io.livekit.android.room.Room
+import io.livekit.android.room.participant.Participant
+import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoTrack
+import io.livekit.android.util.flow
 
-/** Foreground-only call; no account token or JavaScript bridge is exposed to the page. */
-@AndroidEntryPoint
 class CallActivity : ComponentActivity() {
-    @Inject @com.mango.core.network.di.PlainClient lateinit var assetClient: okhttp3.OkHttpClient
-    @Inject lateinit var account:AccountFeaturesRemote
-    private var web:WebView?=null
-    private var permission:PermissionRequest?=null
-    private val origin by lazy {URI(BuildConfig.SERVER_URL)}
-    private fun sameOrigin(value:String)=runCatching {val u=URI(value);u.scheme==origin.scheme&&u.host==origin.host&&u.port==origin.port&&u.userInfo==null}.getOrDefault(false)
-    private val permissions=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        val request=permission;permission=null
-        if(request!=null){val allowed=request.resources.filter {r->
-            val p=when(r){PermissionRequest.RESOURCE_AUDIO_CAPTURE->Manifest.permission.RECORD_AUDIO;PermissionRequest.RESOURCE_VIDEO_CAPTURE->Manifest.permission.CAMERA;else->null}
-            p!=null&&ContextCompat.checkSelfPermission(this,p)==PackageManager.PERMISSION_GRANTED
-        };if(allowed.size==request.resources.size&&sameOrigin(request.origin.toString()))request.grant(allowed.toTypedArray()) else request.deny()}
-    }
-    @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(savedInstanceState:Bundle?) {
-        super.onCreate(savedInstanceState)
-        val layout=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;fitsSystemWindows=true}
-        layout.addView(Button(this).apply {setText(com.mango.messenger.R.string.callactivity_text_0);setOnClickListener{finish()}})
-        val status=TextView(this).apply{setText(com.mango.messenger.R.string.callactivity_text_1);setPadding(16,16,16,16)};layout.addView(status);setContentView(layout)
-        val id=intent.getStringExtra("conversationId")?:return finish()
-        CallPromptSession.dismissed.add(id)
-        lifecycleScope.launch {
-            val result=account.joinCall(id)
-            if(result !is Outcome.Success){status.setText(com.mango.messenger.R.string.callactivity_text_2);return@launch}
-            val grant=result.value
-            val view=WebView(this@CallActivity);web=view
-            view.settings.apply {javaScriptEnabled=true;domStorageEnabled=false;allowFileAccess=false;allowContentAccess=false;mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW;mediaPlaybackRequiresUserGesture=false;cacheMode=WebSettings.LOAD_NO_CACHE}
-            view.webChromeClient=object:WebChromeClient(){
-                override fun onPermissionRequest(request:PermissionRequest){runOnUiThread {
-                    if(!sameOrigin(request.origin.toString())||request.resources.any{it !in setOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE,PermissionRequest.RESOURCE_VIDEO_CAPTURE)}){request.deny();return@runOnUiThread}
-                    permission?.deny();permission=request
-                    permissions.launch(request.resources.map{if(it==PermissionRequest.RESOURCE_AUDIO_CAPTURE)Manifest.permission.RECORD_AUDIO else Manifest.permission.CAMERA}.toTypedArray())
-                }}
-                override fun onPermissionRequestCanceled(request:PermissionRequest){if(permission===request)permission=null}
-            }
-            var initialized=false
-            view.webViewClient=object:WebViewClient(){
-                override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse? {
-                    if(!sameOrigin(request.url.toString()))return null
-                    if(request.method!="GET"||request.url.path !in setOf("/web/call.html","/web/call.css","/web/call.js","/web/livekit-client.umd.js"))
-                        return WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),java.io.ByteArrayInputStream(ByteArray(0)))
-                    return try{assetClient.newBuilder().followRedirects(false).followSslRedirects(false).build().newCall(okhttp3.Request.Builder().url(request.url.toString()).build()).execute().use{r->
-                        if(r.code !in 200..299)throw IllegalStateException()
-                        WebResourceResponse(r.body.contentType()?.let{"${it.type}/${it.subtype}"}?:"text/plain","UTF-8",r.code,"OK",r.headers.toMultimap().mapValues{it.value.joinToString(",")},java.io.ByteArrayInputStream(r.body.bytes()))
-                    }}catch(_:Exception){WebResourceResponse("text/plain","UTF-8",503,"Unavailable",emptyMap(),java.io.ByteArrayInputStream(ByteArray(0)))}
-                }
-                override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest)= !sameOrigin(request.url.toString())||request.url.path!="/web/call.html"
-                override fun onPageFinished(view:WebView,url:String){
-                    if(initialized||!sameOrigin(url)||URI(url).path!="/web/call.html")return
-                    initialized=true
-                    val payload=JSONObject().put("url",grant.url).put("token",grant.token).put("video",intent.getBooleanExtra("video",false)).put("relayOnly",grant.relayOnly).put("iceServers",org.json.JSONArray().apply { grant.iceServers.forEach { put(JSONObject().put("urls",org.json.JSONArray(it.urls)).put("username",it.username).put("credential",it.credential)) } }).toString()
-                    view.evaluateJavascript("window.startMangoCall($payload)",null)
-                    if(intent.getBooleanExtra("autoJoin",false))view.evaluateJavascript("document.getElementById('join')?.click()",null)
-                    status.visibility=android.view.View.GONE
-                }
-                override fun onReceivedError(view:WebView,request:WebResourceRequest,error:WebResourceError){if(request.isForMainFrame){status.setText(com.mango.messenger.R.string.callactivity_text_3);status.visibility=android.view.View.VISIBLE}}
-            }
-            layout.addView(view,LinearLayout.LayoutParams(-1,0,1f));view.loadUrl(BuildConfig.SERVER_URL.trimEnd('/')+"/web/call.html")
+    private var service by mutableStateOf<CallService?>(null)
+    private var notice by mutableStateOf("")
+    private var bound = false
+    private var quality by mutableIntStateOf(720)
+    private var pendingCamera: Room? = null
+    private var pendingScreen: Room? = null
+    private val chat get() = intent.getStringExtra("conversationId")
+    private val video get() = intent.getBooleanExtra("video", false)
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            service = (binder as CallService.LocalBinder).service
+        }
+        override fun onServiceDisconnected(name: ComponentName) {
+            service = null
+            notice = "Звонок прерван"
         }
     }
-    override fun onStop(){super.onStop();if(!isChangingConfigurations){release();finish()}}
-    private fun release(){permission?.deny();permission=null;web?.apply{stopLoading();loadUrl("about:blank");removeAllViews();destroy()};web=null}
-    override fun onDestroy(){release();super.onDestroy()}
+
+    private fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private val joinPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (granted(Manifest.permission.RECORD_AUDIO) && (!video || granted(Manifest.permission.CAMERA))) join()
+        else notice = if (video) "Разрешите микрофон и камеру для видеозвонка." else "Разрешите микрофон для звонка."
+    }
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        val target = pendingCamera
+        pendingCamera = null
+        if (allowed && target != null && target === service?.room) service?.camera(true)
+        else if (!allowed) notice = "Нет доступа к камере"
+    }
+    private val screenPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val target = pendingScreen
+        pendingScreen = null
+        val data = result.data
+        if (target != null && target === service?.room && result.resultCode == RESULT_OK && data != null) {
+            service?.share(data)
+        }
+    }
+
+    private fun requestJoin() {
+        if (service?.conversation != null || chat == null) return
+        val required = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (video) required.add(Manifest.permission.CAMERA)
+        if (required.all(::granted)) join() else joinPermissions.launch(required.toTypedArray())
+    }
+
+    private fun join() {
+        val id = chat ?: return
+        if (service?.conversation != null) return
+        notice = ""
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, CallService::class.java)
+                .setAction(CallService.JOIN).putExtra("conversationId", id)
+                .putExtra("video", video).putExtra("height", quality))
+        } catch (_: Exception) { notice = "Не удалось запустить службу звонков" }
+    }
+
+    private fun requestCamera(room: Room) {
+        notice = ""
+        if (granted(Manifest.permission.CAMERA)) service?.camera(true)
+        else {
+            pendingCamera = room
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun requestScreen(room: Room) {
+        notice = ""
+        try {
+            pendingScreen = room
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            screenPermission.launch(manager.createScreenCaptureIntent())
+        } catch (_: Exception) {
+            pendingScreen = null
+            notice = "Показ экрана недоступен на этом устройстве"
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        bound = bindService(Intent(this, CallService::class.java), connection, BIND_AUTO_CREATE)
+        if (!bound) notice = "Служба звонков недоступна"
+        val accepted = savedInstanceState == null && intent.getBooleanExtra("autoJoin", false)
+        setContent {
+            MangoTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.safeDrawingPadding().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val call = service
+                        LaunchedEffect(call) { if (accepted && call != null) requestJoin() }
+                        if (notice.isNotBlank()) Text(notice, color = MaterialTheme.colorScheme.error)
+                        when {
+                            call == null -> {
+                                if (bound) CircularProgressIndicator()
+                                TextButton(onClick = { finish() }) { Text("Назад") }
+                            }
+                            call.conversation == null -> JoinPanel(call)
+                            else -> {
+                                if (chat != null && call.conversation != chat) {
+                                    Text("Уже идёт звонок в другом чате. Сначала завершите его.")
+                                }
+                                if (call.status.isNotBlank()) Text(call.status)
+                                val room = call.room
+                                if (room != null) {
+                                    CallParticipants(room, Modifier.weight(1f))
+                                    CallControls(call, room, ::requestCamera, ::requestScreen)
+                                } else Spacer(Modifier.weight(1f))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextButton(onClick = { finish() }) { Text("Свернуть") }
+                                    Button(onClick = { call.hangUp(); finish() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                                        Icon(Icons.Default.CallEnd, null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Завершить")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun JoinPanel(call: CallService) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(if (video) "Видеозвонок" else "Аудиозвонок", style = MaterialTheme.typography.headlineMedium)
+            if (call.status.isNotBlank()) Text(call.status)
+            if (chat != null) {
+                Text(if (video) "При входе включатся микрофон и камера." else "При входе включится только микрофон.")
+                Text("При сворачивании звонок продолжается. Завершить его можно из уведомления или на этом экране.")
+                if (video) {
+                    Text("Качество камеры", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(360, 720, 1080).forEach { height ->
+                            FilterChip(selected = quality == height, onClick = { quality = height }, label = { Text("${height}p") })
+                        }
+                    }
+                }
+                Button(onClick = ::requestJoin) { Text("Подключиться") }
+            }
+            TextButton(onClick = { finish() }) { Text("Назад") }
+        }
+    }
+
+    override fun onDestroy() {
+        if (bound) unbindService(connection)
+        service = null
+        super.onDestroy()
+    }
+}
+
+@Composable
+private fun CallControls(call: CallService, room: Room, camera: (Room) -> Unit, share: (Room) -> Unit) {
+    val local = room.localParticipant
+    val mic by local::isMicrophoneEnabled.flow.collectAsStateWithLifecycle()
+    val video by local::isCameraEnabled.flow.collectAsStateWithLifecycle()
+    val screen by local::isScreenShareEnabled.flow.collectAsStateWithLifecycle()
+    val state by room::state.flow.collectAsStateWithLifecycle()
+    val enabled = !call.busy && state == Room.State.CONNECTED
+    var confirm by remember(room) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        FilledTonalIconButton(enabled = enabled, onClick = { call.microphone(!mic) }) {
+            Icon(if (mic) Icons.Default.Mic else Icons.Default.MicOff, if (mic) "Выключить микрофон" else "Включить микрофон")
+        }
+        FilledTonalIconButton(enabled = enabled, onClick = { if (video) call.camera(false) else camera(room) }) {
+            Icon(if (video) Icons.Default.Videocam else Icons.Default.VideocamOff, if (video) "Выключить камеру" else "Включить камеру")
+        }
+        if (video) IconButton(enabled = enabled, onClick = call::flipCamera) {
+            Icon(Icons.Default.Cameraswitch, "Переключить камеру")
+        }
+        TextButton(enabled = enabled, onClick = { if (screen) call.share(null) else confirm = true }) {
+            Text(if (screen) "Остановить показ" else "Показать экран")
+        }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("Показать экран участникам?") },
+        text = { Text("Если выбрать весь экран, участники могут видеть уведомления и другие приложения. Звук устройства не передаётся. Микрофон управляется отдельно.") },
+        confirmButton = { Button(onClick = { confirm = false; share(room) }) { Text("Выбрать экран") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } })
+}
+
+@Composable
+private fun CallParticipants(room: Room, modifier: Modifier) {
+    val others by room::remoteParticipants.flow.collectAsStateWithLifecycle()
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (others.isEmpty()) item { Text("Ждём участников…") }
+        items(others.values.toList(), key = { it.sid.value }) { participant ->
+            ParticipantTile(room, participant)
+        }
+        item { ParticipantTile(room, room.localParticipant) }
+    }
+}
+
+@Composable
+private fun ParticipantTile(room: Room, participant: Participant) {
+    val local = participant === room.localParticipant
+    val mic by participant::isMicrophoneEnabled.flow.collectAsStateWithLifecycle()
+    val videos by participant::videoTrackPublications.flow.collectAsStateWithLifecycle()
+    val name by participant::name.flow.collectAsStateWithLifecycle()
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text((if (local) "Вы" else name ?: "Участник") + if (mic) "" else " · Без микрофона")
+            videos.forEach { (publication, track) ->
+                val muted by publication::muted.flow.collectAsStateWithLifecycle()
+                val screen = publication.source == Track.Source.SCREEN_SHARE
+                if (screen) Text(if (local) "Вы показываете экран" else "Показ экрана")
+                if (track is VideoTrack && !muted && !(screen && local)) {
+                    key(track) { CallVideo(room, track) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallVideo(room: Room, track: VideoTrack) {
+    val context = LocalContext.current
+    val view = remember(context, track) { TextureViewRenderer(context) }
+    AndroidView(factory = { view }, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9))
+    DisposableEffect(view, room, track) {
+        room.initVideoRenderer(view)
+        track.addRenderer(view)
+        onDispose {
+            track.removeRenderer(view)
+            view.release()
+        }
+    }
 }

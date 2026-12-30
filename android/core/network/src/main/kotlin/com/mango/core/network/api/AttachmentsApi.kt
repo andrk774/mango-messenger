@@ -8,6 +8,10 @@ import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.HEAD
+import retrofit2.http.Header
+import retrofit2.http.Headers
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -32,6 +36,14 @@ interface AttachmentsApi {
  * API уходил бы постороннему сервису.
  */
 interface BlobTransferApi {
+    @HEAD
+    @Headers("Tus-Resumable: 1.0.0")
+    suspend fun uploadPosition(@Url url: String): Response<Void>
+
+    @PATCH
+    @Headers("Tus-Resumable: 1.0.0")
+    suspend fun append(@Url url: String, @Header("Upload-Offset") offset: Long, @Body body: RequestBody): Response<Unit>
+
 
     @PUT
     suspend fun upload(@Url url: String, @Body body: RequestBody): Response<Unit>

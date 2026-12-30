@@ -72,6 +72,8 @@ class FileSystemBlobStorage @JvmOverloads constructor(
     private val scan: (InputStream, Long) -> Unit = Antivirus::scan,
 ) : BlobStorage {
 
+    internal val uploads = TusStaging(root.resolve(".tus"))
+
     init {
         Files.createDirectories(root)
     }
