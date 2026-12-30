@@ -157,6 +157,10 @@ def main():
             if current.count(marker) != 1 or marker in result:
                 raise ValueError(f'Unexpected tools block in {name}')
             if name == 'app.js':
+                result = once(result, 'function resetHistoryPage(){historyPage=',
+                              'function resetHistoryPage(){clearTimeout(historyPage.expiryTimer);historyPage=')
+                timing = section(current, '// The server owns deletion.', " const list=$('messages'),nearBottom=")
+                result = once(result, 'function renderMessages(scroll){\n', timing)
                 anchor = '  const text=m.deletedAt?'
                 expiry = section(current, '  if(m.expiresAt&&!m.deletedAt)', anchor)
                 result = once(result, anchor, expiry + anchor)

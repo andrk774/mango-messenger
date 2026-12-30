@@ -127,6 +127,28 @@ async function test(browser,width){
   const temp=actions.find(a=>a.path===base+'/temporary'&&a.method==='POST');
   assert.equal(temp.seconds,'60');assert.equal(temp.data.body,'Через минуту исчезнет');
   assert.equal(temp.data.type,'TEXT');assert.notEqual(temp.data.clientMsgId,schedule.data.message.clientMsgId);
+  // No server deletion event. Keep a stale sidebar preview and a cached quote.
+  const expiring=history[0];
+  expiring.expiresAt=new Date(Date.now()+600).toISOString();
+  history.push({id:'quoted',conversationId:team.id,seq:2,senderId:'u2',senderName:'Ответ',
+   createdAt:new Date().toISOString(),body:'Сам ответ сохранён',
+   replyTo:{messageId:expiring.id,senderName:actor.displayName,textSnapshot:expiring.body}});
+  await page.evaluate(async()=>{
+   await loadMessages();
+   const item=messages.get('temporary-id');
+   chats.find(c=>c.id===selected.id).lastMessage={id:item.id,body:item.body};
+   renderChats();
+   setReply(item);
+  });
+  assert((await page.locator('#reply-preview').textContent()).includes(expiring.body));
+  await page.locator('[data-message-id="temporary-id"]').getByText('Сообщение удалено',{exact:true}).waitFor({timeout:2400});
+  await page.locator('#reply-preview').waitFor({state:'hidden'});
+  assert(!(await page.locator('#chat-list').textContent()).includes(expiring.body));
+  // A late history response must not resurrect an expired message.
+  await page.evaluate(()=>loadMessages());
+  assert(!(await page.locator('#messages').textContent()).includes(expiring.body));
+  assert((await page.locator('[data-message-id="quoted"]').textContent()).includes('Сам ответ сохранён'));
+  assert(await page.evaluate(()=>!messages.get('temporary-id').body&&!messages.get('quoted').replyTo.textSnapshot));
   await open(polls);
   await modal.getByText(poll.question).waitFor();
   await modal.getByRole('button',{name:/Суббота/}).click();
@@ -165,6 +187,8 @@ async function test(browser,width){
    await close();
    await page.evaluate(async chat=>{
     window.fixtureSecure=false;
+    // openChat intentionally preserves the selected conversation when reselected.
+    await openChat(chats.find(item=>item.id!==chat.id));
     await openChat(chat);
    },team);
   }

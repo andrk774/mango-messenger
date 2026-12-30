@@ -166,7 +166,7 @@ let access=null,refresh=null,refreshing=null,epoch=0,me=null,mode='login',screen
 const drafts=new Map(),reads=new Map();
 const HISTORY_PAGE_SIZE=100;
 let historyPage={oldest:null,hasMore:false,loading:false};
-function resetHistoryPage(){historyPage={oldest:null,hasMore:false,loading:false};}
+function resetHistoryPage(){clearTimeout(historyPage.expiryTimer);historyPage={oldest:null,hasMore:false,loading:false};}
 const statuses={TODO:'Новая',IN_PROGRESS:'В работе',DONE:'Выполнена',CANCELLED:'Отменена'};
 const emojis=['👍','👎','❤️','😂','😮','😢','🙏','🔥','🎉','👏','😍','🥰','😊','😁','😎','🤔','😅','😭','😡','🤯','💯','✅','💪','🤝','👀','🚀','⭐','💔','🤗','🫡'];
 function toast(text,state='info'){
@@ -509,7 +509,39 @@ function showMeetingNotes(end){
   }
  }
 }
+// The server owns deletion. Also hide expired content in the open chat while
+// disconnected, including after a delayed response for an older history page.
+function refreshMessageExpiry(){
+ const page=historyPage,now=Date.now();
+ clearTimeout(page.expiryTimer);
+ let next=Infinity;
+ for(const m of messages.values()){
+  if(!m.expiresAt||m.deletedAt)continue;
+  const due=new Date(m.expiresAt).getTime();
+  if(!Number.isFinite(due))continue;
+  if(due>now){next=Math.min(next,due);continue;}
+  messages.set(m.id,{...m,deletedAt:m.expiresAt,body:null,replyTo:null,attachments:[],reactions:[]});
+ }
+ for(const m of messages.values()){
+  const ref=m.replyTo;
+  if(ref&&messages.get(ref.messageId)?.deletedAt){
+   messages.set(m.id,{...m,replyTo:{...ref,textSnapshot:null,isUnavailable:true}});
+  }
+ }
+ // The sidebar receives a shorter version of the message without expiresAt.
+ const chat=chats.find(c=>c.id===selected?.id);
+ const last=chat?.lastMessage;
+ if(last&&!last.deletedAt&&messages.get(last.id)?.deletedAt){
+  chat.lastMessage={...last,body:null,attachments:[],deletedAt:messages.get(last.id).deletedAt};
+  renderChats();
+ }
+ if(replyDraft&&messages.get(replyDraft.id)?.deletedAt){replyDraft=null;renderReply();}
+ if(Number.isFinite(next))page.expiryTimer=setTimeout(()=>{
+  if(page===historyPage&&me&&selected)renderMessages(false);
+ },Math.min(next-now,2147483647));
+}
 function renderMessages(scroll){
+ refreshMessageExpiry();
  const list=$('messages'),nearBottom=list.scrollHeight-list.scrollTop-list.clientHeight<100,previousHeight=list.scrollHeight,previousTop=list.scrollTop;
  const openMenus=new Set([...list.querySelectorAll('.message-menu[open]')].map(menu=>menu.closest('.message').dataset.messageId));
  list.replaceChildren();const sorted=[...messages.values()].sort((a,b)=>a.seq-b.seq);let day='';
