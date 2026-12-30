@@ -2,11 +2,13 @@ package com.mango.backend.app
 
 import com.mango.backend.auth.CurrentUserResponse
 import com.mango.backend.auth.TokenPairResponse
+import com.mango.backend.common.update
 import com.mango.backend.messaging.ConversationDto
 import com.mango.backend.messaging.CreateConversationRequest
 import com.mango.backend.messaging.MessageDto
 import com.mango.backend.messaging.MessagesResponse
 import com.mango.backend.messaging.SendMessageRequest
+import com.mango.backend.storage.AttachmentService
 import com.mango.backend.storage.DownloadUrlResponse
 import com.mango.backend.storage.UploadTicketRequest
 import com.mango.backend.storage.UploadTicketResponse
@@ -27,14 +29,17 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
-import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Test
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 
 /**
  * Вложения: разрешение → загрузка → сообщение → скачивание.
@@ -48,6 +53,75 @@ class AttachmentsIntegrationTest : IntegrationTestBase() {
     fun cleanup() = resetDatabase()
 
     private class Person(val tokens: TokenPairResponse, val id: UUID)
+
+    @Test
+    fun uploadRequiresCurrentMembership() = withApp { client ->
+        val (owner, _, chat) = client.twoInChat()
+        val grant: UploadTicketResponse = client.ticket(owner, chat.id, UUID.randomUUID(), "image/png", png).body()
+        suspend fun append(start: Int, end: Int) = client.patch(grant.uploadUrl) {
+            header("Tus-Resumable", "1.0.0")
+            header("Upload-Offset", start.toString())
+            contentType(ContentType.parse("application/offset+octet-stream"))
+            setBody(png.copyOfRange(start, end))
+        }
+        assertEquals(HttpStatusCode.NoContent, append(0, 16).status)
+        database.transaction {
+            it.update("UPDATE conversation_members SET left_at=now() WHERE conversation_id=? AND user_id=?", chat.id, owner.id)
+        }
+        assertEquals(HttpStatusCode.Forbidden, client.head(grant.uploadUrl) { header("Tus-Resumable", "1.0.0") }.status)
+        assertEquals(HttpStatusCode.Forbidden, append(16, png.size).status)
+        assertEquals(HttpStatusCode.Forbidden, client.upload(grant, png).status)
+    }
+
+    @Test
+    fun signedUploadFieldsAreUniqueAndBounded() = withApp { client ->
+        val (owner, _, chat) = client.twoInChat()
+        val grant: UploadTicketResponse = client.ticket(owner, chat.id, UUID.randomUUID(), "image/png", png).body()
+        val path = grant.uploadUrl.substringBefore('?')
+        val sig = grant.uploadUrl.substringAfter("signature=")
+        val invalid = listOf(
+            path,
+            grant.uploadUrl + "&expires=1",
+            grant.uploadUrl + "&signature=$sig",
+            "$path?expires=${Long.MAX_VALUE}&signature=$sig",
+            "$path?expires=tomorrow&signature=$sig",
+            "$path?expires=0${grant.expiresAt.epochSecond}&signature=$sig",
+            "$path?expires=${grant.expiresAt.epochSecond}&signature=",
+        )
+        for (url in invalid) {
+            assertEquals(HttpStatusCode.Forbidden, client.upload(grant.copy(uploadUrl = url), png).status)
+        }
+        assertEquals(HttpStatusCode.NoContent, client.upload(grant, png).status)
+    }
+
+    @Test
+    fun pendingQuotaBelongsToOwnerAcrossChats() = withApp { client ->
+        val (owner, peer, first) = client.twoInChat()
+        val second: ConversationDto = client.post("/v1/conversations") {
+            bearerAuth(owner.tokens.accessToken)
+            contentType(ContentType.Application.Json)
+            setBody(CreateConversationRequest(type = "GROUP", title = "Second", memberIds = listOf(peer.id)))
+        }.body()
+        val ids = List(AttachmentService.MAX_PENDING - 1) { UUID.randomUUID() }
+        for (id in ids) {
+            assertEquals(HttpStatusCode.Created, client.ticket(owner, first.id, id, "image/png", png).status)
+        }
+        val results = coroutineScope {
+            listOf(first, second).map { chat ->
+                async { client.ticket(owner, chat.id, UUID.randomUUID(), "image/png", png) }
+            }.awaitAll()
+        }
+        assertEquals(listOf(201, 429), results.map { it.status.value }.sorted())
+        assertTrue(results.single { it.status.value == 429 }.headers[HttpHeaders.RetryAfter]!!.toLong() > 0)
+        assertEquals(HttpStatusCode.OK, client.ticket(owner, first.id, ids.first(), "image/png", png).status)
+        assertEquals(HttpStatusCode.Created, client.ticket(peer, first.id, UUID.randomUUID(), "image/png", png).status)
+        // Сдвигаем только время выдачи разрешений, сохраняя срок сессий.
+        database.transaction { c ->
+            c.update("UPDATE attachments SET created_at = ? WHERE owner_id = ?",
+                time.now().minus(AttachmentService.PENDING_WINDOW).minusSeconds(1), owner.id)
+        }
+        assertEquals(HttpStatusCode.Created, client.ticket(owner, second.id, UUID.randomUUID(), "image/png", png).status)
+    }
 
     @Test
     fun tusResumeAfterTicketRefresh() = withApp { client ->

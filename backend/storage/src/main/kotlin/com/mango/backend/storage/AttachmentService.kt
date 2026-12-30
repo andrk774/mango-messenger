@@ -97,6 +97,10 @@ class AttachmentService(
 
             // Предел висящих разрешений: без него можно бесплатно занять
             // место в хранилище, запрашивая разрешения и не отправляя сообщений.
+            // Квота общая для всех чатов владельца. Блокировка охватывает подсчёт
+            // и вставку разрешения, при передаче файла она уже снята.
+            connection.queryOne("SELECT id FROM users WHERE id=? FOR NO KEY UPDATE", userId) { it.getObject("id") }
+                ?: throw AppException.Forbidden("Вложение недоступно")
             val pending = repository.pendingCount(connection, userId, now.minus(PENDING_WINDOW))
             if (pending >= MAX_PENDING) {
                 throw AppException.RateLimited(retryAfterSeconds = PENDING_WINDOW.seconds)
@@ -185,8 +189,12 @@ class AttachmentService(
             throw AppException.Forbidden("Ссылка недействительна или истекла")
         }
 
-        val record = database.readOnly { repository.find(it, attachmentId) }
-            ?: throw AppException.Forbidden("Ссылка недействительна или истекла")
+        val record = database.readOnly { connection ->
+            val item = repository.find(connection, attachmentId)
+                ?: throw AppException.Forbidden("Ссылка недействительна или истекла")
+            requireUploadMembership(connection, item)
+            item
+        }
         when {
             record.deletedAt != null -> throw AppException.Forbidden("Вложение удалено")
             // Повтор после потерянного ответа: файл уже принят.
@@ -197,6 +205,13 @@ class AttachmentService(
         if (record.sizeBytes !in 1..maxFileBytes) throw AppException.PayloadTooLarge("Файл больше допустимого")
         record.conversationId?.let { conversation -> database.readOnly { requireLegacyUploadAllowed(it, conversation) } }
         return record
+    }
+
+    private fun requireUploadMembership(connection: java.sql.Connection, item: AttachmentRecord) {
+        val chat = item.conversationId
+        if (chat == null || !repository.isMember(connection, chat, item.ownerId)) {
+            throw AppException.Forbidden("Вложение недоступно")
+        }
     }
 
     private suspend fun publish(record: AttachmentRecord, declaredLength: Long?, content: InputStream) {
@@ -231,6 +246,8 @@ class AttachmentService(
         }
 
         database.transaction { connection ->
+            // Пользователь мог выйти из чата за время передачи и проверки файла.
+            requireUploadMembership(connection, record)
             if (repository.markClean(connection, attachmentId, now) != 1) {
                 val status = repository.find(connection, attachmentId)
                 if (status?.scanStatus != "CLEAN" || status.deletedAt != null) {

@@ -44,10 +44,16 @@ private fun RoutingContext.pathId(): UUID =
     call.parameters["attachmentId"]?.toUuidOrNull()
         ?: throw AppException.BadRequest("Некорректный идентификатор вложения")
 
+// Обе ссылки содержат ровно один срок действия и одну подпись в формате UrlSigner.
+private val epochSeconds = Regex("[1-9][0-9]{0,16}")
+private val urlSignature = Regex("[A-Za-z0-9_-]{43}")
+
 private fun RoutingContext.signedParams(): Pair<Long, String> {
-    val expires = call.request.queryParameters["expires"]?.toLongOrNull()
-    val signature = call.request.queryParameters["signature"]
-    if (expires == null || signature.isNullOrBlank()) {
+    val query = call.request.queryParameters
+    val expires = query.getAll("expires")?.singleOrNull()?.takeIf(epochSeconds::matches)
+        ?.toLongOrNull()?.takeIf { it <= java.time.Instant.MAX.epochSecond }
+    val signature = query.getAll("signature")?.singleOrNull()?.takeIf(urlSignature::matches)
+    if (expires == null || signature == null) {
         throw AppException.Forbidden("Ссылка недействительна или истекла")
     }
     return expires to signature
