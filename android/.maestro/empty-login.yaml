@@ -7,7 +7,6 @@ appId: com.mango.messenger.debug
     element:
       text: "Войти"
     direction: DOWN
-- assertVisible:
-    text: "Войти"
-    enabled: false
-- assertVisible: "Забыли пароль[?]"
+- assertVisible: "^Войти$"
+- tapOn: "Забыли пароль[?]"
+- assertVisible: "Укажите адрес"
